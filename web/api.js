@@ -1,0 +1,62 @@
+const JSON_TYPE = "application/json";
+const STATE_PATH = "/api/state";
+const RECORDINGS_PATH = "/api/recordings";
+const PLAY_PATH = "/api/play";
+const LIVE_PATH = "/api/live";
+const CHANNEL_STATE_PATH = "/api/channels/state";
+const SERIES_PATH = "/api/series";
+const DELETE_FILE_PATH = "/api/files/delete";
+const METHOD = Object.freeze({GET: "GET", POST: "POST"});
+
+// Keep HTTP details out of application and rendering code.
+export class RecorderAPI {
+  async #request(path, method, payload) {
+    const options = {method};
+
+    if (method === METHOD.POST) {
+      options.headers = {"Content-Type": JSON_TYPE};
+      options.body = JSON.stringify(payload);
+    }
+
+    const response = await fetch(path, options);
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Unable to load dashboard");
+    }
+
+    return result;
+  }
+
+  state() {
+    return this.#request(STATE_PATH, METHOD.GET);
+  }
+
+  schedule(payload) {
+    return this.#request(RECORDINGS_PATH, METHOD.POST, payload);
+  }
+
+  cancel(id) {
+    return this.#request(`${RECORDINGS_PATH}/${id}/cancel`, METHOD.POST, {});
+  }
+
+  deleteSeries(id) {
+    return this.#request(`${SERIES_PATH}/${id}/delete`, METHOD.POST, {});
+  }
+
+  play(name) {
+    return this.#request(PLAY_PATH, METHOD.POST, {name});
+  }
+
+  playLive(channel) {
+    return this.#request(LIVE_PATH, METHOD.POST, {channel});
+  }
+
+  setChannelState(channel, state) {
+    return this.#request(CHANNEL_STATE_PATH, METHOD.POST, {channel, state});
+  }
+
+  deleteFile(name) {
+    return this.#request(DELETE_FILE_PATH, METHOD.POST, {name});
+  }
+}

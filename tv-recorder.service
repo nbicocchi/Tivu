@@ -1,0 +1,17 @@
+[Unit]
+Description=TV recording daemon and dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/tv-recorder
+ExecStart=%h/Projects/tv-recorder/.venv/bin/python %h/Projects/tv-recorder/recorder.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=default.target

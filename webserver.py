@@ -1,0 +1,166 @@
+"""HTTP transport; application operations go through Recorder."""
+
+import json
+import logging
+import mimetypes
+import re
+import shutil
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+_LOG = logging.getLogger("tv-recorder")
+_WEB_ROOT = Path(__file__).resolve().parent / "web"
+_JSON_TYPE = "application/json"
+_BINARY_TYPE = "application/octet-stream"
+_MAX_REQUEST_BYTES = 65_536
+_STATIC_FILES = {
+    "/": "index.html", "/app.js": "app.js", "/style.css": "style.css",
+    "/api.js": "api.js", "/service.js": "service.js",
+}
+_STATE_PATH = "/api/state"
+_RECORDINGS_PATH = "/api/recordings"
+_PLAY_PATH = "/api/play"
+_LIVE_PATH = "/api/live"
+_CHANNEL_STATE_PATH = "/api/channels/state"
+_DELETE_FILE_PATH = "/api/files/delete"
+_DOWNLOAD_ROUTE = re.compile(r"/recordings/(\d+)/download")
+_CANCEL_ROUTE = re.compile(r"/api/recordings/(\d+)/cancel")
+_DELETE_SERIES_ROUTE = re.compile(r"/api/series/(\d+)/delete")
+
+
+def handler_for(recorder):
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, message, *args):
+            _LOG.info(message, *args)
+
+        def _json(self, status, payload):
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", _JSON_TYPE)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _file(self, path, headers):
+            if not path.is_file():
+                return self.send_error(HTTPStatus.NOT_FOUND)
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or _BINARY_TYPE)
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("X-Content-Type-Options", "nosniff")
+
+            for name, value in headers.items():
+                self.send_header(name, value)
+
+            self.end_headers()
+
+            try:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+
+            if path == _STATE_PATH:
+                return self._json(HTTPStatus.OK, recorder.state())
+
+            if path in _STATIC_FILES:
+                return self._file(_WEB_ROOT / _STATIC_FILES[path], {})
+
+            match = _DOWNLOAD_ROUTE.fullmatch(path)
+
+            if not match:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+
+            try:
+                file = recorder.recording_file(int(match[1]))
+            except FileNotFoundError:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            except PermissionError:
+                return self.send_error(HTTPStatus.FORBIDDEN)
+
+            return self._file(file, {"Content-Disposition": "attachment"})
+
+        def _payload(self):
+            length = int(self.headers.get("Content-Length", "0"))
+
+            if not 0 < length <= _MAX_REQUEST_BYTES:
+                raise ValueError("Invalid request size")
+
+            payload = json.loads(self.rfile.read(length))
+
+            if not isinstance(payload, dict):
+                raise ValueError("Expected a JSON object")
+
+            return payload
+
+        def do_POST(self):
+            # JSON and same-origin checks prevent browser CSRF.
+            origin = self.headers.get("Origin")
+
+            if origin and urlparse(origin).netloc != self.headers.get("Host"):
+                return self._json(
+                    HTTPStatus.FORBIDDEN, {"error": "Cross-origin requests are not allowed"},
+                )
+
+            if self.headers.get_content_type() != _JSON_TYPE:
+                return self._json(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Use application/json"},
+                )
+
+            try:
+                payload = self._payload()
+
+                if self.path == _PLAY_PATH:
+                    recorder.play(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _LIVE_PATH:
+                    recorder.play_live(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _CHANNEL_STATE_PATH:
+                    recorder.set_channel_state(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _DELETE_FILE_PATH:
+                    recorder.delete_file(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _RECORDINGS_PATH:
+                    recording_id = recorder.schedule(payload)
+                    return self._json(HTTPStatus.CREATED, {"id": recording_id})
+
+                match = _DELETE_SERIES_ROUTE.fullmatch(self.path)
+
+                if match:
+                    recorder.delete_series(int(match[1]))
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                match = _CANCEL_ROUTE.fullmatch(self.path)
+
+                if not match:
+                    return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+                recorder.cancel(int(match[1]))
+                return self._json(HTTPStatus.OK, {"ok": True})
+            except (ValueError, TypeError) as error:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except PermissionError as error:
+                return self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
+            except OSError as error:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+    return _Handler
+
+
+def make_server(settings, recorder):
+    return ThreadingHTTPServer(
+        (settings["host"], settings["port"]), handler_for(recorder),
+    )

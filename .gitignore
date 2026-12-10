@@ -1,0 +1,26 @@
+# Python environments and caches.
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime data and recordings.
+/data/
+/recordings/
+*.sqlite
+*.sqlite-*
+*.sqlite.lock
+*.log
+
+# Test reports and browser artifacts.
+.coverage
+.coverage.*
+/htmlcov/
+/.playwright-mcp/
+
+# Local secrets.
+.env
+.env.*
+!.env.example
