@@ -1,4 +1,4 @@
-# TV Recorder
+# Tivu
 
 A local recording daemon with a browser dashboard. The guide shows matched
 playlist channels only.
