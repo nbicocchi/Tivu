@@ -1,0 +1,53 @@
+# Maintainer: Nicola Bicocchi <nbicocchi@unimore.it>
+pkgname=tivu-git
+pkgver=r2.5175a9a
+pkgrel=1
+pkgdesc='Local TV recorder with a browser-based programme guide'
+arch=('any')
+url='https://github.com/nbicocchi/Tivu'
+license=('MIT')
+depends=('python' 'ffmpeg' 'tzdata')
+makedepends=('git')
+checkdepends=('nodejs')
+optdepends=(
+  'mpv: play live channels and recordings (default player)'
+  'vlc: alternative player'
+)
+provides=('tivu')
+conflicts=('tivu')
+source=(
+  'tivu::git+https://github.com/nbicocchi/Tivu.git'
+  'tivu.py'
+  'tivu.service'
+)
+sha256sums=(
+  'SKIP'
+  '965aee06896de3b4bcd9a564de3026269d72f48fdd373462abc7101c3fc771aa'
+  '4e596f25254543087194809d582a57d33681fae2dec107c68ec02eb544f88a9c'
+)
+
+pkgver() {
+  cd "$srcdir/tivu"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+check() {
+  cd "$srcdir/tivu"
+  python -m unittest discover -s tests
+  node --test tests/test_web.mjs
+}
+
+package() {
+  cd "$srcdir/tivu"
+
+  # Keep code read-only; the launcher creates per-user writable paths.
+  install -Dm644 configuration.py domain.py drivers.py recorder.py \
+    sources.py storage.py webserver.py -t "$pkgdir/usr/lib/tivu"
+  install -Dm644 web/*.js web/*.html web/*.css -t "$pkgdir/usr/lib/tivu/web"
+  install -Dm644 config.toml "$pkgdir/usr/share/tivu/config.toml"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm755 "$srcdir/tivu.py" "$pkgdir/usr/bin/tivu"
+  install -Dm644 "$srcdir/tivu.service" \
+    "$pkgdir/usr/lib/systemd/user/tivu.service"
+}

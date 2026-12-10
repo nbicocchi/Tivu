@@ -5,7 +5,44 @@ playlist channels only.
 
 ## Run
 
+### Arch Linux / AUR
+
+The `tivu-git` packaging is in `packaging/aur`; it is not yet published on AUR.
+Build and install as a regular user:
+
+```bash
+sudo pacman -S --needed base-devel git python ffmpeg tzdata nodejs
+cd packaging/aur
+makepkg -si
+tivu
+```
+
+The package builds from GitHub, so packaging changes must be pushed there first.
+The first launch creates `~/.config/tivu/config.toml`. Database and recordings
+default to `~/.local/share/tivu/`; cache defaults to `~/.cache/tivu/`.
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME` override these locations.
+Existing configuration is never overwritten. For another configuration, use
+`tivu --config /path/to/config.toml`.
+
+Enable the optional user service:
+
+```bash
+systemctl --user enable --now tivu.service
+```
+
+Install `mpv` for playback, or configure another player. Disable the development
+`tv-recorder.service` before switching to this service. Do not run both daemons
+on the same port or database.
+
+To publish on AUR, submit `PKGBUILD`, `.SRCINFO`, `tivu.py`, and `tivu.service`
+from `packaging/aur` to its separate `tivu-git` repository. After changing the
+packaging, regenerate metadata with `makepkg --printsrcinfo > .SRCINFO`.
+
+### From source
+
 Python 3.10+ and FFmpeg are required. The local pyenv environment is `.venv`.
+`requirements.txt` installs `tomli` on Python 3.10; Python 3.11+ uses the
+built-in `tomllib`.
 
 ```bash
 .venv/bin/python -m pip install -r requirements.txt
@@ -135,13 +172,10 @@ Drivers own I/O. Handlers use application operations, never SQL.
 
 ## Start automatically with systemd
 
-The supplied unit uses this project's current location. Adjust paths if moved.
+The Arch package installs the user service:
 
 ```bash
-mkdir -p ~/.config/systemd/user
-cp tv-recorder.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now tv-recorder.service
+systemctl --user enable --now tivu.service
 ```
 
 To keep the user service running without an active login, an administrator may
@@ -152,8 +186,8 @@ loginctl enable-linger "$USER"
 ```
 
 ```bash
-systemctl --user status tv-recorder
-journalctl --user -u tv-recorder -f
+systemctl --user status tivu
+journalctl --user -u tivu -f
 ```
 
 ## API

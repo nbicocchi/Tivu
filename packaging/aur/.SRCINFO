@@ -1,0 +1,24 @@
+pkgbase = tivu-git
+	pkgdesc = Local TV recorder with a browser-based programme guide
+	pkgver = r2.5175a9a
+	pkgrel = 1
+	url = https://github.com/nbicocchi/Tivu
+	arch = any
+	license = MIT
+	checkdepends = nodejs
+	makedepends = git
+	depends = python
+	depends = ffmpeg
+	depends = tzdata
+	optdepends = mpv: play live channels and recordings (default player)
+	optdepends = vlc: alternative player
+	provides = tivu
+	conflicts = tivu
+	source = tivu::git+https://github.com/nbicocchi/Tivu.git
+	source = tivu.py
+	source = tivu.service
+	sha256sums = SKIP
+	sha256sums = 965aee06896de3b4bcd9a564de3026269d72f48fdd373462abc7101c3fc771aa
+	sha256sums = 4e596f25254543087194809d582a57d33681fae2dec107c68ec02eb544f88a9c
+
+pkgname = tivu-git

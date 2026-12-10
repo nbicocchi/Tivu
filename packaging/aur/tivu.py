@@ -1,0 +1,61 @@
+#!/usr/bin/python
+"""Start the packaged app with per-user storage."""
+
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sys
+
+_APP = Path("/usr/lib/tivu")
+_TEMPLATE = Path("/usr/share/tivu/config.toml")
+
+
+def _xdg(name, default):
+    value = Path(os.environ.get(name) or default).expanduser()
+    return value if value.is_absolute() else Path(default).expanduser()
+
+
+def _config():
+    home = Path.home()
+    config = _xdg("XDG_CONFIG_HOME", home / ".config") / "tivu/config.toml"
+
+    if config.exists():
+        return config
+
+    data = _xdg("XDG_DATA_HOME", home / ".local/share") / "tivu"
+    cache = _xdg("XDG_CACHE_HOME", home / ".cache") / "tivu"
+    paths = {
+        "database": data / "recorder.sqlite",
+        "recordings_directory": data / "recordings",
+        "cache_directory": cache,
+    }
+
+    # Adapt the shipped defaults without changing existing user settings.
+    text = re.sub(
+        r"^(database|recordings_directory|cache_directory) = .*$",
+        lambda match: f"{match[1]} = {json.dumps(str(paths[match[1]]), ensure_ascii=False)}",
+        _TEMPLATE.read_text(), flags=re.MULTILINE,
+    )
+    config.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with config.open("x") as stream:
+            stream.write(text)
+    except FileExistsError:
+        pass
+
+    return config
+
+
+def main():
+    if len(sys.argv) == 1:
+        sys.argv.extend(("--config", str(_config())))
+
+    sys.path.insert(0, str(_APP))
+    runpy.run_path(str(_APP / "recorder.py"), run_name="__main__")
+
+
+if __name__ == "__main__":
+    main()
