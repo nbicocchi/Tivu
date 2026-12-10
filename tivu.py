@@ -1,5 +1,5 @@
 #!/usr/bin/python
-"""Start the packaged app with per-user storage."""
+"""Start the installed app with per-user storage."""
 
 import json
 import os

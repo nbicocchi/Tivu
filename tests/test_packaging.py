@@ -10,7 +10,7 @@ from configuration import load_config
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
-    "tivu_launcher", _ROOT / "packaging/aur/tivu.py",
+    "tivu_launcher", _ROOT / "tivu.py",
 )
 _LAUNCHER = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_LAUNCHER)

@@ -34,7 +34,7 @@ Install `mpv` for playback, or configure another player. Disable the development
 `tv-recorder.service` before switching to this service. Do not run both daemons
 on the same port or database.
 
-To publish on AUR, submit `PKGBUILD`, `.SRCINFO`, `tivu.py`, and `tivu.service`
+To publish on AUR, submit `PKGBUILD`, `.SRCINFO`, and `tivu.service`
 from `packaging/aur` to its separate `tivu-git` repository. After changing the
 packaging, regenerate metadata with `makepkg --printsrcinfo > .SRCINFO`.
 
@@ -169,6 +169,8 @@ HTTP handler -> Recorder -> Store / SourceReader / CaptureDriver
 
 `configuration.py` validates settings; `domain.py` defines shared states and limits.
 Drivers own I/O. Handlers use application operations, never SQL.
+`tivu.py` launches the installed app with per-user paths; packages install it as
+`/usr/bin/tivu`.
 
 ## Start automatically with systemd
 
