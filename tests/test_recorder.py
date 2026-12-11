@@ -9,11 +9,13 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import recorder
 from configuration import load_config
 from domain import BYTES_PER_GB, DEFAULT_MAX_GB, ChannelState, Source, Status
 from drivers import SourceReader, StorageDriver
@@ -58,6 +60,36 @@ class _FakeProcess:
 
     def kill(self):
         self._code = -signal.SIGKILL
+
+
+class RefreshLoopTests(unittest.TestCase):
+    def _run_loop(self, *args):
+        clock = [0]
+        instance = Recorder.__new__(Recorder)
+        instance._config = {"sources": {"refresh_minutes": 1}}
+        instance._stop_event = Mock()
+        instance._stop_event.is_set.side_effect = lambda: clock[0] > 60
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        instance._stop_event.wait.side_effect = advance
+        downloads = []
+        instance.refresh = lambda source: downloads.append((source, clock[0]))
+
+        with patch("recorder.time.monotonic", side_effect=lambda: clock[0]):
+            instance.refresh_loop(*args)
+
+        return downloads
+
+    def test_delayed_first_refresh(self):
+        self.assertEqual(self._run_loop(), [(source, 60) for source in Source])
+
+    def test_forced_then_periodic(self):
+        self.assertEqual(
+            self._run_loop(recorder._RefreshMode.IMMEDIATE),
+            [(source, tick) for tick in (0, 60) for source in Source],
+        )
 
 
 class SourceTests(unittest.TestCase):
@@ -187,7 +219,7 @@ class RecorderTests(unittest.TestCase):
     def test_channel_icon_migration(self):
         path = Path(self._temp.name) / "legacy.sqlite"
 
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute(
                 "CREATE TABLE channels "
                 "(id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT)"
@@ -204,6 +236,7 @@ class RecorderTests(unittest.TestCase):
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
         self._config = load_config(_ROOT / "config.toml")
+        self._config["llm"]["enabled"] = False
 
         for key in ("database", "recordings_directory", "cache_directory"):
             self._config["storage"][key] = str(Path(self._temp.name) / key)
@@ -277,7 +310,7 @@ class RecorderTests(unittest.TestCase):
         rows = self._store.recordings()
         self.assertEqual(len(rows), 2)
         self.assertEqual(
-            sum(row["status"] == Status.CANCELLED for row in rows), 1,
+            sum(row["status"] == Status.SCHEDULED for row in rows), 2,
         )
 
     def test_delete_series(self):
@@ -390,7 +423,7 @@ class RecorderTests(unittest.TestCase):
     def test_migrate_categories(self):
         database = str(Path(self._temp.name) / "legacy.sqlite")
 
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute(
                 "CREATE TABLE programmes (id INTEGER PRIMARY KEY, channel TEXT, url TEXT, "
                 "title TEXT, description TEXT, start REAL, end REAL)"
@@ -443,7 +476,7 @@ class RecorderTests(unittest.TestCase):
             self._recorder.play_live({"channel": channels[0]["name"]})
             self.assertEqual(launch.call_args.args[0], ["mpv", channels[0]["url"]])
 
-    def test_play_live_rejects_unknown(self):
+    def test_unknown_live_channel(self):
         for channel in ("Unknown", "", None, [], _STREAM_URL):
             with self.subTest(channel=channel), patch("drivers.subprocess.Popen") as launch:
                 with self.assertRaises(ValueError):
@@ -490,6 +523,46 @@ class RecorderTests(unittest.TestCase):
                 self._recorder.delete_file({"name": name})
 
         self.assertTrue(video.exists())
+
+    def test_delete_protects_stopping(self):
+        directory = Path(self._config["storage"]["recordings_directory"])
+        video = directory / "stopping.ts"
+        video.touch()
+        recording_id = self._schedule()
+
+        with (
+            patch.object(self._recorder._captures, "filename", return_value=video.name),
+            patch.object(self._recorder._captures, "start"),
+        ):
+            self._recorder._launch(self._store.recording(recording_id))
+
+        self._recorder.cancel(recording_id)
+
+        with self.assertRaises(ValueError):
+            self._recorder.delete_file({"name": video.name})
+
+        self.assertTrue(video.exists())
+
+        capture = self._recorder._active[recording_id][1]
+        capture.reason = Status.CANCELLED
+        capture.poll.return_value = 0
+        self._recorder._poll_active(time.time())
+        self._recorder.delete_file({"name": video.name})
+        self.assertFalse(video.exists())
+
+    def test_cleanup_keeps_stopping(self):
+        recording_id = self._schedule()
+
+        with patch.object(self._recorder._captures, "start"):
+            self._recorder._launch(self._store.recording(recording_id))
+
+        filename = self._store.recording(recording_id)["file"]
+        self._recorder.cancel(recording_id)
+
+        with patch.object(self._recorder._storage, "clean") as clean:
+            self._recorder._clean_storage()
+
+        clean.assert_called_once_with({filename})
 
     def test_delete_rejects_bad_files(self):
         directory = Path(self._config["storage"]["recordings_directory"])
@@ -700,16 +773,13 @@ class RecorderTests(unittest.TestCase):
                 )
                 self._recorder.cancel(ids[0])
                 self._wait_for(lambda: ids[2] in self._running())
-                self.assertEqual(self._store.recording(ids[0])["status"], Status.CANCELLED)
+                self.assertIsNone(self._store.recording(ids[0]))
             finally:
                 self._recorder.stop()
                 thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
 
         self.assertFalse(thread.is_alive())
-        self.assertTrue(all(
-            row["status"] in (Status.CANCELLED, Status.INTERRUPTED)
-            for row in self._recorder.state()["recordings"]
-        ))
+        self.assertEqual(self._recorder.state()["recordings"], [])
 
     def test_cancelled_claim(self):
         recording_id = self._schedule()
@@ -759,7 +829,7 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(video.exists())
         self.assertEqual(self._driver.usage(), {"used": 89, "maximum": 100})
 
-    def test_oldest_first_below_target(self):
+    def test_cleanup_oldest_first(self):
         oldest = self._file("z.ts", 10, 1)
         next_oldest = self._file("a.ts", 1, 2)
         newest = self._file("b.ts", 79, 3)

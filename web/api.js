@@ -6,6 +6,8 @@ const LIVE_PATH = "/api/live";
 const CHANNEL_STATE_PATH = "/api/channels/state";
 const SERIES_PATH = "/api/series";
 const DELETE_FILE_PATH = "/api/files/delete";
+const AI_QUERY_PATH = "/api/ai/query";
+const AI_RUN_PATH = "/api/ai/run";
 const METHOD = Object.freeze({GET: "GET", POST: "POST"});
 
 // Keep HTTP details out of application and rendering code.
@@ -32,12 +34,24 @@ export class RecorderAPI {
     return this.#request(STATE_PATH, METHOD.GET);
   }
 
+  saveAiQuery(query) {
+    return this.#request(AI_QUERY_PATH, METHOD.POST, {query});
+  }
+
+  runAi() {
+    return this.#request(AI_RUN_PATH, METHOD.POST, {});
+  }
+
   schedule(payload) {
     return this.#request(RECORDINGS_PATH, METHOD.POST, payload);
   }
 
   cancel(id) {
     return this.#request(`${RECORDINGS_PATH}/${id}/cancel`, METHOD.POST, {});
+  }
+
+  clearRecordings(group) {
+    return this.#request(`${RECORDINGS_PATH}/clear`, METHOD.POST, {group});
   }
 
   deleteSeries(id) {

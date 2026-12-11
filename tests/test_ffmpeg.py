@@ -79,10 +79,12 @@ class FFmpegTests(unittest.TestCase):
                     time.sleep(_POLL_SECONDS)
 
                 self.assertTrue(saw_parallel)
-                self.assertEqual([row["status"] for row in rows], [Status.COMPLETED] * _RECORDING_COUNT)
+                self.assertEqual(rows, [])
+                files = recorder.state()["files"]
+                self.assertEqual(len(files), _RECORDING_COUNT)
 
-                for row in rows:
-                    output = Path(recorder.state()["recordings_directory"]) / row["file"]
+                for row in files:
+                    output = Path(recorder.state()["recordings_directory"]) / row["name"]
                     self.assertGreater(output.stat().st_size, 0)
                     result = subprocess.run([
                         shutil.which("ffprobe"), "-v", "error", "-show_entries",

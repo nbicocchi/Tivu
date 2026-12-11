@@ -34,22 +34,23 @@ Install `mpv` for playback, or configure another player. Disable the development
 `tv-recorder.service` before switching to this service. Do not run both daemons
 on the same port or database.
 
-To publish on AUR, submit `PKGBUILD`, `.SRCINFO`, and `tivu.service`
+To publish on AUR, submit `PKGBUILD`, `.SRCINFO`, `tivu.service`,
+`tivu-desktop.service`, and `tivu.desktop`
 from `packaging/aur` to its separate `tivu-git` repository. After changing the
 packaging, regenerate metadata with `makepkg --printsrcinfo > .SRCINFO`.
 
 ### From source
 
-Python 3.10+ and FFmpeg are required. The local pyenv environment is `.venv`.
+Python 3.10+ and FFmpeg are required. Activate your Python environment first.
 `requirements.txt` installs `tomli` on Python 3.10; Python 3.11+ uses the
 built-in `tomllib`.
 
 ```bash
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python recorder.py
+python -m pip install -r requirements.txt
+python recorder.py
 ```
 
-Open **http://127.0.0.1:8000**. The first source download may take a minute.
+Open **http://127.0.0.1:8000**. Use `--refresh` for an immediate source download.
 The dashboard shows active recordings, scheduled recordings, recorded files,
 and a searchable programme guide. The guide, scheduled recordings, and files
 have separate tabs; active recordings remain visible in every tab.
@@ -57,18 +58,41 @@ have separate tabs; active recordings remain visible in every tab.
 Recurring rules survive restarts and empty guides; new EPG entries are scheduled
 automatically. Delete rules under **Scheduled recordings** to cancel their future
 episodes; running recordings and files are kept.
+Each scheduled section has a **Cancel all** button with confirmation.
+It clears only that section; running recordings and files are kept.
+Cleared AI picks may be scheduled again after the next guide update.
 To change a scheduled recording, cancel it and create a replacement.
-Filter the guide by channel, genre, title, and date. Genres come from XMLTV
+Filter the guide by channel, genre, and title. Genres come from XMLTV
 categories; uncategorized programmes appear only with **All genres**.
+
+### Desktop tray
+
+The application menu entry starts Tivu with a tray icon. For manual launches:
+
+```bash
+# Installed package (requires pyside6)
+tivu --tray
+
+# From source
+python -m pip install -r requirements-desktop.txt
+python recorder.py --tray
+```
+
+**Show dashboard** opens the browser. **Exit** stops the whole application,
+including active recordings, preserving partial files. This also applies when
+systemd started the desktop app; a normal exit does not trigger a restart.
+KDE supports the tray natively; GNOME needs an AppIndicator/KStatusNotifierItem
+extension. Without `--tray`, no graphical dependencies or session are required.
 
 ## Configuration
 
 Edit `config.toml`, then restart the daemon. Paths are relative to the configuration
 file. Use `--config /path/to/config.toml` to select another file.
 
-- `sources`: playlist/EPG URLs, independent refresh intervals in minutes, excluded
-  channel patterns. Downloads happen on startup and periodically. Failed updates
-  preserve the last valid database data.
+- `sources`: playlist/EPG URLs, shared `refresh_minutes` (default 720), excluded
+  channel patterns. Downloads start after the configured interval and repeat
+  periodically. Use `--refresh` to download immediately at startup, including
+  the first launch. Failed updates preserve the last valid database data.
 - `storage`: SQLite database, recording directory, and source cache.
 - `recording`: FFmpeg executable, `ts` or `mkv` container, parallel recording limit,
   reconnect attempts, and optional padding for recordings scheduled from the guide.
@@ -76,6 +100,98 @@ file. Use `--config /path/to/config.toml` to select another file.
 - `time.timezone`: display timezone.
 - `server`: localhost address and port. Remote binding is deliberately rejected;
   this initial version has no authentication.
+
+### Optional LLM settings
+
+```toml
+[llm]
+enabled = false
+model = "gpt-6.2-sol"
+reasoning_effort = "low"
+max_results = 10
+max_programmes = 100
+timeout_seconds = 30
+```
+
+Recommendations use **Sign in with ChatGPT**, not API keys or separately billed
+API credits. Install `requirements.txt`, then sign in through your browser:
+
+```bash
+python recorder.py --chatgpt-login
+python recorder.py --chatgpt-status
+```
+
+Authorize Tivu to use your ChatGPT plan. Eligible requests share your subscription
+limits with other connected apps. Manage limits and access at
+[ChatGPT usage settings](https://chatgpt.com/settings/usage).
+Choose a model available to your signed-in account; `reasoning_effort = "low"`
+selects light reasoning.
+
+Credentials are stored in `~/.config/tivu/chatgpt.json` (`XDG_CONFIG_HOME` supported),
+with owner-only permissions and atomic updates. Access tokens renew automatically;
+concurrent processes serialize refreshes. The daemon never opens a login browser
+on its own. Run sign-in as the same user who runs Tivu.
+
+```bash
+python recorder.py --chatgpt-login new       # Add another account/workspace
+python recorder.py --chatgpt-login oaiapp_ID # Select a saved registration
+python recorder.py --chatgpt-logout
+```
+
+Status lists each saved registration and marks the active one with `*`.
+Logout revokes the active renewable session and clears its local tokens, retaining
+the registration and host ID for later login. If remote revocation fails, Tivu
+reports it; disconnect the app in ChatGPT settings. No API-key fallback is used.
+
+Edit the **Query** under **Scheduled recordings (AI)**, then choose **Save**
+to save and run it. The query is stored in SQLite, not in the LLM configuration.
+Manual runs use the cached guide and schedule the selected programmes.
+
+With the LLM enabled and a query saved, every successful EPG download
+automatically schedules recommendations, including downloads forced by `--refresh`.
+They appear under **AI scheduled recordings** in the **Scheduled recordings** tab
+and use the configured recording padding. New picks replace pending AI recordings
+with the same title and channel. Manual and active recordings are preserved;
+programmes without valid end times are skipped. Failed requests keep existing picks.
+Programmes must still be in the future when the LLM responds. Elapsed pre-roll
+is skipped. On restart, overdue AI schedules are discarded, not started;
+partial files are retained. SQLite keeps pending and active recordings only.
+Terminal records are removed at startup and during scheduling; video files
+and recurring rules remain. Without cancellation history, recurring rules can
+schedule a cancelled episode again on a later guide refresh; delete the rule
+to prevent this.
+
+Set `enabled = true`, then request recommendations from the cached guide:
+
+```bash
+python recorder.py --recommend
+# Installed package:
+tivu --recommend
+```
+
+The command sends your saved query and programme metadata to the configured LLM.
+It prints up to `max_results` matches with channel and local start/end times,
+then exits without recording anything. It can run alongside the daemon.
+Run the daemon with `--refresh` first to populate or refresh the guide.
+
+`max_programmes` caps the input at the earliest 100 guide events by default.
+Only programmes starting in the future are sent. Later events beyond the cap
+are not considered; `max_results` only limits the returned matches.
+Disabled channels are excluded before this cap. The prompt requests results ranked
+by viewing preferences, at most one episode per series, and no repeated airings.
+It allows fewer results when matches are weak.
+
+Each request uses short IDs mapped to its own guide snapshot. The compact input
+contains title, subtitle, year, genres, description, and integer start/end hours
+(0–23) in the configured timezone. Minutes and dates are omitted; unknown end
+hours are `null`. Channels and stream URLs are not sent.
+Descriptions are whitespace-normalized and capped at
+500 characters; no extra LLM call is used to summarize them. Empty metadata is
+left empty. Existing cached guides gain subtitle/year metadata on the next refresh.
+
+Existing configurations default to disabled. Requests use the public Responses
+API with `store = false` and `stream = true`. Interrupted or failed streams never
+produce recommendations. Provider data policies still apply.
 
 ### Recording folder
 
@@ -149,9 +265,9 @@ Playlist options/HTTP headers are not currently passed to FFmpeg.
 - Shutdown asks FFmpeg to finalize files. A clean shutdown marks active recordings
   `interrupted`. After an unexpected crash, recordings left as `recording` are
   rescheduled if their time window is still open; expired ones become `missed`.
-- Scheduled requests survive restarts. Completed/failed/cancelled requests remain
-  in SQLite, not in the files tab. Active progress reflects elapsed scheduled time,
-  not verified bytes.
+- Scheduled requests survive restarts. Terminal requests are pruned from SQLite;
+  files remain on disk. Active progress reflects elapsed scheduled time, not
+  verified bytes.
 - Streams may be inaccessible, geoblocked, DRM-protected, or require special
   headers. An available URL does not guarantee a successful recording.
 
@@ -180,8 +296,20 @@ The Arch package installs the user service:
 systemctl --user enable --now tivu.service
 ```
 
+For desktop autostart, install `pyside6` and use the graphical-session service
+instead:
+
+```bash
+systemctl --user disable --now tivu.service
+systemctl --user enable --now tivu-desktop.service
+```
+
+Enable only one service. The desktop service starts at graphical login;
+**Exit** stops it until the next session or manual start. To disable its
+autostart, run `systemctl --user disable tivu-desktop.service`.
+
 To keep the user service running without an active login, an administrator may
-need to enable lingering:
+need to enable lingering (headless service only):
 
 ```bash
 loginctl enable-linger "$USER"
@@ -211,6 +339,6 @@ to the recording payload. `POST /api/series/{id}/delete` accepts `{}`.
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
-node --test tests/test_web.mjs
+python -m unittest discover -s tests -v
+node --test tests/*.mjs
 ```

@@ -28,6 +28,17 @@ class RecordingMode(str, Enum):
     SERIES = "series"
 
 
+class RecordingOrigin(str, Enum):
+    MANUAL = "manual"
+    AI = "ai"
+
+
+class RecordingGroup(str, Enum):
+    RECURRING = "series"
+    MANUAL = "scheduled"
+    AI = "ai-scheduled"
+
+
 MAX_NAME_LENGTH = 250
 SECONDS_PER_MINUTE = 60
 HTTP_SCHEMES = ("http", "https")

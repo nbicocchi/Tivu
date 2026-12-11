@@ -1,10 +1,12 @@
-import {RecorderService, RecordingMode, Status, ChannelState} from "./service.js";
+import {RecorderService, RecordingGroup, RecordingMode, Status, ChannelState} from "./service.js";
+import {initTheme} from "./theme.js";
 
 const GUIDE_PAGE_SIZE = 100;
 const REFRESH_INTERVAL_MS = 10_000;
 const MILLISECONDS_PER_SECOND = 1000;
 const PERCENT_MAX = 100;
 const BYTES_PER_GB = 1_000_000_000;
+const STORAGE_SCALE_STEPS = 4;
 const TAB_SELECTOR = "[data-tab]";
 const TAB_KEYS = Object.freeze({
   LEFT: "ArrowLeft", RIGHT: "ArrowRight", FIRST: "Home", LAST: "End"
@@ -13,6 +15,12 @@ const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
   {name: "epg", label: "EPG"}
 ]);
+const CLEAR_MESSAGES = Object.freeze({
+  [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
+  [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings? Running recordings and files are kept.",
+  [RecordingGroup.AI]: "Cancel all AI scheduled recordings? Running recordings and files are kept. Future guide updates may schedule new AI picks."
+});
+const clearingGroups = new Set();
 const ENTITIES = Object.freeze({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 });
@@ -22,6 +30,9 @@ const escape = text => String(text ?? "").replace(/[&<>"']/g, c => ENTITIES[c]);
 let state = null;
 let limit = GUIDE_PAGE_SIZE;
 let selectedProgramme = null;
+let aiQueryDirty = false;
+let aiQueryBusy = false;
+let deletingFiles = false;
 
 // Toggle panels without resetting their filters or forms.
 function selectTab(name) {
@@ -66,15 +77,6 @@ function format(seconds) {
   }).format(new Date(seconds * MILLISECONDS_PER_SECOND));
 }
 
-function localValue(seconds) {
-  const parts = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: state.timezone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
-  }).formatToParts(new Date(seconds * MILLISECONDS_PER_SECOND));
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
-}
-
 function showError(error) {
   $("error").textContent = error.message;
   $("error").hidden = false;
@@ -82,17 +84,21 @@ function showError(error) {
 
 function recordingHTML(row) {
   const running = row.status === Status.RECORDING;
+  const scheduled = row.status === Status.SCHEDULED;
+  const channel = state.channels.find(channel => channel.url === row.url);
   const progress = Math.max(0, Math.min(
     PERCENT_MAX,
     PERCENT_MAX * (Date.now() / MILLISECONDS_PER_SECOND - row.start) / (row.end - row.start)
   ));
 
-  return `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
-    <div class="meta">${escape(format(row.start))} → ${escape(format(row.end))} · ${escape(row.status)}</div>
+  // Match guide rows for scheduled recordings; retain running status and progress.
+  return `<div class="item">${scheduled ? `<div class="channel-details">${channelIcon(channel)}` : ""}
+    <div class="details"><strong>${escape(row.name)}</strong>
+    <div class="meta">${scheduled ? `${escape(channel?.name || "Unknown channel")} · ` : ""}${escape(format(row.start))} → ${escape(format(row.end))}${scheduled ? "" : ` · ${escape(row.status)}`}</div>
     ${row.file ? `<div class="meta">${escape(row.file)}</div>` : ""}
     ${row.error ? `<div class="warning">${escape(row.error)}</div>` : ""}
     ${running ? `<progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
-    </div><div class="actions">
+    </div>${scheduled ? "</div>" : ""}<div class="actions">
     ${row.file && !running ? `<a href="/recordings/${row.id}/download">Download</a>` : ""}
     ${service.isPending(row) ? `<button data-cancel="${row.id}">${running ? "Stop" : "Cancel"}</button>` : ""}
     </div></div>`;
@@ -125,14 +131,16 @@ function renderGuide() {
 
   const channel = $("channel").value;
   const search = $("search").value.toLowerCase();
-  const date = $("date").value;
   const genre = $("genre").value;
-  // Match either programme titles or channel names.
+  const now = Date.now() / MILLISECONDS_PER_SECOND;
+
+  // Filter unfinished programmes, then sort by start time before pagination.
   const rows = state.programmes.filter(row =>
+    (row.end == null || row.end > now) &&
     (!channel || row.channel === channel) &&
     [row.title, row.channel].some(value => (value ?? "").toLowerCase().includes(search)) &&
-    service.matchesGenre(row, genre) &&
-    (!date || localValue(row.start).startsWith(date)));
+    service.matchesGenre(row, genre))
+    .sort((left, right) => left.start - right.start);
 
   $("guide-count").textContent = `${rows.length} programmes · showing ${Math.min(limit, rows.length)}`;
   $("guide").innerHTML = rows.slice(0, limit).map(programmeHTML).join("") ||
@@ -141,15 +149,28 @@ function renderGuide() {
 }
 
 function renderSources() {
-  $("sources").innerHTML = SOURCES.map(({name, label}) => {
-    const source = state.sources.find(row => row.name === name);
+  const counts = SOURCES.map(({name, label}) => {
     const count = name === "channels" ? state.channels.length : state.programmes.length;
-    return `<p><strong>${label} (${count})</strong> · Last successful refresh:
-      ${escape(format(source?.last_success))}${source?.error ? `<br><span class="warning">${escape(source.error)}</span>` : ""}</p>`;
+    return `<strong>${label} (${count})</strong>`;
+  }).join(" · ");
+
+  // Show the latest successful source refresh once, retaining source errors.
+  const refreshed = state.sources.map(row => row.last_success).filter(value => value != null);
+  const latest = refreshed.length ? Math.max(...refreshed) : null;
+  const errors = SOURCES.map(({name, label}) => {
+    const source = state.sources.find(row => row.name === name);
+    return source?.error ? `<br><span class="warning">${label}: ${escape(source.error)}</span>` : "";
   }).join("");
+  $("sources").innerHTML = `<p>${counts} · Last successful refresh: ${escape(format(latest))}${errors}</p>`;
 }
 
 function renderRecordings() {
+  // Polling must not overwrite unsaved query edits.
+  if (!aiQueryDirty) {
+    $("ai-query").value = state.ai_query ?? "";
+  }
+
+  $("clear-series").disabled = !state.series.length || clearingGroups.has(RecordingGroup.RECURRING);
   $("series").innerHTML = state.series.map(row =>
     `<div class="item"><div class="details"><strong>${escape(row.title)}</strong>
       <div class="meta">${escape(row.channel)} · All episodes</div>
@@ -158,20 +179,23 @@ function renderRecordings() {
 
   const groups = [
     ["active", row => row.status === Status.RECORDING],
-    ["scheduled", row => service.isSingleScheduled(row)]
+    [RecordingGroup.MANUAL, row => service.isSingleScheduled(row)],
+    [RecordingGroup.AI, row => service.isAiScheduled(row)]
   ];
 
   for (const [id, predicate] of groups) {
     const rows = state.recordings.filter(predicate);
 
-    if (id === "scheduled") {
+    if (id !== "active") {
       rows.sort((a, b) => a.start - b.start);
+      $(`clear-${id}`).disabled = !rows.length || clearingGroups.has(id);
     }
 
     $(id).innerHTML = rows.map(recordingHTML).join("") || "<p>No recordings.</p>";
   }
 
   // Use disk contents so every retained recording attempt is playable.
+  $("delete-files").disabled = deletingFiles || !state.files.length;
   $("history").innerHTML = state.files.map(row =>
     `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
       <div class="meta">${escape(format(row.modified))} · ${row.size} bytes</div>
@@ -203,18 +227,24 @@ function renderLive() {
     state.programmes, Date.now() / MILLISECONDS_PER_SECOND
   );
   const selected = $("live-genre").value;
-  const genres = service.genres(rows.flatMap(row => row.programme ? [row.programme] : []));
+  const genres = service.genres(rows.flatMap(row =>
+    [...(row.programme ? [row.programme] : []), ...row.upcoming]));
   $("live-genre").innerHTML = '<option value="">All genres</option>' +
     genres.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join("");
   $("live-genre").value = genres.includes(selected) ? selected : "";
 
-  const filtered = service.filterChannels(rows, $("live-title").value, $("live-genre").value);
+  const filtered = service.filterChannels(
+    rows, $("live-title").value, $("live-genre").value, $("live-programme").value
+  );
   $("live-channels").innerHTML = filtered.map(row =>
     `<div class="item"><div class="channel-details">
       ${channelIcon(row)}
       <div class="details"><strong>${escape(row.name)}</strong>
-      <div class="meta">${escape(row.programme?.title || "Programme unavailable")}</div>
-      ${row.programme ? `<div class="meta">${escape(format(row.programme.start))} → ${escape(format(row.programme.end))}</div>` : ""}
+       <div class="meta">${row.programme
+         ? `${escape(row.programme.title)} · ${escape(format(row.programme.start))} → ${escape(format(row.programme.end))}`
+         : "Programme unavailable"}</div>
+       ${row.upcoming.map(programme => `<div class="meta">Up next: ${escape(programme.title)}
+         · ${escape(format(programme.start))} → ${escape(format(programme.end))}</div>`).join("")}
       </div></div><div class="actions">
       <button data-live="${escape(row.name)}" aria-label="Play ${escape(row.name)} live">Play</button>
       <button data-channel="${escape(row.name)}" data-channel-state="${ChannelState.DISABLED}">Disable</button>
@@ -243,13 +273,16 @@ function renderGenres() {
 async function refresh() {
   try {
     state = await service.refresh();
-    $("connection").textContent = "Connected";
+    $("connection").hidden = true;
     $("recordings-directory").textContent = state.recordings_directory;
     const {used, maximum} = state.storage;
     const percent = PERCENT_MAX * used / maximum;
     $("storage-usage").value = Math.min(PERCENT_MAX, percent);
-    $("storage-details").textContent =
-      `(${(used / BYTES_PER_GB).toFixed(1)} / ${(maximum / BYTES_PER_GB).toFixed(1)} GB · ${percent.toFixed(1)}%)`;
+    // Divide the configured capacity into equal intervals.
+    $("storage-scale").innerHTML = Array.from({length: STORAGE_SCALE_STEPS + 1}, (_, step) =>
+      `<span>${(maximum * step / STORAGE_SCALE_STEPS / BYTES_PER_GB).toFixed(1)} GB</span>`
+    ).join("");
+
     renderSources();
     renderRecordings();
     renderChannels();
@@ -258,6 +291,7 @@ async function refresh() {
     renderGuide();
   } catch (error) {
     $("connection").textContent = "Disconnected · retrying";
+    $("connection").hidden = false;
     showError(error);
   }
 }
@@ -305,6 +339,76 @@ async function cancelRecording(id) {
   await refresh();
 }
 
+async function clearRecordings(button) {
+  const group = button.dataset.clear;
+
+  if (clearingGroups.has(group) || !confirm(CLEAR_MESSAGES[group])) {
+    return;
+  }
+
+  // Keep the action disabled across background renders until the request finishes.
+  clearingGroups.add(group);
+  button.disabled = true;
+
+  try {
+    await service.clearRecordings(group);
+    $("error").hidden = true;
+    await refresh();
+  } finally {
+    clearingGroups.delete(group);
+    renderRecordings();
+  }
+}
+
+async function deleteFiles() {
+  if (deletingFiles || !confirm("Permanently delete all recorded files? Active recordings are kept.")) {
+    return;
+  }
+
+  deletingFiles = true;
+  $("delete-files").disabled = true;
+
+  try {
+    await service.deleteFiles(state.files, state.recordings);
+    $("error").hidden = true;
+  } finally {
+    // Refresh even after partial failure so removed files disappear.
+    await refresh();
+    deletingFiles = false;
+    renderRecordings();
+  }
+}
+
+async function submitAiQuery(event) {
+  event.preventDefault();
+
+  if (aiQueryBusy) {
+    return;
+  }
+
+  const query = $("ai-query").value;
+  aiQueryBusy = true;
+  $("ai-run").disabled = true;
+  $("ai-query-status").textContent = "Saving and running…";
+
+  try {
+    await service.saveAiQuery(query);
+    aiQueryDirty = $("ai-query").value !== query;
+
+    await service.runAi();
+
+    $("ai-query-status").textContent = "AI scheduling complete.";
+    $("error").hidden = true;
+    await refresh();
+  } catch (error) {
+    $("ai-query-status").textContent = "";
+    showError(error);
+  } finally {
+    aiQueryBusy = false;
+    $("ai-run").disabled = false;
+  }
+}
+
 async function recordingAction(event) {
   const button = event.target.closest("button");
 
@@ -313,6 +417,16 @@ async function recordingAction(event) {
   }
 
   try {
+    if (button.dataset.filesDelete !== undefined) {
+      await deleteFiles();
+      return;
+    }
+
+    if (button.dataset.clear) {
+      await clearRecordings(button);
+      return;
+    }
+
     if (button.dataset.channelState) {
       await service.setChannelState(button.dataset.channel, button.dataset.channelState);
       $("error").hidden = true;
@@ -383,16 +497,19 @@ document.addEventListener("error", event => {
   }
 }, true);
 $("record-form").addEventListener("submit", submitRecording);
+// Track edits separately from server state so background refreshes are safe.
+$("ai-query").addEventListener("input", () => { aiQueryDirty = true; });
+$("ai-query-form").addEventListener("submit", submitAiQuery);
 $("record-dismiss").addEventListener("click", () => $("record-dialog").close());
 
-for (const id of ["channel", "search", "date", "genre"]) {
+for (const id of ["channel", "search", "genre"]) {
   $(id).addEventListener("input", () => {
     limit = GUIDE_PAGE_SIZE;
     renderGuide();
   });
 }
 
-for (const id of ["live-title", "live-genre"]) {
+for (const id of ["live-title", "live-genre", "live-programme"]) {
   $(id).addEventListener("input", () => {
     if (state) {
       renderLive();
@@ -405,5 +522,6 @@ $("more").addEventListener("click", () => {
   renderGuide();
 });
 
+initTheme();
 refresh();
 setInterval(refresh, REFRESH_INTERVAL_MS);

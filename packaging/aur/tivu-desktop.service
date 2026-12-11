@@ -1,0 +1,18 @@
+[Unit]
+Description=Tivu recording app and tray
+After=graphical-session.target network-online.target
+Wants=network-online.target
+PartOf=graphical-session.target
+Conflicts=tivu.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tivu --tray
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

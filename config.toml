@@ -12,8 +12,7 @@ max_recordings_gb = 100
 [sources]
 channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
 epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
-channels_refresh_minutes = 720
-epg_refresh_minutes = 360
+refresh_minutes = 720
 exclude_channels = ["*Sky*"]
 
 [recording]
@@ -29,3 +28,11 @@ command = ["mpv"]
 
 [time]
 timezone = "Europe/Rome"
+
+[llm]
+enabled = true
+model = "gpt-6.2-sol"
+reasoning_effort = "low"
+max_programmes = 5000
+max_results = 50
+timeout_seconds = 30

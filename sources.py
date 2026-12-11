@@ -13,6 +13,7 @@ from domain import HTTP_SCHEMES
 _GZIP_MAGIC = b"\x1f\x8b"
 _XMLTV_FORMAT = "%Y%m%d%H%M%S"
 _XMLTV_OFFSET_FORMAT = _XMLTV_FORMAT + " %z"
+_YEAR_DIGITS = 4
 _STREAM_PREFIXES = ("http://", "https://")
 _QUALITY_LABELS = (("UHD", 2160), ("4K", 2160), ("FHD", 1080), ("HD", 720))
 
@@ -176,6 +177,8 @@ def parse_epg(data, channels, now):
                 "channel": channel["name"], "url": channel["url"],
                 "title": element.findtext("title") or "Untitled programme",
                 "description": element.findtext("desc") or "",
+                "subtitle": element.findtext("sub-title") or "",
+                "year": (element.findtext("date") or "").strip()[:_YEAR_DIGITS],
                 "categories": categories,
                 "start": start, "end": end,
             })

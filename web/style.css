@@ -1,18 +1,48 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font: 16px system-ui, sans-serif;
+  --background: #f3f6fa;
+  --surface: #ffffff;
+  --text: #172235;
+  --muted: #526078;
+  --border: #bdc8d8;
+  --accent: #2555a4;
+  --accent-hover: #3469bf;
+  --highlight: #174e97;
+  --warning: #963c17;
+  --error-background: #fce3df;
+  --button-text: #ffffff;
+  --radius: 6px;
+  --button-width: 7rem;
+  background: var(--background);
+  color: var(--text);
+}
+
+/* Use the system palette before the saved preference is loaded. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #10151e;
+    --surface: #19212e;
+    --text: #e6edf7;
+    --muted: #aebbd0;
+    --border: #46536a;
+    --highlight: #9dc8ff;
+    --warning: #ffbb9c;
+    --error-background: #5c242a;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
   --background: #10151e;
   --surface: #19212e;
   --text: #e6edf7;
   --muted: #aebbd0;
   --border: #46536a;
-  --accent: #2555a4;
-  --accent-hover: #3469bf;
   --highlight: #9dc8ff;
   --warning: #ffbb9c;
-  --radius: 6px;
-  background: var(--background);
-  color: var(--text);
+  --error-background: #5c242a;
 }
 
 [hidden] { display: none !important; }
@@ -30,8 +60,13 @@ header {
   gap: 20px;
 }
 
-h1 { letter-spacing: -.05em; }
+h1 { display: flex; align-items: center; gap: 12px; letter-spacing: -.05em; }
+.brand-icon { flex-shrink: 0; }
 h2 { font-size: 1.2rem; }
+
+/* Keep queue-wide actions beside their section title on narrow screens too. */
+.section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.section-heading button { flex-shrink: 0; }
 
 section {
   background: var(--surface);
@@ -56,7 +91,7 @@ label {
 
 form p { flex-basis: 100%; }
 
-input, select, button {
+input, select, button, textarea {
   font: inherit;
   border-radius: var(--radius);
   padding: 10px;
@@ -66,7 +101,22 @@ input, select, button {
   min-width: 0;
 }
 
-button { cursor: pointer; background: var(--accent); }
+/* Keep the action beside the query without shrinking the button. */
+#ai-query-form { flex-wrap: nowrap; }
+#ai-query-form label { min-width: 0; }
+#ai-run { flex-shrink: 0; }
+#ai-query { resize: vertical; }
+
+/* Use one width for every button, including tabs and form actions. */
+button {
+  box-sizing: border-box;
+  width: var(--button-width);
+  max-width: 100%;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: var(--accent);
+  color: var(--button-text);
+}
 button:hover { background: var(--accent-hover); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
@@ -79,8 +129,8 @@ button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px;
   padding-bottom: 12px;
 }
 
-.tabs button { background: transparent; }
-.tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--highlight); }
+.tabs button { background: transparent; color: var(--text); }
+.tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--highlight); color: var(--button-text); }
 
 .item {
   border-top: 1px solid var(--border);
@@ -96,15 +146,19 @@ button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px;
 .channel-icon { width: 48px; height: 48px; object-fit: contain; flex-shrink: 0; }
 .meta, p, small { color: var(--muted); }
 .meta { margin-top: 5px; font-size: .9rem; }
-.actions { display: flex; gap: 8px; flex-shrink: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; max-width: 100%; }
 a { color: var(--highlight); }
 code { overflow-wrap: anywhere; }
 .warning { color: var(--warning); }
 progress { display: block; width: 100%; margin-top: 10px; }
 
+/* Match the storage scale to the configured capacity. */
+#storage-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
+#storage-scale span { padding-top: 5px; border-top: 1px solid var(--border); }
+
 #error {
   padding: 15px;
-  background: #5c242a;
+  background: var(--error-background);
   border-radius: var(--radius);
   position: sticky;
   top: 10px;
@@ -124,5 +178,5 @@ dialog::backdrop { background: #000a; }
 
 @media(max-width: 650px) {
   body { padding: 12px; }
-  .item, header { align-items: start; flex-direction: column; }
+  .item { align-items: start; flex-direction: column; }
 }

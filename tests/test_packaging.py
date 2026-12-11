@@ -71,7 +71,13 @@ class PackagingTests(unittest.TestCase):
         )
 
     def test_launcher_arguments(self):
-        for arguments in ([], ["--help"], ["--config", "/custom/config.toml"]):
+        for arguments in (
+            [], ["--help"], ["--tray"], ["--recommend"],
+            ["--chatgpt-login"], ["--chatgpt-login", "new"], ["--chatgpt-status"],
+            ["--chatgpt-logout"],
+            ["--tray", "--config", "/custom/config.toml"],
+            ["--config", "/custom/config.toml"], ["--tray", "--config=/custom/config.toml"],
+        ):
             with self.subTest(arguments=arguments):
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
@@ -79,9 +85,14 @@ class PackagingTests(unittest.TestCase):
                     patch.object(_LAUNCHER.runpy, "run_path") as run,
                 ):
                     _LAUNCHER.main()
-                    expected = arguments or [
-                        "--config", str(self._home / "config/tivu/config.toml"),
-                    ]
+                    expected = arguments.copy()
+
+                    if "--help" not in arguments and not any(
+                        value.startswith("--config") for value in arguments
+                    ):
+                        expected.extend((
+                            "--config", str(self._home / "config/tivu/config.toml"),
+                        ))
                     self.assertEqual(sys.argv[1:], expected)
                     run.assert_called_once_with(
                         "/usr/lib/tivu/recorder.py", run_name="__main__",

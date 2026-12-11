@@ -5,11 +5,13 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from domain import ChannelState, Source, Status
+from domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
 
 _DATABASE_TIMEOUT = 30
 _RECOVERY_ERROR = "Daemon restarted; any partial recording is preserved"
 _EXPIRED_ERROR = "Recording window expired"
+_AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
+_AI_QUERY_KEY = "ai_query"
 
 
 class Store:
@@ -30,6 +32,9 @@ class Store:
                 );
                 CREATE TABLE IF NOT EXISTS disabled_channels (
                     name TEXT PRIMARY KEY
+                );
+                CREATE TABLE IF NOT EXISTS preferences (
+                    name TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS programmes (
                     id INTEGER PRIMARY KEY, channel TEXT, url TEXT, title TEXT,
@@ -58,11 +63,24 @@ class Store:
             if "categories" not in columns:
                 db.execute("ALTER TABLE programmes ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'")
 
+            # Keep recommendation metadata when the guide is cached.
+            for column in ("subtitle", "year"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE programmes ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+
             columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
 
             if "series_id" not in columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN series_id INTEGER")
                 db.execute("ALTER TABLE recordings ADD COLUMN programme_start REAL")
+
+            # Existing schedules remain manual; AI entries retain their channel identity.
+            if "origin" not in columns:
+                db.execute(
+                    f"ALTER TABLE recordings ADD COLUMN origin TEXT NOT NULL "
+                    f"DEFAULT '{RecordingOrigin.MANUAL.value}'"
+                )
+                db.execute("ALTER TABLE recordings ADD COLUMN ai_channel TEXT")
 
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS series_episode "
@@ -84,12 +102,31 @@ class Store:
         with self._connect() as db:
             return [dict(row) for row in db.execute(query, parameters)]
 
-    def recover(self):
+    def ai_query(self):
+        rows = self._rows("SELECT value FROM preferences WHERE name=?", (_AI_QUERY_KEY,))
+        return rows[0]["value"] if rows else ""
+
+    def save_ai_query(self, query):
+        # Keep viewing preferences outside provider configuration.
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO preferences(name,value) VALUES(?,?) "
+                "ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                (_AI_QUERY_KEY, query),
+            )
+
+    def recover(self, now):
         # Preserve partial files; resumed attempts receive new filenames.
         with self._connect() as db:
             db.execute(
                 "UPDATE recordings SET status=?,error=? WHERE status=?",
                 (Status.SCHEDULED, _RECOVERY_ERROR, Status.RECORDING),
+            )
+            # Do not launch overdue AI picks or resume their partial captures at startup.
+            db.execute(
+                "UPDATE recordings SET status=?,error=? "
+                "WHERE origin=? AND status=? AND start<=?",
+                (Status.MISSED, _AI_START_ERROR, RecordingOrigin.AI, Status.SCHEDULED, now),
             )
 
     def add_recording(self, name, url, start, end, created):
@@ -110,8 +147,81 @@ class Store:
             if not result.rowcount:
                 raise ValueError("Recording not found or no longer cancellable")
 
+    def schedule_ai(self, programmes, padding, now):
+        # Upsert selected AI picks; keep unselected, manual, and active recordings.
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            for programme in programmes:
+                start, end = programme["start"], programme["end"]
+
+                if start <= now or end is None or end <= start:
+                    continue
+
+                title, channel, url = programme["title"], programme["channel"], programme["url"]
+
+                if db.execute(
+                    "SELECT 1 FROM disabled_channels WHERE name=?", (channel,),
+                ).fetchone():
+                    continue
+
+                duplicate = db.execute(
+                    "SELECT 1 FROM recordings WHERE name=? AND status IN (?,?) AND ("
+                    "(origin=? AND ai_channel=? AND status=? AND start<? AND end>?) OR "
+                    "(url=? AND start<=? AND end>=? AND origin!=?))",
+                    (title, Status.SCHEDULED, Status.RECORDING, RecordingOrigin.AI,
+                     channel, Status.RECORDING, end, start, url, start, end, RecordingOrigin.AI),
+                ).fetchone()
+
+                if duplicate:
+                    continue
+
+                pending = db.execute(
+                    "SELECT id FROM recordings WHERE origin=? AND ai_channel=? "
+                    "AND name=? AND status=?",
+                    (RecordingOrigin.AI, channel, title, Status.SCHEDULED),
+                ).fetchone()
+                # If pre-roll has elapsed, wait for the future programme start instead.
+                capture_start = start - padding["start"]
+
+                if capture_start <= now:
+                    capture_start = start
+
+                values = (url, capture_start, end + padding["end"], now)
+
+                if pending:
+                    db.execute(
+                        "UPDATE recordings SET url=?,start=?,end=?,created=?,error=NULL WHERE id=?",
+                        (*values, pending["id"]),
+                    )
+                    continue
+
+                db.execute(
+                    "INSERT INTO recordings(url,start,end,created,name,origin,ai_channel) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (*values, title, RecordingOrigin.AI, channel),
+                )
+
     def series(self):
         return self._rows("SELECT * FROM series ORDER BY title,channel")
+
+    def clear_recordings(self, group):
+        # Clear one queue atomically; active captures and retained files are untouched.
+        with self._connect() as db:
+            if group == RecordingGroup.RECURRING:
+                db.execute(
+                    "UPDATE recordings SET status=? WHERE series_id IN "
+                    "(SELECT id FROM series) AND status=?",
+                    (Status.CANCELLED, Status.SCHEDULED),
+                )
+                db.execute("DELETE FROM series")
+                return
+
+            origin = RecordingOrigin.AI if group == RecordingGroup.AI else RecordingOrigin.MANUAL
+            db.execute(
+                "UPDATE recordings SET status=? WHERE status=? AND origin=? AND series_id IS NULL",
+                (Status.CANCELLED, Status.SCHEDULED, origin),
+            )
 
     def add_series(self, title, channel, padding, now):
         with self._connect() as db:
@@ -148,7 +258,7 @@ class Store:
             )
 
     def _schedule_series(self, db, now):
-        # Materialize new guide entries once, including individually cancelled episodes.
+        # Schedule unseen episodes; pruned cancellations may be scheduled again.
         db.execute(
             "INSERT OR IGNORE INTO recordings"
             "(name,url,start,end,created,series_id,programme_start) "
@@ -167,6 +277,18 @@ class Store:
 
     def recordings(self):
         return self._rows("SELECT * FROM recordings ORDER BY start DESC")
+
+    def prune_recordings(self, active_ids=()):
+        # Keep cancelled captures until their process exits; never remove video files.
+        parameters = [Status.SCHEDULED, Status.RECORDING, *active_ids]
+        query = "DELETE FROM recordings WHERE status NOT IN (?,?)"
+
+        if active_ids:
+            placeholders = ",".join("?" for _ in active_ids)
+            query += f" AND id NOT IN ({placeholders})"
+
+        with self._connect() as db:
+            return [row["id"] for row in db.execute(query + " RETURNING id", parameters)]
 
     def due(self, now):
         return self._rows(
@@ -246,10 +368,13 @@ class Store:
 
             db.execute("DELETE FROM programmes")
             db.executemany(
-                "INSERT INTO programmes(channel,url,title,description,start,end,categories) "
-                "VALUES(:channel,:url,:title,:description,:start,:end,:categories)",
+                "INSERT INTO programmes(channel,url,title,description,start,end,categories,subtitle,year) "
+                "VALUES(:channel,:url,:title,:description,:start,:end,:categories,:subtitle,:year)",
                 [
-                    {**row, "categories": json.dumps(row.get("categories", []))}
+                    {
+                        **row, "categories": json.dumps(row.get("categories", [])),
+                        "subtitle": row.get("subtitle", ""), "year": row.get("year", ""),
+                    }
                     for row in programmes
                 ],
             )

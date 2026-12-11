@@ -8,12 +8,17 @@ import shutil
 import signal
 import threading
 import time
+from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from configuration import load_config
-from domain import ChannelState, HTTP_SCHEMES, MAX_NAME_LENGTH, SECONDS_PER_MINUTE, RecordingMode, Source, Status
+from chatgpt import ChatGPTSession
+from domain import ChannelState, HTTP_SCHEMES, MAX_NAME_LENGTH, SECONDS_PER_MINUTE, RecordingGroup, RecordingMode, Source, Status
 from drivers import CaptureDriver, InstanceLock, LibraryDriver, PlaybackDriver, SourceReader, StorageDriver
+from recommendations import Recommender
 from sources import parse_channels, parse_epg
 from storage import Store
 from webserver import make_server
@@ -28,6 +33,11 @@ _FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
 _STOPPED_ERROR = "Daemon stopped; partial file preserved"
 _STORAGE_POLL_SECONDS = 10
+
+
+class _RefreshMode(Enum):
+    DELAYED = "delayed"
+    IMMEDIATE = "immediate"
 
 
 class Recorder:
@@ -55,7 +65,10 @@ class Recorder:
         self._file_lock = threading.Lock()
         self._attempts = {}
         self._retry_at = {}
-        self._store.recover()
+        now = time.time()
+        self._store.recover(now)
+        self._store.expire(now)
+        self._prune_recordings()
 
     def stop(self):
         self._stop_event.set()
@@ -96,8 +109,29 @@ class Recorder:
     def delete_series(self, series_id):
         self._store.delete_series(series_id)
 
+    def clear_recordings(self, payload):
+        group = RecordingGroup(payload.get("group"))
+
+        # Finish any ongoing recommendation update before clearing its queue.
+        with self._source_lock:
+            self._store.clear_recordings(group)
+
     def cancel(self, recording_id):
         self._store.cancel(recording_id)
+
+    def save_ai_query(self, payload):
+        query = payload.get("query")
+
+        if not isinstance(query, str):
+            raise ValueError("Enter an AI query")
+
+        with self._source_lock:
+            self._store.save_ai_query(query)
+
+    def run_ai(self):
+        # Serialize manual runs with guide refreshes and queue clearing.
+        with self._source_lock:
+            self._schedule_ai()
 
     def set_channel_state(self, payload):
         name = payload.get("channel")
@@ -146,10 +180,7 @@ class Recorder:
 
         # Serialize deletion with capture startup and active-file checks.
         with self._file_lock:
-            if any(
-                row["file"] == filename and row["status"] == Status.RECORDING
-                for row in self._store.recordings()
-            ):
+            if filename in self._capture_files():
                 raise ValueError("Stop the recording before deleting its file")
 
             self._library.delete(filename)
@@ -181,9 +212,32 @@ class Recorder:
             except Exception as error:
                 _LOG.exception("Could not refresh %s", source.value)
                 self._store.fail_source(source, attempted, str(error))
+                return
 
-    def refresh_loop(self):
-        due = {source: 0 for source in Source}
+            if source == Source.EPG and self._config["llm"]["enabled"]:
+                self._refresh_ai()
+
+    def _refresh_ai(self):
+        # Recommendation failures must not invalidate a successfully downloaded guide.
+        try:
+            self._schedule_ai()
+        except Exception:
+            _LOG.exception("Could not refresh AI recordings")
+
+    def _schedule_ai(self):
+        programmes = Recommender(self._config, store=self._store).select()
+        recording = self._config["recording"]
+        padding = {
+            "start": recording["start_padding_seconds"],
+            "end": recording["end_padding_seconds"],
+        }
+        self._store.schedule_ai(programmes, padding, time.time())
+
+    def refresh_loop(self, mode=_RefreshMode.DELAYED):
+        # Reuse saved data at startup unless a download was explicitly requested.
+        delay = SECONDS_PER_MINUTE * self._config["sources"]["refresh_minutes"]
+        first = time.monotonic() + delay if mode == _RefreshMode.DELAYED else 0
+        due = {source: first for source in Source}
 
         while not self._stop_event.is_set():
             for source in due:
@@ -194,7 +248,7 @@ class Recorder:
                     continue
 
                 self.refresh(source)
-                minutes = self._config["sources"][source.value + "_refresh_minutes"]
+                minutes = self._config["sources"]["refresh_minutes"]
                 due[source] = time.monotonic() + SECONDS_PER_MINUTE * minutes
 
             self._stop_event.wait(_SOURCE_POLL_SECONDS)
@@ -288,6 +342,7 @@ class Recorder:
         while not self._stop_event.is_set() or self._active:
             now = time.time()
             self._poll_active(now)
+            self._prune_recordings()
 
             if self._stop_event.is_set():
                 time.sleep(_SHUTDOWN_POLL_SECONDS)
@@ -297,16 +352,25 @@ class Recorder:
             self._launch_due(now)
             self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
 
+    def _prune_recordings(self):
+        # Drop terminal rows and retry state, protecting captures still stopping.
+        for recording_id in self._store.prune_recordings(tuple(self._active)):
+            self._attempts.pop(recording_id, None)
+            self._retry_at.pop(recording_id, None)
+
+    def _capture_files(self):
+        # Cancellation changes status before FFmpeg exits; protect stopping captures too.
+        return {
+            row["file"] for row in self._store.recordings()
+            if row["file"] and (row["status"] == Status.RECORDING or row["id"] in self._active)
+        }
+
     def _clean_storage(self):
         if time.monotonic() < self._storage_due:
             return
 
         # Cleanup runs on the capture thread so no recording starts during deletion.
-        protected = {
-            row["file"] for row in self._store.recordings()
-            if row["status"] == Status.RECORDING and row["file"]
-        }
-        self._storage.clean(protected)
+        self._storage.clean(self._capture_files())
         self._storage_due = time.monotonic() + _STORAGE_POLL_SECONDS
 
     def state(self):
@@ -316,6 +380,7 @@ class Recorder:
             "storage": self._storage.usage(),
             "recordings": self._store.recordings(),
             "series": self._store.series(),
+            "ai_query": self._store.ai_query(),
             "files": self._library.files(),
             "channels": [
                 {
@@ -333,7 +398,7 @@ class Recorder:
         }
 
 
-def _serve(config):
+def _serve(config, desktop=None, refresh=_RefreshMode.DELAYED):
     recorder = Recorder(config)
     server = make_server(config["server"], recorder)
 
@@ -341,12 +406,15 @@ def _serve(config):
     def _shutdown(signum, frame):
         recorder.stop()
 
+        if desktop is not None:
+            desktop.close()
+
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
     scheduler = threading.Thread(target=recorder.scheduler_loop, name="scheduler")
     threads = [
         scheduler,
-        threading.Thread(target=recorder.refresh_loop, name="sources", daemon=True),
+        threading.Thread(target=recorder.refresh_loop, args=(refresh,), name="sources", daemon=True),
         threading.Thread(target=server.serve_forever, name="http", daemon=True),
     ]
 
@@ -354,25 +422,97 @@ def _serve(config):
         thread.start()
 
     _LOG.info("Dashboard: http://%s:%s", config["server"]["host"], config["server"]["port"])
-    recorder.wait()
-    server.shutdown()
-    server.server_close()
-    scheduler.join()
+    try:
+        if desktop is None:
+            recorder.wait()
+        else:
+            desktop.run(recorder.stop)
+    finally:
+        recorder.stop()
+        server.shutdown()
+        server.server_close()
+        scheduler.join()
+
+
+def _print_recommendations(config):
+    programmes = Recommender(config).select()
+    zone = ZoneInfo(config["time"]["timezone"])
+
+    if not programmes:
+        print("No matching programmes.")
+        return
+
+    for programme in programmes:
+        start = datetime.fromtimestamp(programme["start"], zone).isoformat(timespec="minutes")
+        end = (
+            datetime.fromtimestamp(programme["end"], zone).isoformat(timespec="minutes")
+            if programme["end"] is not None else "unknown"
+        )
+        print(f"{start} – {end} | {programme['channel']} | {programme['title']}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=_ROOT / "config.toml")
+    parser.add_argument(
+        "--refresh", action="store_true", help="download playlist and guide at startup",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tray", action="store_true", help="show the desktop tray menu")
+    mode.add_argument(
+        "--recommend", action="store_true", help="print LLM recommendations from the cached guide and exit",
+    )
+    mode.add_argument(
+        "--chatgpt-login", nargs="?", const="", metavar="ACCOUNT",
+        help="sign in with ChatGPT; optional saved client ID or 'new'",
+    )
+    mode.add_argument("--chatgpt-logout", action="store_true", help="sign out of the active ChatGPT account")
+    mode.add_argument("--chatgpt-status", action="store_true", help="list saved ChatGPT accounts")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     config = load_config(args.config)
+
+    if args.chatgpt_login is not None or args.chatgpt_logout or args.chatgpt_status:
+        try:
+            session = ChatGPTSession()
+
+            if args.chatgpt_login is not None:
+                label = session.login(args.chatgpt_login or None)
+                print(f"You're using your ChatGPT plan: {label}")
+                print("Manage usage: https://chatgpt.com/settings/usage")
+            elif args.chatgpt_logout:
+                session.logout()
+                print("Signed out of ChatGPT.")
+            else:
+                print(session.status())
+        except (RuntimeError, ValueError, OSError) as error:
+            parser.error(str(error))
+
+        return
+
+    # A one-shot recommendation can run beside the daemon without starting workers.
+    if args.recommend:
+        try:
+            _print_recommendations(config)
+        except (RuntimeError, ValueError, OSError) as error:
+            parser.error(str(error))
+
+        return
 
     if not shutil.which(config["recording"]["ffmpeg"]):
         parser.error("FFmpeg was not found; configure recording.ffmpeg")
 
     try:
         with InstanceLock(config["storage"]["database"]):
-            _serve(config)
+            desktop = None
+
+            if args.tray:
+                from desktop import TrayDriver
+
+                desktop = TrayDriver(config["server"])
+
+            refresh = _RefreshMode.IMMEDIATE if args.refresh else _RefreshMode.DELAYED
+            _serve(config, desktop, refresh)
     except RuntimeError as error:
         parser.error(str(error))
 

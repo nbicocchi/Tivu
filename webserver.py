@@ -17,10 +17,14 @@ _BINARY_TYPE = "application/octet-stream"
 _MAX_REQUEST_BYTES = 65_536
 _STATIC_FILES = {
     "/": "index.html", "/app.js": "app.js", "/style.css": "style.css",
-    "/api.js": "api.js", "/service.js": "service.js",
+    "/api.js": "api.js", "/service.js": "service.js", "/theme.js": "theme.js",
+    "/icon.svg": "icon.svg",
 }
 _STATE_PATH = "/api/state"
 _RECORDINGS_PATH = "/api/recordings"
+_CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
+_AI_QUERY_PATH = "/api/ai/query"
+_AI_RUN_PATH = "/api/ai/run"
 _PLAY_PATH = "/api/play"
 _LIVE_PATH = "/api/live"
 _CHANNEL_STATE_PATH = "/api/channels/state"
@@ -117,6 +121,14 @@ def handler_for(recorder):
             try:
                 payload = self._payload()
 
+                if self.path == _AI_QUERY_PATH:
+                    recorder.save_ai_query(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _AI_RUN_PATH:
+                    recorder.run_ai()
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
                 if self.path == _PLAY_PATH:
                     recorder.play(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
@@ -137,6 +149,10 @@ def handler_for(recorder):
                     recording_id = recorder.schedule(payload)
                     return self._json(HTTPStatus.CREATED, {"id": recording_id})
 
+                if self.path == _CLEAR_RECORDINGS_PATH:
+                    recorder.clear_recordings(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
                 match = _DELETE_SERIES_ROUTE.fullmatch(self.path)
 
                 if match:
@@ -156,6 +172,8 @@ def handler_for(recorder):
                 return self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
             except OSError as error:
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except RuntimeError as error:
+                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
 
     return _Handler
 

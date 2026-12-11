@@ -6,10 +6,11 @@ pkgdesc='Local TV recorder with a browser-based programme guide'
 arch=('any')
 url='https://github.com/nbicocchi/Tivu'
 license=('MIT')
-depends=('python' 'ffmpeg' 'tzdata')
+depends=('python' 'ffmpeg' 'tzdata' 'python-pyjwt' 'python-cryptography')
 makedepends=('git')
 checkdepends=('nodejs')
 optdepends=(
+  'pyside6: desktop tray launcher'
   'mpv: play live channels and recordings (default player)'
   'vlc: alternative player'
 )
@@ -18,10 +19,14 @@ conflicts=('tivu')
 source=(
   'tivu::git+https://github.com/nbicocchi/Tivu.git'
   'tivu.service'
+  'tivu-desktop.service'
+  'tivu.desktop'
 )
 sha256sums=(
   'SKIP'
   '4e596f25254543087194809d582a57d33681fae2dec107c68ec02eb544f88a9c'
+  '408d06fb0f0686288509b3a55613588d381b723297257fa0a7caa27625b059f5'
+  'e48040710827692792ac73c70ff85fe76f9f5ac3f256feb6c2e8c787c3ff988a'
 )
 
 pkgver() {
@@ -32,20 +37,25 @@ pkgver() {
 check() {
   cd "$srcdir/tivu"
   python -m unittest discover -s tests
-  node --test tests/test_web.mjs
+  node --test tests/*.mjs
 }
 
 package() {
   cd "$srcdir/tivu"
 
   # Keep code read-only; the launcher creates per-user writable paths.
-  install -Dm644 configuration.py domain.py drivers.py recorder.py \
+  install -Dm644 chatgpt.py configuration.py desktop.py domain.py drivers.py llm.py oauth.py \
+    recommendations.py recorder.py \
     sources.py storage.py webserver.py -t "$pkgdir/usr/lib/tivu"
-  install -Dm644 web/*.js web/*.html web/*.css -t "$pkgdir/usr/lib/tivu/web"
+  install -Dm644 web/*.js web/*.html web/*.css web/*.svg -t "$pkgdir/usr/lib/tivu/web"
   install -Dm644 config.toml "$pkgdir/usr/share/tivu/config.toml"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm755 tivu.py "$pkgdir/usr/bin/tivu"
   install -Dm644 "$srcdir/tivu.service" \
     "$pkgdir/usr/lib/systemd/user/tivu.service"
+  install -Dm644 "$srcdir/tivu-desktop.service" \
+    "$pkgdir/usr/lib/systemd/user/tivu-desktop.service"
+  install -Dm644 "$srcdir/tivu.desktop" \
+    "$pkgdir/usr/share/applications/tivu.desktop"
 }

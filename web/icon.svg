@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#2555a4"/>
+  <!-- A wide screen and antenna keep the TV readable at favicon size. -->
+  <path d="m23 12 9 8 9-8" fill="none" stroke="#9dc8ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="9" y="20" width="46" height="33" rx="9" fill="#e6edf7"/>
+  <rect x="14" y="25" width="31" height="23" rx="5" fill="#10151e"/>
+  <path d="m26 30 10 6.5L26 43Z" fill="#9dc8ff"/>
+  <circle cx="50" cy="31" r="2" fill="#2555a4"/>
+  <circle cx="50" cy="41" r="2" fill="#2555a4"/>
+  <path d="M20 53v3m24-3v3" stroke="#e6edf7" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -28,6 +28,9 @@ __pycache__/
 /packaging/aur/*.src.tar.*
 
 # Local secrets.
+chatgpt.json
+chatgpt.json.lock
+.chatgpt-*
 .env
 .env.*
 !.env.example

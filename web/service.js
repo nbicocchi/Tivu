@@ -6,7 +6,13 @@ export const Status = Object.freeze({
 });
 
 export const RecordingMode = Object.freeze({ONCE: "once", SERIES: "series"});
+export const RecordingOrigin = Object.freeze({MANUAL: "manual", AI: "ai"});
+export const RecordingGroup = Object.freeze({
+  RECURRING: "series", MANUAL: "scheduled", AI: "ai-scheduled"
+});
 export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
+export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
+const UPCOMING_WINDOW_SECONDS = 60 * 60;
 
 export class RecorderService {
   #api;
@@ -17,6 +23,14 @@ export class RecorderService {
 
   refresh() {
     return this.#api.state();
+  }
+
+  saveAiQuery(query) {
+    return this.#api.saveAiQuery(query);
+  }
+
+  runAi() {
+    return this.#api.runAi();
   }
 
   schedule(payload) {
@@ -47,6 +61,10 @@ export class RecorderService {
     return this.#api.cancel(id);
   }
 
+  clearRecordings(group) {
+    return this.#api.clearRecordings(group);
+  }
+
   play(name) {
     return this.#api.play(name);
   }
@@ -60,11 +78,24 @@ export class RecorderService {
   }
 
   liveChannels(channels, programmes, now) {
-    // Index current programmes once, keeping channels without guide data visible.
+    // Index current and upcoming programmes, retaining channels without guide data.
     const current = new Map();
+    const upcoming = new Map();
 
     for (const row of programmes) {
-      if (row.start > now || row.end == null || row.end <= now) {
+      if (row.start > now + UPCOMING_WINDOW_SECONDS) {
+        continue;
+      }
+
+      if (row.start > now) {
+        const rows = upcoming.get(row.url) ?? [];
+        rows.push(row);
+        upcoming.set(row.url, rows);
+
+        continue;
+      }
+
+      if (row.end == null || row.end <= now) {
         continue;
       }
 
@@ -75,24 +106,54 @@ export class RecorderService {
       }
     }
 
-    return channels.map(channel => ({...channel, programme: current.get(channel.url)}));
+    return channels.map(channel => ({
+      ...channel,
+      programme: current.get(channel.url),
+      upcoming: (upcoming.get(channel.url) ?? []).sort((left, right) => left.start - right.start)
+    }));
   }
 
   deleteFile(name) {
     return this.#api.deleteFile(name);
   }
 
+  async deleteFiles(files, recordings) {
+    // Keep active captures; the server rechecks each file before deletion.
+    const active = new Set(recordings
+      .filter(row => row.status === Status.RECORDING)
+      .map(row => row.file));
+
+    for (const file of files) {
+      if (active.has(file.name)) {
+        continue;
+      }
+
+      await this.deleteFile(file.name);
+    }
+  }
+
   genres(programmes) {
     return [...new Set(programmes.flatMap(row => row.categories ?? []))].sort();
   }
 
-  filterChannels(channels, title, genre) {
+  filterChannels(channels, title, genre, availability = ProgrammeFilter.ALL) {
     const search = title.trim().toLowerCase();
 
-    // Match channel names, but use the current programme for genre.
-    return channels.filter(row =>
-      row.name.toLowerCase().includes(search) &&
-      this.matchesGenre(row.programme ?? {}, genre));
+    // Apply availability and genre to the programmes displayed on each channel.
+    return channels.filter(row => {
+      const programmes = [row.programme, ...(row.upcoming ?? [])].filter(Boolean);
+
+      if (availability === ProgrammeFilter.WITH && !programmes.length) {
+        return false;
+      }
+
+      if (availability === ProgrammeFilter.WITHOUT && programmes.length) {
+        return false;
+      }
+
+      return row.name.toLowerCase().includes(search) &&
+        (!genre || programmes.some(programme => this.matchesGenre(programme, genre)));
+    });
   }
 
   matchesGenre(programme, genre) {
@@ -105,7 +166,12 @@ export class RecorderService {
 
   isSingleScheduled(row) {
     // Recurring episodes are represented by their rule, not this list.
-    return row.status === Status.SCHEDULED && row.series_id == null;
+    return row.status === Status.SCHEDULED && row.series_id == null &&
+      row.origin !== RecordingOrigin.AI;
+  }
+
+  isAiScheduled(row) {
+    return row.status === Status.SCHEDULED && row.origin === RecordingOrigin.AI;
   }
 
   isScheduled(programme, recordings) {

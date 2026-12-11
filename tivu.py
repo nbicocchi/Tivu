@@ -1,6 +1,7 @@
 #!/usr/bin/python
 """Start the installed app with per-user storage."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,12 @@ def _config():
 
 
 def main():
-    if len(sys.argv) == 1:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--config")
+    args, _ = parser.parse_known_args()
+
+    # Desktop flags must still use per-user paths in installed launches.
+    if args.config is None and "--help" not in sys.argv and "-h" not in sys.argv:
         sys.argv.extend(("--config", str(_config())))
 
     sys.path.insert(0, str(_APP))

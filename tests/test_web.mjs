@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {RecorderAPI} from "../web/api.js";
-import {RecorderService, RecordingMode, Status, ChannelState} from "../web/service.js";
+import {RecorderService, RecordingGroup, RecordingMode, RecordingOrigin, Status, ChannelState, ProgrammeFilter} from "../web/service.js";
 
 const JSON_TYPE = "application/json";
 const PROGRAMME = Object.freeze({
@@ -71,6 +71,21 @@ test("service deletes a recurring rule through the API", async context => {
   assert.deepEqual(await new RecorderService().deleteSeries(1), {ok: true});
 });
 
+test("service clears each recording group through the API", async context => {
+  let selected;
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(path, "/api/recordings/clear");
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body), {group: selected});
+    return {ok: true, json: async () => ({ok: true})};
+  });
+
+  for (const group of Object.values(RecordingGroup)) {
+    selected = group;
+    assert.deepEqual(await new RecorderService().clearRecordings(group), {ok: true});
+  }
+});
+
 test("service recognizes pending programmes", () => {
   const service = new RecorderService({});
   const scheduled = {...PROGRAMME, status: Status.SCHEDULED};
@@ -99,6 +114,31 @@ test("service delegates cancellation", async () => {
   });
   await service.cancel(PROGRAMME.id);
   assert.equal(cancelled, PROGRAMME.id);
+});
+
+test("service saves the AI query and runs scheduling through the API", async context => {
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    requests.push([path, options.method, JSON.parse(options.body)]);
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  const service = new RecorderService();
+  await service.saveAiQuery("Classic films\nDocumentaries");
+  await service.runAi();
+  assert.deepEqual(requests, [
+    ["/api/ai/query", "POST", {query: "Classic films\nDocumentaries"}],
+    ["/api/ai/run", "POST", {}]
+  ]);
+});
+
+test("AI schedules appear only in their own scheduled group", () => {
+  const service = new RecorderService({});
+  const row = {...PROGRAMME, status: Status.SCHEDULED, origin: RecordingOrigin.AI};
+  assert.equal(service.isSingleScheduled(row), false);
+  assert.equal(service.isAiScheduled(row), true);
+  assert.equal(service.isAiScheduled({...row, origin: RecordingOrigin.MANUAL}), false);
+  assert.equal(service.isAiScheduled({...row, status: Status.RECORDING}), false);
+  assert.equal(service.isAiScheduled({...row, status: "cancelled"}), false);
 });
 
 test("service plays a file through the API", async context => {
@@ -138,7 +178,7 @@ test("service changes channel state through the API", async context => {
   );
 });
 
-test("live channels show only current programmes and keep every channel", () => {
+test("live channels show current and upcoming programmes and keep every channel", () => {
   const service = new RecorderService({});
   const channels = [
     {name: "Channel One", url: PROGRAMME.url},
@@ -151,14 +191,30 @@ test("live channels show only current programmes and keep every channel", () => 
     PROGRAMME
   ];
   assert.deepEqual(service.liveChannels(channels, programmes, PROGRAMME.start), [
-    {...channels[0], programme: PROGRAMME},
-    {...channels[1], programme: undefined}
+    {...channels[0], programme: PROGRAMME, upcoming: [programmes[2]]},
+    {...channels[1], programme: undefined, upcoming: []}
   ]);
   assert.deepEqual(service.liveChannels(channels, [PROGRAMME], PROGRAMME.end), [
-    {...channels[0], programme: undefined},
-    {...channels[1], programme: undefined}
+    {...channels[0], programme: undefined, upcoming: []},
+    {...channels[1], programme: undefined, upcoming: []}
   ]);
   assert.deepEqual(service.liveChannels([], programmes, PROGRAMME.start), []);
+});
+
+test("upcoming programmes include the one-hour boundary and sort by start", () => {
+  const service = new RecorderService({});
+  const hour = 60 * 60;
+  const now = PROGRAMME.start;
+  const channel = {name: "Channel One", url: PROGRAMME.url};
+  const boundary = {...PROGRAMME, start: now + hour, end: null, categories: ["Film"]};
+  const next = {...PROGRAMME, start: now + 1};
+  const later = {...PROGRAMME, start: now + hour + 1};
+  const rows = service.liveChannels([channel], [later, boundary, next, PROGRAMME], now);
+
+  assert.equal(rows[0].programme, PROGRAMME);
+  assert.deepEqual(rows[0].upcoming, [next, boundary]);
+  assert.deepEqual(service.filterChannels(rows, "", "Film"), rows);
+  assert.deepEqual(service.filterChannels(rows, "", "Sport"), []);
 });
 
 test("service deletes a file through the API", async context => {
@@ -171,6 +227,23 @@ test("service deletes a file through the API", async context => {
     return {ok: true, json: async () => ({ok: true})};
   });
   assert.deepEqual(await new RecorderService().deleteFile(name), {ok: true});
+});
+
+test("service deletes all files except active recordings", async () => {
+  const deleted = [];
+  const service = new RecorderService({
+    deleteFile: async name => { deleted.push(name); }
+  });
+  const files = [{name: "Finished.ts"}, {name: "Active.ts"}, {name: "Failed.ts"}];
+  const recordings = [
+    {file: "Active.ts", status: Status.RECORDING},
+    {file: "Finished.ts", status: "completed"}
+  ];
+
+  await service.deleteFiles(files, recordings);
+  assert.deepEqual(deleted, ["Finished.ts", "Failed.ts"]);
+  await service.deleteFiles([], recordings);
+  assert.equal(deleted.length, 2);
 });
 
 test("channel filters combine channel title and current programme genre", () => {
@@ -187,6 +260,22 @@ test("channel filters combine channel title and current programme genre", () => 
   assert.deepEqual(service.filterChannels(channels, "No guide", ""), [channels[2]]);
   assert.deepEqual(service.filterChannels(channels, "", "Film"), [channels[0]]);
   assert.deepEqual(service.filterChannels(channels, "", ""), channels);
+});
+
+test("channel filters match displayed programme availability", () => {
+  const service = new RecorderService({});
+  const channels = [
+    {name: "Current", programme: PROGRAMME, upcoming: []},
+    {name: "Upcoming", upcoming: [{...PROGRAMME, categories: ["Film"]}]},
+    {name: "No guide", upcoming: []},
+    {name: "Missing guide"}
+  ];
+
+  assert.deepEqual(service.filterChannels(channels, "", "", ProgrammeFilter.ALL), channels);
+  assert.deepEqual(service.filterChannels(channels, "", "", ProgrammeFilter.WITH), channels.slice(0, 2));
+  assert.deepEqual(service.filterChannels(channels, "", "", ProgrammeFilter.WITHOUT), channels.slice(2));
+  assert.deepEqual(service.filterChannels(channels, "Upcoming", "Film", ProgrammeFilter.WITH), [channels[1]]);
+  assert.deepEqual(service.filterChannels(channels, "", "Film", ProgrammeFilter.WITHOUT), []);
 });
 
 test("service lists unique sorted EPG genres", () => {
@@ -222,12 +311,25 @@ test("Channels and guide render optional logos and hide failed images", async co
     return elements.get(id);
   };
   globalThis.document = {
+    documentElement: {dataset: {}},
     getElementById: element,
     querySelector: element,
     addEventListener: (name, listener) => listeners.set(name, listener)
   };
   context.after(() => { delete globalThis.document; });
-  context.mock.method(globalThis, "setInterval", () => {});
+  globalThis.window = {
+    localStorage: {getItem: () => null},
+    matchMedia: () => ({matches: true, addEventListener: () => {}})
+  };
+  context.after(() => { delete globalThis.window; });
+  const now = 1500;
+  const millisecondsPerSecond = 1000;
+  context.mock.method(Date, "now", () => now * millisecondsPerSecond);
+  let poll;
+  let queues = {recordings: [], series: []};
+  let files = [];
+  let aiQuery = "Classic films";
+  context.mock.method(globalThis, "setInterval", callback => { poll = callback; });
   context.mock.method(globalThis, "fetch", async () => ({
     ok: true,
     json: async () => ({
@@ -238,31 +340,69 @@ test("Channels and guide render optional logos and hide failed images", async co
       ],
       programmes: [
         {...PROGRAMME, channel: "Logo channel"},
-        {...PROGRAMME, id: 2, title: "No logo programme", url: "https://example.com/no-logo"}
+        {...PROGRAMME, id: 2, title: "No logo programme", url: "https://example.com/no-logo"},
+        {...PROGRAMME, id: 3, title: "Finished programme", url: "", end: now - 1},
+        {...PROGRAMME, id: 4, title: "Just ended programme", url: "", end: now},
+        {...PROGRAMME, id: 5, title: "Future programme", url: "https://example.com/no-logo", start: now + 1},
+        {...PROGRAMME, id: 6, title: "Earlier programme", url: "", start: PROGRAMME.start - 1}
       ],
-      sources: [], recordings: [], series: [], files: [],
+      sources: [], ...queues, files, ai_query: aiQuery,
       storage: {used: 0, maximum: 100}, timezone: "UTC"
     })
   }));
 
   await import("../web/app.js");
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element("ai-query").value, aiQuery);
+  element("ai-query").value = "Unsaved query";
+  listeners.get("ai-query:input")();
+  await poll();
+  assert.equal(element("ai-query").value, "Unsaved query");
 
   const html = element("live-channels").innerHTML;
   assert.match(html, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
   assert.ok(html.indexOf('class="channel-icon"') < html.indexOf("<strong>Logo channel</strong>"));
   assert.equal((html.match(/<img /g) ?? []).length, 1);
   assert.match(html, /<strong>No logo<\/strong>/);
+  assert.match(html, /Test · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
+  assert.match(html, /Up next: Future programme/);
+  assert.doesNotMatch(html, /Up next: Finished programme/);
   assert.match(html, /data-channel-state="disabled">Disable<\/button>/);
   assert.doesNotMatch(html, /Disabled channel/);
   assert.match(element("disabled-channels").innerHTML, /<strong>Disabled channel<\/strong>/);
   assert.match(element("disabled-channels").innerHTML, /data-channel-state="enabled">Enable<\/button>/);
   assert.equal(element("disabled-count").textContent, 1);
+  assert.equal(element("delete-files").disabled, true);
+
+  // Availability changes rerender immediately and survive polling.
+  element("live-programme").value = ProgrammeFilter.WITHOUT;
+  listeners.get("live-programme:input")();
+  assert.match(element("live-channels").innerHTML, /No matching channels/);
+  await poll();
+  assert.match(element("live-channels").innerHTML, /No matching channels/);
+  assert.equal(element("live-programme").value, ProgrammeFilter.WITHOUT);
+  assert.match(element("disabled-channels").innerHTML, /Disabled channel/);
+
+  element("live-programme").value = ProgrammeFilter.WITH;
+  listeners.get("live-programme:input")();
+  assert.equal(element("live-channels").innerHTML, html);
+  element("live-programme").value = ProgrammeFilter.ALL;
+  listeners.get("live-programme:input")();
 
   const guide = element("guide").innerHTML;
+  assert.equal(elements.has("date"), false);
+  assert.equal(element("sources").innerHTML,
+    "<p><strong>Channels (3)</strong> · <strong>EPG (6)</strong> · Last successful refresh: Unknown</p>");
+  assert.equal((element("storage-scale").innerHTML.match(/<span>/g) ?? []).length, 5);
   assert.equal((guide.match(/<img /g) ?? []).length, 1);
   assert.ok(guide.indexOf('class="channel-icon"') < guide.indexOf("<strong>Test</strong>"));
   assert.match(guide, /<strong>No logo programme<\/strong>/);
+  assert.doesNotMatch(guide, /<strong>Finished programme<\/strong>/);
+  assert.doesNotMatch(guide, /<strong>Just ended programme<\/strong>/);
+  assert.match(guide, /<strong>Future programme<\/strong>/);
+  assert.equal(element("guide-count").textContent, "4 programmes · showing 4");
+  assert.ok(guide.indexOf("<strong>Earlier programme</strong>") < guide.indexOf("<strong>Test</strong>"));
+  assert.ok(guide.indexOf("<strong>Test</strong>") < guide.indexOf("<strong>Future programme</strong>"));
 
   // Search matches either title or channel while retaining the channel filter.
   element("search").value = "LOGO CHANNEL";
@@ -287,4 +427,129 @@ test("Channels and guide render optional logos and hide failed images", async co
   const image = {matches: selector => selector === ".channel-icon", hidden: false};
   listeners.get("error")({target: image});
   assert.equal(image.hidden, true);
+
+  for (const group of Object.values(RecordingGroup)) {
+    assert.equal(element(`clear-${group}`).disabled, true);
+  }
+
+  queues = {
+    series: [{id: 1, title: "Series", channel: "Cinema"}],
+    recordings: [
+      {...PROGRAMME, name: "Manual", status: Status.SCHEDULED},
+      {...PROGRAMME, id: 2, name: "AI", status: Status.SCHEDULED, origin: RecordingOrigin.AI}
+    ]
+  };
+  await poll();
+
+  for (const group of Object.values(RecordingGroup)) {
+    assert.equal(element(`clear-${group}`).disabled, false);
+  }
+
+  // Scheduled rows share guide logos and show channel names before their dates.
+  for (const id of [RecordingGroup.MANUAL, RecordingGroup.AI]) {
+    const scheduled = element(id).innerHTML;
+    assert.match(scheduled, /class="channel-details"/);
+    assert.match(scheduled, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
+    assert.match(scheduled, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33/);
+    assert.doesNotMatch(scheduled, /· scheduled/);
+  }
+
+  queues.recordings.push(
+    {...PROGRAMME, id: 3, name: "No logo", url: "https://example.com/no-logo", status: Status.SCHEDULED},
+    {...PROGRAMME, id: 4, name: "Missing channel", url: "https://example.com/missing", status: Status.SCHEDULED}
+  );
+  await poll();
+  assert.equal((element("scheduled").innerHTML.match(/<img /g) ?? []).length, 1);
+  assert.match(element("scheduled").innerHTML, /No logo · 1 Jan 1970/);
+  assert.match(element("scheduled").innerHTML, /Unknown channel · 1 Jan 1970/);
+
+  // Bulk actions require confirmation; rejected confirmations never send requests.
+  const dashboard = await globalThis.fetch("/api/state");
+  globalThis.confirm = () => false;
+  context.after(() => { delete globalThis.confirm; });
+  let requested = false;
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    requested = true;
+    assert.equal(path, "/api/recordings/clear");
+    assert.deepEqual(JSON.parse(options.body), {group: RecordingGroup.MANUAL});
+    assert.equal(element("clear-scheduled").disabled, true);
+    queues.recordings = queues.recordings.filter(row => row.origin === RecordingOrigin.AI);
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  const clearButton = element("clear-scheduled");
+  clearButton.dataset = {clear: RecordingGroup.MANUAL};
+  await listeners.get("click")({
+    target: {closest: () => clearButton}
+  });
+  assert.equal(requested, false);
+
+  globalThis.confirm = () => true;
+  await listeners.get("click")({target: {closest: () => clearButton}});
+  assert.equal(requested, true);
+  assert.equal(clearButton.disabled, true);
+  assert.equal(element("clear-ai-scheduled").disabled, false);
+  assert.equal(element("clear-series").disabled, false);
+
+  files = [{name: "Saved.ts", modified: now, size: 100}];
+  await poll();
+  assert.equal(element("delete-files").disabled, false);
+  const deletedFiles = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    assert.equal(path, "/api/files/delete");
+    assert.equal(element("delete-files").disabled, true);
+    deletedFiles.push(JSON.parse(options.body).name);
+    files = [];
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  const deleteButton = {dataset: {filesDelete: ""}};
+  globalThis.confirm = () => false;
+  await listeners.get("click")({target: {closest: () => deleteButton}});
+  assert.deepEqual(deletedFiles, []);
+
+  globalThis.confirm = () => true;
+  await listeners.get("click")({target: {closest: () => deleteButton}});
+  assert.deepEqual(deletedFiles, ["Saved.ts"]);
+  assert.equal(element("delete-files").disabled, true);
+  assert.match(element("history").innerHTML, /No recorded files/);
+
+  const aiRequests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    aiRequests.push(path);
+    assert.equal(element("ai-run").disabled, true);
+
+    if (path === "/api/ai/query") {
+      aiQuery = JSON.parse(options.body).query;
+    }
+
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  const submitAi = () => listeners.get("ai-query-form:submit")({
+    preventDefault: () => {}
+  });
+  await submitAi();
+  assert.deepEqual(aiRequests, ["/api/ai/query", "/api/ai/run"]);
+  assert.equal(aiQuery, "Unsaved query");
+  assert.equal(elements.has("ai-save"), false);
+  assert.equal(element("ai-query-status").textContent, "AI scheduling complete.");
+  assert.equal(element("ai-run").disabled, false);
+
+  context.mock.method(globalThis, "fetch", async path => ({
+    ok: path !== "/api/ai/run", json: async () => ({error: "AI unavailable"})
+  }));
+  await submitAi();
+  assert.equal(element("error").textContent, "AI unavailable");
+  assert.equal(element("ai-query-status").textContent, "");
+  assert.equal(element("ai-run").disabled, false);
 });
