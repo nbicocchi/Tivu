@@ -21,6 +21,7 @@ _STATIC_FILES = {
     "/icon.svg": "icon.svg",
 }
 _STATE_PATH = "/api/state"
+_HEALTH_PATH = "/health"
 _RECORDINGS_PATH = "/api/recordings"
 _CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
 _AI_QUERY_PATH = "/api/ai/query"
@@ -70,6 +71,10 @@ def handler_for(recorder):
 
         def do_GET(self):
             path = urlparse(self.path).path
+
+            # Keep liveness independent of storage and background services.
+            if path == _HEALTH_PATH:
+                return self._json(HTTPStatus.OK, {"ok": True})
 
             if path == _STATE_PATH:
                 return self._json(HTTPStatus.OK, recorder.state())

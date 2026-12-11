@@ -330,6 +330,8 @@ curl -H 'Content-Type: application/json' \
 
 `start` and `end` are Unix timestamps in seconds; replace the example with future
 times. `GET /api/state` returns dashboard data.
+`GET /health` returns `200` with `{"ok": true}` when HTTP is responsive;
+it does not check storage, recording workers, or external services.
 `POST /api/recordings/{id}/cancel` accepts `{}`.
 For recurring recordings, add `"mode":"series"` and `"channel":"Channel name"`
 to the recording payload. `POST /api/series/{id}/delete` accepts `{}`.
