@@ -6,17 +6,21 @@ from importlib import import_module
 _SIGNAL_POLL_MS = 250
 
 
+def has_display():
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 class TrayDriver:
     def __init__(self, server):
-        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            raise RuntimeError("--tray requires a graphical session")
+        if not has_display():
+            raise RuntimeError("Tray requires a graphical session; use --daemon for headless mode")
 
         try:
             widgets = import_module("PySide6.QtWidgets")
             gui = import_module("PySide6.QtGui")
             core = import_module("PySide6.QtCore")
         except ImportError as error:
-            raise RuntimeError("--tray requires PySide6; install requirements-desktop.txt") from error
+            raise RuntimeError("Tray requires PySide6; install requirements-desktop.txt") from error
 
         self._app = widgets.QApplication([])
         self._app.setQuitOnLastWindowClosed(False)

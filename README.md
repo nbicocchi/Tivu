@@ -47,7 +47,7 @@ built-in `tomllib`.
 
 ```bash
 python -m pip install -r requirements.txt
-python recorder.py
+python recorder.py --daemon
 ```
 
 Open **http://127.0.0.1:8000**. Use `--refresh` for an immediate source download.
@@ -67,22 +67,23 @@ categories; uncategorized programmes appear only with **All genres**.
 
 ### Desktop tray
 
-The application menu entry starts Tivu with a tray icon. For manual launches:
+Tivu uses a tray icon when a graphical session is detected; otherwise it runs
+headless. For manual launches:
 
 ```bash
 # Installed package (requires pyside6)
-tivu --tray
+tivu
 
 # From source
 python -m pip install -r requirements-desktop.txt
-python recorder.py --tray
+python recorder.py
 ```
 
 **Show dashboard** opens the browser. **Exit** stops the whole application,
 including active recordings, preserving partial files. This also applies when
 systemd started the desktop app; a normal exit does not trigger a restart.
 KDE supports the tray natively; GNOME needs an AppIndicator/KStatusNotifierItem
-extension. Without `--tray`, no graphical dependencies or session are required.
+extension. Use `--daemon` to run without graphical dependencies or a desktop session.
 
 ## Configuration
 
@@ -133,8 +134,6 @@ concurrent processes serialize refreshes. The daemon never opens a login browser
 on its own. Run sign-in as the same user who runs Tivu.
 
 ```bash
-python recorder.py --chatgpt-login new       # Add another account/workspace
-python recorder.py --chatgpt-login oaiapp_ID # Select a saved registration
 python recorder.py --chatgpt-logout
 ```
 
@@ -146,6 +145,11 @@ reports it; disconnect the app in ChatGPT settings. No API-key fallback is used.
 Edit the **Query** under **Scheduled recordings (AI)**, then choose **Save**
 to save and run it. The query is stored in SQLite, not in the LLM configuration.
 Manual runs use the cached guide and schedule the selected programmes.
+
+Under **Programme guide (AI)**, enter a query and choose **Search** to discover
+programmes in the cached guide. Queries and results are not saved; nothing is
+scheduled until you choose **Record**. This box requires the LLM to be enabled
+and uses the same programme and result limits as AI scheduling.
 
 With the LLM enabled and a query saved, every successful EPG download
 automatically schedules recommendations, including downloads forced by `--refresh`.
@@ -161,18 +165,14 @@ and recurring rules remain. Without cancellation history, recurring rules can
 schedule a cancelled episode again on a later guide refresh; delete the rule
 to prevent this.
 
-Set `enabled = true`, then request recommendations from the cached guide:
+Set `enabled = true` to show the AI section in the GUI.
+Requests send your saved query and programme metadata to the configured LLM.
 
-```bash
-python recorder.py --recommend
-# Installed package:
-tivu --recommend
-```
-
-The command sends your saved query and programme metadata to the configured LLM.
-It prints up to `max_results` matches with channel and local start/end times,
-then exits without recording anything. It can run alongside the daemon.
-Run the daemon with `--refresh` first to populate or refresh the guide.
+With the LLM enabled, EPG downloads also send all unique categories in a separate
+request, even without a saved query. Synonyms, translations and variants are merged
+into a shorter vocabulary that replaces programme categories; genre filters stay
+unchanged. Playlist refreshes do not invoke category normalization.
+Failed or incomplete mappings preserve all original categories.
 
 `max_programmes` caps the input at the earliest 100 guide events by default.
 Only programmes starting in the future are sent. Later events beyond the cap

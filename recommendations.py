@@ -53,7 +53,7 @@ class Recommender:
         self._store = store
         self._llm = llm
 
-    def select(self):
+    def select(self, query=None):
         settings = self._config["llm"]
 
         if not settings["enabled"]:
@@ -62,7 +62,9 @@ class Recommender:
         store = self._store if self._store is not None else Store(
             self._config["storage"]["database"],
         )
-        query = store.ai_query()
+        # Discovery supplies transient preferences without reading or changing saved ones.
+        if query is None:
+            query = store.ai_query()
 
         if not query.strip():
             raise RuntimeError("Enter an AI query in AI scheduled recordings")

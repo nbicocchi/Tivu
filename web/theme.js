@@ -11,7 +11,7 @@ function savedTheme() {
 }
 
 export function initTheme() {
-  const select = document.getElementById("theme");
+  const toggle = document.getElementById("theme");
   const media = window.matchMedia(DARK_QUERY);
   const saved = savedTheme();
   let preference = Object.values(THEMES).includes(saved) ? saved : null;
@@ -20,11 +20,11 @@ export function initTheme() {
   const apply = () => {
     const theme = preference ?? (media.matches ? THEMES.DARK : THEMES.LIGHT);
     document.documentElement.dataset.theme = theme;
-    select.value = theme;
+    toggle.checked = theme === THEMES.DARK;
   };
 
-  select.addEventListener("change", () => {
-    preference = select.value;
+  toggle.addEventListener("change", () => {
+    preference = toggle.checked ? THEMES.DARK : THEMES.LIGHT;
     apply();
 
     try {

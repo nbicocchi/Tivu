@@ -95,7 +95,7 @@ class TrayTests(unittest.TestCase):
 class LauncherTests(unittest.TestCase):
     def test_headless_needs_no_qt(self):
         with (
-            patch.object(sys, "argv", ["recorder.py"]),
+            patch.object(sys, "argv", ["recorder.py", "--daemon"]),
             patch.object(recorder.logging, "basicConfig"),
             patch.dict(sys.modules, {"desktop": None, "PySide6": None}),
             patch.object(recorder, "load_config", return_value={
@@ -119,7 +119,7 @@ class LauncherTests(unittest.TestCase):
         }
 
         with (
-            patch.object(sys, "argv", ["recorder.py", "--refresh"]),
+            patch.object(sys, "argv", ["recorder.py", "--daemon", "--refresh"]),
             patch.object(recorder.logging, "basicConfig"),
             patch.object(recorder, "load_config", return_value=config),
             patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
@@ -130,7 +130,7 @@ class LauncherTests(unittest.TestCase):
 
         serve.assert_called_once_with(config, None, recorder._RefreshMode.IMMEDIATE)
 
-    def test_tray_flag(self):
+    def test_default_tray(self):
         config = {
             "server": _SERVER,
             "recording": {"ffmpeg": "ffmpeg"},
@@ -138,11 +138,12 @@ class LauncherTests(unittest.TestCase):
         }
 
         with (
-            patch.object(sys, "argv", ["recorder.py", "--tray"]),
+            patch.object(sys, "argv", ["recorder.py"]),
             patch.object(recorder.logging, "basicConfig"),
             patch.object(recorder, "load_config", return_value=config),
             patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
             patch.object(recorder, "InstanceLock"),
+            patch.object(desktop, "has_display", return_value=True),
             patch.object(desktop, "TrayDriver") as tray,
             patch.object(recorder, "_serve") as serve,
         ):
@@ -150,6 +151,28 @@ class LauncherTests(unittest.TestCase):
 
         tray.assert_called_once_with(_SERVER)
         serve.assert_called_once_with(config, tray.return_value, recorder._RefreshMode.DELAYED)
+
+    def test_auto_headless(self):
+        config = {
+            "recording": {"ffmpeg": "ffmpeg"},
+            "storage": {"database": "/unused"},
+        }
+
+        with (
+            patch.object(sys, "argv", ["recorder.py"]),
+            patch.object(recorder.logging, "basicConfig"),
+            patch.object(recorder, "load_config", return_value=config),
+            patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
+            patch.object(recorder, "InstanceLock"),
+            patch.dict(desktop.os.environ, {}, clear=True),
+            patch.dict(sys.modules, {"PySide6": None}),
+            patch.object(desktop, "TrayDriver") as tray,
+            patch.object(recorder, "_serve") as serve,
+        ):
+            recorder.main()
+
+        tray.assert_not_called()
+        serve.assert_called_once_with(config, None, recorder._RefreshMode.DELAYED)
 
     def test_shutdown_modes(self):
         for mode in ("headless", "tray", "signal", "failure"):

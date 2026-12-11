@@ -64,6 +64,13 @@ h1 { display: flex; align-items: center; gap: 12px; letter-spacing: -.05em; }
 .brand-icon { flex-shrink: 0; }
 h2 { font-size: 1.2rem; }
 
+/* Keep long paths and source URLs inside the Stats box. */
+#configuration { display: grid; gap: 20px; }
+#configuration h4 { margin: 0 0 12px; }
+#configuration dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; }
+#configuration dt { color: var(--muted); }
+#configuration dd { margin: 0; overflow-wrap: anywhere; }
+
 /* Keep queue-wide actions beside their section title on narrow screens too. */
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
 .section-heading button { flex-shrink: 0; }
@@ -102,10 +109,10 @@ input, select, button, textarea {
 }
 
 /* Keep the action beside the query without shrinking the button. */
-#ai-query-form { flex-wrap: nowrap; }
-#ai-query-form label { min-width: 0; }
-#ai-run { flex-shrink: 0; }
-#ai-query { resize: vertical; }
+#ai-query-form, #ai-guide-form { flex-wrap: nowrap; }
+#ai-query-form label, #ai-guide-form label { min-width: 0; }
+#ai-run, #ai-guide-search { flex-shrink: 0; }
+#ai-query, #ai-guide-query { resize: vertical; }
 
 /* Use one width for every button, including tabs and form actions. */
 button {
@@ -121,13 +128,82 @@ button:hover { background: var(--accent-hover); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
 
-.tabs {
+/* A native checkbox provides keyboard support; the track shows both theme choices. */
+.theme-switch {
+  --theme-size: 40px;
+  --theme-inset: 4px;
+  position: relative;
+  display: block;
+  flex: none;
+  width: calc(2 * var(--theme-size));
+  height: var(--theme-size);
+}
+
+.theme-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.theme-track {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--theme-size);
+  background: var(--surface);
+}
+
+.theme-track::before {
+  content: "";
+  position: absolute;
+  inset: var(--theme-inset) auto var(--theme-inset) var(--theme-inset);
+  width: calc(var(--theme-size) - 2 * var(--theme-inset));
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.theme-track svg {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.theme-switch input:checked + .theme-track::before { transform: translateX(var(--theme-size)); }
+.theme-switch input:not(:checked) + .theme-track svg:first-child,
+.theme-switch input:checked + .theme-track svg:last-child { color: var(--button-text); }
+.theme-switch input:focus-visible + .theme-track { outline: 2px solid var(--highlight); outline-offset: 3px; }
+
+/* Keep source refresh outside the tab group and styled as an action. */
+.dashboard-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 24px;
   border-bottom: 1px solid var(--border);
   padding-bottom: 12px;
 }
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  gap: 8px;
+}
+
+#refresh-guide { width: auto; margin-left: auto; }
 
 .tabs button { background: transparent; color: var(--text); }
 .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--highlight); color: var(--button-text); }
@@ -152,9 +228,6 @@ code { overflow-wrap: anywhere; }
 .warning { color: var(--warning); }
 progress { display: block; width: 100%; margin-top: 10px; }
 
-/* Match the storage scale to the configured capacity. */
-#storage-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
-#storage-scale span { padding-top: 5px; border-top: 1px solid var(--border); }
 
 #error {
   padding: 15px;

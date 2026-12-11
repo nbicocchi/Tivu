@@ -8,16 +8,15 @@ import shutil
 import signal
 import threading
 import time
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo
 
 from configuration import load_config
 from chatgpt import ChatGPTSession
 from domain import ChannelState, HTTP_SCHEMES, MAX_NAME_LENGTH, SECONDS_PER_MINUTE, RecordingGroup, RecordingMode, Source, Status
 from drivers import CaptureDriver, InstanceLock, LibraryDriver, PlaybackDriver, SourceReader, StorageDriver
+from genres import GenreNormalizer
 from recommendations import Recommender
 from sources import parse_channels, parse_epg
 from storage import Store
@@ -33,6 +32,21 @@ _FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
 _STOPPED_ERROR = "Daemon stopped; partial file preserved"
 _STORAGE_POLL_SECONDS = 10
+_CONFIG_FIELDS = {
+    "server": ("host", "port"),
+    "storage": ("database", "recordings_directory", "cache_directory", "max_recordings_gb"),
+    "sources": ("channels_url", "epg_url", "refresh_minutes", "exclude_channels"),
+    "recording": (
+        "ffmpeg", "container", "max_parallel", "reconnect_attempts",
+        "start_padding_seconds", "end_padding_seconds",
+    ),
+    "playback": ("command",),
+    "time": ("timezone",),
+    "llm": (
+        "enabled", "model", "reasoning_effort", "max_programmes", "max_results",
+        "timeout_seconds",
+    ),
+}
 
 
 class _RefreshMode(Enum):
@@ -43,6 +57,7 @@ class _RefreshMode(Enum):
 class Recorder:
     def __init__(self, config, store=None, reader=None, captures=None):
         self._config = config
+        self._genres = GenreNormalizer(config["llm"])
         self._store = store if store is not None else Store(config["storage"]["database"])
         self._reader = reader if reader is not None else SourceReader(
             config["sources"], config["storage"]["cache_directory"],
@@ -133,6 +148,15 @@ class Recorder:
         with self._source_lock:
             self._schedule_ai()
 
+    def discover_ai(self, payload):
+        query = payload.get("query")
+
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Enter an AI query")
+
+        # Return a request-local snapshot; discovery never changes preferences or schedules.
+        return Recommender(self._config, store=self._store).select(query)
+
     def set_channel_state(self, payload):
         name = payload.get("channel")
 
@@ -197,6 +221,11 @@ class Recorder:
         programmes = parse_epg(cached, channels, now) if cached is not None else []
         return channels, programmes
 
+    def refresh_sources(self):
+        # Refresh channels first so the downloaded guide resolves against the new playlist.
+        for source in Source:
+            self.refresh(source)
+
     def refresh(self, name):
         source = Source(name)
 
@@ -205,7 +234,11 @@ class Recorder:
 
             try:
                 data = self._reader.fetch(source)
+                _LOG.info("Downloaded %s", source.value)
                 channels, programmes = self._source_snapshot(source, data, attempted)
+                if source == Source.EPG:
+                    self._genres.normalize(programmes)
+
                 self._reader.cache(source, data)
                 self._store.save_source(source, channels, programmes, attempted)
                 _LOG.info("Refreshed %s", source.value)
@@ -375,11 +408,17 @@ class Recorder:
 
     def state(self):
         return {
+            # Expose selected settings only; future credentials stay private.
+            "configuration": {
+                section: {key: self._config[section][key] for key in keys}
+                for section, keys in _CONFIG_FIELDS.items()
+            },
             "timezone": self._config["time"]["timezone"],
             "recordings_directory": self._captures.directory,
             "storage": self._storage.usage(),
             "recordings": self._store.recordings(),
             "series": self._store.series(),
+            "ai_enabled": self._config["llm"]["enabled"],
             "ai_query": self._store.ai_query(),
             "files": self._library.files(),
             "channels": [
@@ -434,37 +473,18 @@ def _serve(config, desktop=None, refresh=_RefreshMode.DELAYED):
         scheduler.join()
 
 
-def _print_recommendations(config):
-    programmes = Recommender(config).select()
-    zone = ZoneInfo(config["time"]["timezone"])
-
-    if not programmes:
-        print("No matching programmes.")
-        return
-
-    for programme in programmes:
-        start = datetime.fromtimestamp(programme["start"], zone).isoformat(timespec="minutes")
-        end = (
-            datetime.fromtimestamp(programme["end"], zone).isoformat(timespec="minutes")
-            if programme["end"] is not None else "unknown"
-        )
-        print(f"{start} – {end} | {programme['channel']} | {programme['title']}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=_ROOT / "config.toml")
+    parser.add_argument(
+        "--config", type=Path, default=_ROOT / "config.toml", help="use a custom configuration file",
+    )
     parser.add_argument(
         "--refresh", action="store_true", help="download playlist and guide at startup",
     )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--tray", action="store_true", help="show the desktop tray menu")
+    mode.add_argument("--daemon", action="store_true", help="run without the desktop tray")
     mode.add_argument(
-        "--recommend", action="store_true", help="print LLM recommendations from the cached guide and exit",
-    )
-    mode.add_argument(
-        "--chatgpt-login", nargs="?", const="", metavar="ACCOUNT",
-        help="sign in with ChatGPT; optional saved client ID or 'new'",
+        "--chatgpt-login", action="store_true", help="sign in with ChatGPT through the browser",
     )
     mode.add_argument("--chatgpt-logout", action="store_true", help="sign out of the active ChatGPT account")
     mode.add_argument("--chatgpt-status", action="store_true", help="list saved ChatGPT accounts")
@@ -472,12 +492,12 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     config = load_config(args.config)
 
-    if args.chatgpt_login is not None or args.chatgpt_logout or args.chatgpt_status:
+    if args.chatgpt_login or args.chatgpt_logout or args.chatgpt_status:
         try:
             session = ChatGPTSession()
 
-            if args.chatgpt_login is not None:
-                label = session.login(args.chatgpt_login or None)
+            if args.chatgpt_login:
+                label = session.login()
                 print(f"You're using your ChatGPT plan: {label}")
                 print("Manage usage: https://chatgpt.com/settings/usage")
             elif args.chatgpt_logout:
@@ -490,15 +510,6 @@ def main():
 
         return
 
-    # A one-shot recommendation can run beside the daemon without starting workers.
-    if args.recommend:
-        try:
-            _print_recommendations(config)
-        except (RuntimeError, ValueError, OSError) as error:
-            parser.error(str(error))
-
-        return
-
     if not shutil.which(config["recording"]["ffmpeg"]):
         parser.error("FFmpeg was not found; configure recording.ffmpeg")
 
@@ -506,10 +517,12 @@ def main():
         with InstanceLock(config["storage"]["database"]):
             desktop = None
 
-            if args.tray:
-                from desktop import TrayDriver
+            if not args.daemon:
+                from desktop import TrayDriver, has_display
 
-                desktop = TrayDriver(config["server"])
+                # Headless sessions run without importing Qt.
+                if has_display():
+                    desktop = TrayDriver(config["server"])
 
             refresh = _RefreshMode.IMMEDIATE if args.refresh else _RefreshMode.DELAYED
             _serve(config, desktop, refresh)

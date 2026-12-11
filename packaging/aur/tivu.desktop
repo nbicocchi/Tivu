@@ -2,7 +2,7 @@
 Type=Application
 Name=Tivu
 Comment=Record TV and open the dashboard
-Exec=tivu --tray
+Exec=tivu
 Icon=video-television
 Terminal=false
 Categories=AudioVideo;Video;TV;

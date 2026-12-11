@@ -208,13 +208,15 @@ class Store:
     def clear_recordings(self, group):
         # Clear one queue atomically; active captures and retained files are untouched.
         with self._connect() as db:
-            if group == RecordingGroup.RECURRING:
+            if group in (RecordingGroup.RECURRING, RecordingGroup.MANUAL):
                 db.execute(
                     "UPDATE recordings SET status=? WHERE series_id IN "
                     "(SELECT id FROM series) AND status=?",
                     (Status.CANCELLED, Status.SCHEDULED),
                 )
                 db.execute("DELETE FROM series")
+
+            if group == RecordingGroup.RECURRING:
                 return
 
             origin = RecordingOrigin.AI if group == RecordingGroup.AI else RecordingOrigin.MANUAL

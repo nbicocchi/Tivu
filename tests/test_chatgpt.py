@@ -390,18 +390,22 @@ class AuthCliTests(unittest.TestCase):
                     session.return_value.status.return_value = "Signed out."
                     recorder.main()
 
+                if command == "--chatgpt-login":
+                    session.return_value.login.assert_called_once_with()
+
                 serve.assert_not_called()
                 executable.assert_not_called()
                 self.assertTrue(output.getvalue())
 
-    def test_select_saved_account(self):
+    def test_rejects_login_account(self):
         with (
             patch.object(sys, "argv", ["recorder.py", "--chatgpt-login", _CLIENT]),
-            patch.object(recorder.logging, "basicConfig"),
             patch.object(recorder, "ChatGPTSession") as session,
-            patch.object(recorder, "load_config", return_value={}),
-            patch("sys.stdout", new_callable=io.StringIO),
+            patch("sys.stderr", new_callable=io.StringIO) as output,
         ):
-            recorder.main()
+            with self.assertRaises(SystemExit) as error:
+                recorder.main()
 
-        session.return_value.login.assert_called_once_with(_CLIENT)
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("unrecognized arguments", output.getvalue())
+        session.assert_not_called()

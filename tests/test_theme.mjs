@@ -5,9 +5,9 @@ import {initTheme} from "../web/theme.js";
 function setup(context, saved, system) {
   const listeners = new Map();
   const values = new Map([["tivu-theme", saved]]);
-  const select = {
-    value: "",
-    addEventListener: (name, listener) => listeners.set(`select:${name}`, listener)
+  const toggle = {
+    checked: false,
+    addEventListener: (name, listener) => listeners.set(`toggle:${name}`, listener)
   };
   const media = {
     matches: system === "dark",
@@ -21,7 +21,7 @@ function setup(context, saved, system) {
     documentElement: {dataset: {}},
     getElementById: id => {
       assert.equal(id, "theme");
-      return select;
+      return toggle;
     }
   };
   globalThis.window = {
@@ -36,51 +36,51 @@ function setup(context, saved, system) {
     delete globalThis.window;
   });
 
-  return {select, media, storage, listeners, values};
+  return {toggle, media, storage, listeners, values};
 }
 
 test("theme defaults to the system and follows changes", context => {
-  const {select, media, listeners} = setup(context, null, "light");
+  const {toggle, media, listeners} = setup(context, null, "light");
   initTheme();
-  assert.equal(select.value, "light");
+  assert.equal(toggle.checked, false);
   assert.equal(document.documentElement.dataset.theme, "light");
 
   media.matches = true;
   listeners.get("media:change")();
-  assert.equal(select.value, "dark");
+  assert.equal(toggle.checked, true);
   assert.equal(document.documentElement.dataset.theme, "dark");
 });
 
 test("saved theme overrides the system", context => {
-  const {select, listeners} = setup(context, "light", "dark");
+  const {toggle, listeners} = setup(context, "light", "dark");
   initTheme();
-  assert.equal(select.value, "light");
+  assert.equal(toggle.checked, false);
   listeners.get("media:change")();
   assert.equal(document.documentElement.dataset.theme, "light");
 });
 
 test("theme choice is saved and stops following the system", context => {
-  const {select, listeners, values} = setup(context, null, "dark");
+  const {toggle, listeners, values} = setup(context, null, "dark");
   initTheme();
-  select.value = "light";
-  listeners.get("select:change")();
+  toggle.checked = false;
+  listeners.get("toggle:change")();
   assert.equal(values.get("tivu-theme"), "light");
   listeners.get("media:change")();
   assert.equal(document.documentElement.dataset.theme, "light");
 });
 
 test("invalid saved theme falls back to the system", context => {
-  const {select} = setup(context, "invalid", "dark");
+  const {toggle} = setup(context, "invalid", "dark");
   initTheme();
-  assert.equal(select.value, "dark");
+  assert.equal(toggle.checked, true);
 });
 
 test("theme switching works when storage is blocked", context => {
-  const {select, listeners, storage} = setup(context, null, "light");
+  const {toggle, listeners, storage} = setup(context, null, "light");
   storage.getItem = () => { throw new Error("Blocked"); };
   storage.setItem = () => { throw new Error("Blocked"); };
   initTheme();
-  select.value = "dark";
-  listeners.get("select:change")();
+  toggle.checked = true;
+  listeners.get("toggle:change")();
   assert.equal(document.documentElement.dataset.theme, "dark");
 });

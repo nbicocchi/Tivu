@@ -1,5 +1,6 @@
 const JSON_TYPE = "application/json";
 const STATE_PATH = "/api/state";
+const REFRESH_PATH = "/api/refresh";
 const RECORDINGS_PATH = "/api/recordings";
 const PLAY_PATH = "/api/play";
 const LIVE_PATH = "/api/live";
@@ -8,6 +9,7 @@ const SERIES_PATH = "/api/series";
 const DELETE_FILE_PATH = "/api/files/delete";
 const AI_QUERY_PATH = "/api/ai/query";
 const AI_RUN_PATH = "/api/ai/run";
+const AI_DISCOVER_PATH = "/api/ai/discover";
 const METHOD = Object.freeze({GET: "GET", POST: "POST"});
 
 // Keep HTTP details out of application and rendering code.
@@ -34,12 +36,20 @@ export class RecorderAPI {
     return this.#request(STATE_PATH, METHOD.GET);
   }
 
+  refreshSources() {
+    return this.#request(REFRESH_PATH, METHOD.POST, {});
+  }
+
   saveAiQuery(query) {
     return this.#request(AI_QUERY_PATH, METHOD.POST, {query});
   }
 
   runAi() {
     return this.#request(AI_RUN_PATH, METHOD.POST, {});
+  }
+
+  discoverAi(query) {
+    return this.#request(AI_DISCOVER_PATH, METHOD.POST, {query});
   }
 
   schedule(payload) {

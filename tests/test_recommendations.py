@@ -90,6 +90,13 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(interests, _QUERY)
         self.assertEqual(limit, self._settings["max_results"])
 
+    def test_transient_query(self):
+        query = "Documentaries about space"
+        self.assertEqual(self._service.select(query), [self._second, self._first])
+        self.assertEqual(self._llm.select.call_args.args[1], query)
+        self._store.ai_query.assert_not_called()
+        self._store.save_ai_query.assert_not_called()
+
     def test_snapshot_after_refresh(self):
         def select(*args):
             self._store.programmes.return_value = [_programme("Replacement")]
@@ -533,48 +540,15 @@ class RecommendationDataTests(unittest.TestCase):
 
 
 class RecommendationCliTests(unittest.TestCase):
-    def test_prints_programmes(self):
+    def test_rejects_removed_option(self):
         with (
             patch.object(sys, "argv", ["recorder.py", "--recommend"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.object(recorder, "load_config", return_value={"time": {"timezone": "UTC"}}),
-            patch.object(recorder, "Recommender") as service,
-            patch.object(recorder, "_serve") as serve,
-            patch.object(recorder, "InstanceLock") as lock,
-            patch.object(recorder.shutil, "which") as executable,
-            patch("sys.stdout", new_callable=io.StringIO) as output,
-        ):
-            service.return_value.select.return_value = [_programme()]
-            recorder.main()
-
-        self.assertIn("Cinema | Classic movie", output.getvalue())
-        self.assertIn("+00:00", output.getvalue())
-        serve.assert_not_called()
-        lock.assert_not_called()
-        executable.assert_not_called()
-
-    def test_empty_output(self):
-        with (
-            patch.object(recorder, "Recommender") as service,
-            patch("sys.stdout", new_callable=io.StringIO) as output,
-        ):
-            service.return_value.select.return_value = []
-            recorder._print_recommendations({"time": {"timezone": "UTC"}})
-
-        self.assertEqual(output.getvalue(), "No matching programmes.\n")
-
-    def test_cli_error(self):
-        with (
-            patch.object(sys, "argv", ["recorder.py", "--recommend"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.object(recorder, "load_config", return_value={}),
-            patch.object(recorder, "Recommender") as service,
+            patch.object(recorder, "load_config") as config,
             patch("sys.stderr", new_callable=io.StringIO) as output,
         ):
-            service.return_value.select.side_effect = RuntimeError("Run --chatgpt-login")
-
             with self.assertRaises(SystemExit) as error:
                 recorder.main()
 
         self.assertEqual(error.exception.code, 2)
-        self.assertIn("Run --chatgpt-login", output.getvalue())
+        self.assertIn("unrecognized arguments: --recommend", output.getvalue())
+        config.assert_not_called()

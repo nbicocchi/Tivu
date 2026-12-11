@@ -25,12 +25,20 @@ export class RecorderService {
     return this.#api.state();
   }
 
+  refreshSources() {
+    return this.#api.refreshSources();
+  }
+
   saveAiQuery(query) {
     return this.#api.saveAiQuery(query);
   }
 
   runAi() {
     return this.#api.runAi();
+  }
+
+  discoverAi(query) {
+    return this.#api.discoverAi(query);
   }
 
   schedule(payload) {

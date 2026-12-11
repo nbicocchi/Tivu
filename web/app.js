@@ -6,8 +6,8 @@ const REFRESH_INTERVAL_MS = 10_000;
 const MILLISECONDS_PER_SECOND = 1000;
 const PERCENT_MAX = 100;
 const BYTES_PER_GB = 1_000_000_000;
-const STORAGE_SCALE_STEPS = 4;
 const TAB_SELECTOR = "[data-tab]";
+const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
 const TAB_KEYS = Object.freeze({
   LEFT: "ArrowLeft", RIGHT: "ArrowRight", FIRST: "Home", LAST: "End"
 });
@@ -15,9 +15,31 @@ const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
   {name: "epg", label: "EPG"}
 ]);
+const CONFIG_GROUPS = Object.freeze([
+  ["server", "Server", {host: "Host", port: "Port"}],
+  ["storage", "Storage", {
+    database: "Database", recordings_directory: "Recording folder",
+    cache_directory: "Cache folder", max_recordings_gb: "Recording limit (GB)"
+  }],
+  ["sources", "Sources", {
+    channels_url: "Channels URL", epg_url: "EPG URL",
+    refresh_minutes: "Refresh interval (min)", exclude_channels: "Excluded channels"
+  }],
+  ["recording", "Recording", {
+    ffmpeg: "FFmpeg", container: "Container", max_parallel: "Parallel recordings",
+    reconnect_attempts: "Reconnect attempts", start_padding_seconds: "Start padding (s)",
+    end_padding_seconds: "End padding (s)"
+  }],
+  ["playback", "Playback", {command: "Player command"}],
+  ["time", "Time", {timezone: "Timezone"}],
+  ["llm", "AI", {
+    enabled: "Enabled", model: "Model", reasoning_effort: "Reasoning effort",
+    max_programmes: "Programme limit", max_results: "Result limit", timeout_seconds: "Timeout (s)"
+  }]
+]);
 const CLEAR_MESSAGES = Object.freeze({
   [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
-  [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings? Running recordings and files are kept.",
+  [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings and delete all recurring rules? Running recordings and files are kept.",
   [RecordingGroup.AI]: "Cancel all AI scheduled recordings? Running recordings and files are kept. Future guide updates may schedule new AI picks."
 });
 const clearingGroups = new Set();
@@ -32,7 +54,10 @@ let limit = GUIDE_PAGE_SIZE;
 let selectedProgramme = null;
 let aiQueryDirty = false;
 let aiQueryBusy = false;
+let aiGuideBusy = false;
+let aiGuideResults = null;
 let deletingFiles = false;
+let refreshingSources = false;
 
 // Toggle panels without resetting their filters or forms.
 function selectTab(name) {
@@ -104,7 +129,7 @@ function recordingHTML(row) {
     </div></div>`;
 }
 
-function programmeHTML(row) {
+function programmeHTML(row, source = ProgrammeSource.GUIDE) {
   const scheduled = service.isScheduled(row, state.recordings);
   const channel = state.channels.find(channel => channel.url === row.url);
   let label = "Record";
@@ -120,7 +145,7 @@ function programmeHTML(row) {
     <div class="details"><strong>${escape(row.title)}</strong>
     <div class="meta">${escape(row.channel)} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
     <details><summary>Description</summary><p>${escape(row.description || "No description available.")}</p></details>
-    </div></div><button data-programme="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
+    </div></div><button data-${source}="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
 }
 
 function renderGuide() {
@@ -142,9 +167,24 @@ function renderGuide() {
     .sort((left, right) => left.start - right.start);
 
   $("guide-count").textContent = `${rows.length} programmes · showing ${Math.min(limit, rows.length)}`;
-  $("guide").innerHTML = rows.slice(0, limit).map(programmeHTML).join("") ||
+  $("guide").innerHTML = rows.slice(0, limit).map(row => programmeHTML(row)).join("") ||
     "<p>No matching programmes. Source data may still be loading.</p>";
   $("more").hidden = rows.length <= limit;
+}
+
+function renderAiGuide() {
+  $("ai-guide-section").hidden = !state.ai_enabled;
+
+  if (aiGuideResults === null) {
+    return;
+  }
+
+  // Keep request-local results across polling, but drop programmes that have ended.
+  const now = Date.now() / MILLISECONDS_PER_SECOND;
+  const rows = aiGuideResults.filter(row => row.end == null || row.end > now);
+  $("ai-guide-results").innerHTML = rows
+    .map(row => programmeHTML(row, ProgrammeSource.AI)).join("") ||
+    "<p>No matching programmes.</p>";
 }
 
 function renderSources() {
@@ -163,18 +203,46 @@ function renderSources() {
   $("sources").innerHTML = `<p>${counts} · Last successful refresh: ${escape(format(latest))}${errors}</p>`;
 }
 
+function renderConfig() {
+  // Render plain text, never editable controls or executable source links.
+  $("configuration").innerHTML = CONFIG_GROUPS.map(([section, title, fields]) => {
+    const config = state.configuration?.[section] ?? {};
+    const rows = Object.entries(fields).map(([key, label]) => {
+      let value = config[key] ?? "—";
+
+      if (Array.isArray(value)) {
+        value = value.join(" · ") || "None";
+      }
+
+      if (typeof value === "boolean") {
+        value = value ? "Yes" : "No";
+      }
+
+      return `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`;
+    }).join("");
+
+    return `<div><h4>${title}</h4><dl>${rows}</dl></div>`;
+  }).join("");
+}
+
 function renderRecordings() {
+  // Hide AI controls until configuration explicitly enables them.
+  $("ai-section").hidden = !state.ai_enabled;
+
   // Polling must not overwrite unsaved query edits.
   if (!aiQueryDirty) {
     $("ai-query").value = state.ai_query ?? "";
   }
 
-  $("clear-series").disabled = !state.series.length || clearingGroups.has(RecordingGroup.RECURRING);
-  $("series").innerHTML = state.series.map(row =>
-    `<div class="item"><div class="details"><strong>${escape(row.title)}</strong>
+  // Recurring rules share the channel logos used by single recordings.
+  $("series").innerHTML = state.series.map(row => {
+    const channel = state.channels.find(channel => channel.name === row.channel);
+
+    return `<div class="item"><div class="channel-details">${channelIcon(channel)}
+      <div class="details"><strong>${escape(row.title)}</strong>
       <div class="meta">${escape(row.channel)} · All episodes</div>
-      </div><button data-series-delete="${row.id}">Delete</button></div>`
-  ).join("") || "<p>No recurring recordings.</p>";
+      </div></div><button data-series-delete="${row.id}">Delete</button></div>`;
+  }).join("");
 
   const groups = [
     ["active", row => row.status === Status.RECORDING],
@@ -187,10 +255,14 @@ function renderRecordings() {
 
     if (id !== "active") {
       rows.sort((a, b) => a.start - b.start);
-      $(`clear-${id}`).disabled = !rows.length || clearingGroups.has(id);
+      const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
+      $(`clear-${id}`).disabled = (!rows.length && !hasRules) || clearingGroups.has(id);
     }
 
-    $(id).innerHTML = rows.map(recordingHTML).join("") || "<p>No recordings.</p>";
+    // The manual box is empty only when both single recordings and rules are absent.
+    const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
+    $(id).innerHTML = rows.map(recordingHTML).join("") ||
+      (hasRules ? "" : "<p>No recordings.</p>");
   }
 
   // Use disk contents so every retained recording attempt is playable.
@@ -273,21 +345,20 @@ async function refresh() {
   try {
     state = await service.refresh();
     $("connection").hidden = true;
-    $("recordings-directory").textContent = state.recordings_directory;
     const {used, maximum} = state.storage;
     const percent = PERCENT_MAX * used / maximum;
-    $("storage-usage").value = Math.min(PERCENT_MAX, percent);
-    // Divide the configured capacity into equal intervals.
-    $("storage-scale").innerHTML = Array.from({length: STORAGE_SCALE_STEPS + 1}, (_, step) =>
-      `<span>${(maximum * step / STORAGE_SCALE_STEPS / BYTES_PER_GB).toFixed(1)} GB</span>`
-    ).join("");
+    // Show actual usage, including values above the configured limit.
+    $("storage-usage").textContent =
+      `${(used / BYTES_PER_GB).toFixed(2)} / ${(maximum / BYTES_PER_GB).toFixed(2)} GB used (${percent.toFixed(1)}%)`;
 
     renderSources();
+    renderConfig();
     renderRecordings();
     renderChannels();
     renderLive();
     renderGenres();
     renderGuide();
+    renderAiGuide();
   } catch (error) {
     $("connection").textContent = "Disconnected · retrying";
     $("connection").hidden = false;
@@ -295,9 +366,29 @@ async function refresh() {
   }
 }
 
-function recordProgramme(id) {
-  const row = state.programmes.find(programme => programme.id === Number(id));
+async function refreshSources() {
+  if (refreshingSources) {
+    return;
+  }
 
+  refreshingSources = true;
+  $("refresh-guide").disabled = true;
+  $("refresh-guide").textContent = "Refreshing…";
+
+  try {
+    await service.refreshSources();
+    $("error").hidden = true;
+    await refresh();
+  } catch (error) {
+    showError(error);
+  } finally {
+    refreshingSources = false;
+    $("refresh-guide").disabled = false;
+    $("refresh-guide").textContent = "Refresh guide";
+  }
+}
+
+function recordProgramme(row) {
   if (!row) {
     return;
   }
@@ -408,6 +499,32 @@ async function submitAiQuery(event) {
   }
 }
 
+async function submitAiDiscovery(event) {
+  event.preventDefault();
+
+  if (aiGuideBusy) {
+    return;
+  }
+
+  aiGuideBusy = true;
+  $("ai-guide-search").disabled = true;
+  $("ai-guide-status").textContent = "Searching…";
+
+  try {
+    const result = await service.discoverAi($("ai-guide-query").value);
+    aiGuideResults = result.programmes;
+    renderAiGuide();
+    $("ai-guide-status").textContent = "Search complete.";
+    $("error").hidden = true;
+  } catch (error) {
+    $("ai-guide-status").textContent = "";
+    showError(error);
+  } finally {
+    aiGuideBusy = false;
+    $("ai-guide-search").disabled = false;
+  }
+}
+
 async function recordingAction(event) {
   const button = event.target.closest("button");
 
@@ -472,8 +589,14 @@ async function recordingAction(event) {
       return;
     }
 
+    // AI results retain their own snapshot even if guide IDs change during polling.
+    if (button.dataset.aiProgramme) {
+      recordProgramme(aiGuideResults?.find(row => row.id === Number(button.dataset.aiProgramme)));
+      return;
+    }
+
     if (button.dataset.programme) {
-      await recordProgramme(button.dataset.programme);
+      recordProgramme(state.programmes.find(row => row.id === Number(button.dataset.programme)));
     }
   } catch (error) {
     showError(error);
@@ -496,9 +619,11 @@ document.addEventListener("error", event => {
   }
 }, true);
 $("record-form").addEventListener("submit", submitRecording);
+$("refresh-guide").addEventListener("click", refreshSources);
 // Track edits separately from server state so background refreshes are safe.
 $("ai-query").addEventListener("input", () => { aiQueryDirty = true; });
 $("ai-query-form").addEventListener("submit", submitAiQuery);
+$("ai-guide-form").addEventListener("submit", submitAiDiscovery);
 $("record-dismiss").addEventListener("click", () => $("record-dialog").close());
 
 for (const id of ["channel", "search", "genre"]) {

@@ -7,7 +7,7 @@ Conflicts=tivu.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/tivu --tray
+ExecStart=/usr/bin/tivu
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

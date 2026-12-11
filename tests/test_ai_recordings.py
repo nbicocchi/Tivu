@@ -45,6 +45,12 @@ class AiRecordingTests(unittest.TestCase):
     def _schedule(self, *programmes):
         self._store.schedule_ai(programmes or [self._programme], _PADDING, self._now)
 
+    def test_state_ai_enabled(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self._config["llm"]["enabled"] = enabled
+                self.assertEqual(self._recorder.state()["ai_enabled"], enabled)
+
     def test_query_persists(self):
         self.assertEqual(self._store.ai_query(), "")
         query = 'Film classici\nDocumentari "storici"'
@@ -68,6 +74,30 @@ class AiRecordingTests(unittest.TestCase):
         row, = self._store.recordings()
         self.assertEqual(row["origin"], RecordingOrigin.AI)
         self.assertEqual(row["name"], self._programme["title"])
+
+    def test_discovery_does_not_save(self):
+        self._recorder.save_ai_query({"query": "Saved preferences"})
+        query = "Space documentaries"
+
+        with patch("recorder.Recommender") as recommender:
+            recommender.return_value.select.return_value = [self._programme]
+            self.assertEqual(
+                self._recorder.discover_ai({"query": query}), [self._programme],
+            )
+            recommender.return_value.select.assert_called_once_with(query)
+
+        self.assertEqual(self._store.ai_query(), "Saved preferences")
+        self.assertEqual(self._store.recordings(), [])
+
+    def test_discovery_invalid_query(self):
+        for value in (None, 42, [], {}, "", " \n"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self._recorder.discover_ai({"query": value})
+
+    def test_discovery_disabled(self):
+        with self.assertRaisesRegex(RuntimeError, "llm.enabled"):
+            self._recorder.discover_ai({"query": "Films"})
 
     def test_manual_ai_error(self):
         with patch("recorder.Recommender") as recommender:

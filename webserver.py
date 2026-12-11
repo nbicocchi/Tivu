@@ -21,11 +21,13 @@ _STATIC_FILES = {
     "/icon.svg": "icon.svg",
 }
 _STATE_PATH = "/api/state"
+_REFRESH_PATH = "/api/refresh"
 _HEALTH_PATH = "/health"
 _RECORDINGS_PATH = "/api/recordings"
 _CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
 _AI_QUERY_PATH = "/api/ai/query"
 _AI_RUN_PATH = "/api/ai/run"
+_AI_DISCOVER_PATH = "/api/ai/discover"
 _PLAY_PATH = "/api/play"
 _LIVE_PATH = "/api/live"
 _CHANNEL_STATE_PATH = "/api/channels/state"
@@ -126,6 +128,10 @@ def handler_for(recorder):
             try:
                 payload = self._payload()
 
+                if self.path == _REFRESH_PATH:
+                    recorder.refresh_sources()
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
                 if self.path == _AI_QUERY_PATH:
                     recorder.save_ai_query(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
@@ -133,6 +139,10 @@ def handler_for(recorder):
                 if self.path == _AI_RUN_PATH:
                     recorder.run_ai()
                     return self._json(HTTPStatus.OK, {"ok": True})
+
+                if self.path == _AI_DISCOVER_PATH:
+                    programmes = recorder.discover_ai(payload)
+                    return self._json(HTTPStatus.OK, {"programmes": programmes})
 
                 if self.path == _PLAY_PATH:
                     recorder.play(payload)

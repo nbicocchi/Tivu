@@ -20,6 +20,16 @@ test("API reads state", async context => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
+test("service refreshes sources through the API", async context => {
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(path, "/api/refresh");
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body), {});
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  assert.deepEqual(await new RecorderService().refreshSources(), {ok: true});
+});
+
 test("API sends JSON and reports errors", async context => {
   context.mock.method(globalThis, "fetch", async (path, options) => {
     assert.equal(path, "/api/recordings");
@@ -139,6 +149,16 @@ test("AI schedules appear only in their own scheduled group", () => {
   assert.equal(service.isAiScheduled({...row, origin: RecordingOrigin.MANUAL}), false);
   assert.equal(service.isAiScheduled({...row, status: Status.RECORDING}), false);
   assert.equal(service.isAiScheduled({...row, status: "cancelled"}), false);
+});
+
+test("service discovers programmes without saving or scheduling", async context => {
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    requests.push([path, options.method, JSON.parse(options.body)]);
+    return {ok: true, json: async () => ({programmes: [PROGRAMME]})};
+  });
+  assert.deepEqual(await new RecorderService().discoverAi("Space"), {programmes: [PROGRAMME]});
+  assert.deepEqual(requests, [["/api/ai/discover", "POST", {query: "Space"}]]);
 });
 
 test("service plays a file through the API", async context => {
@@ -329,6 +349,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   let queues = {recordings: [], series: []};
   let files = [];
   let aiQuery = "Classic films";
+  let aiEnabled = false;
   context.mock.method(globalThis, "setInterval", callback => { poll = callback; });
   context.mock.method(globalThis, "fetch", async () => ({
     ok: true,
@@ -346,13 +367,39 @@ test("Channels and guide render optional logos and hide failed images", async co
         {...PROGRAMME, id: 5, title: "Future programme", url: "https://example.com/no-logo", start: now + 1},
         {...PROGRAMME, id: 6, title: "Earlier programme", url: "", start: PROGRAMME.start - 1}
       ],
-      sources: [], ...queues, files, ai_query: aiQuery,
-      storage: {used: 0, maximum: 100}, timezone: "UTC"
+      sources: [], ...queues, files, ai_query: aiQuery, ai_enabled: aiEnabled,
+      storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
+      configuration: {
+        server: {host: "127.0.0.1", port: 8000},
+        storage: {recordings_directory: "/recordings"},
+        sources: {channels_url: 'https://example.com/?a=1&b=<test>', exclude_channels: ["*Sky*"]},
+        recording: {max_parallel: 4},
+        llm: {enabled: false, model: "test-model", timeout_seconds: 30}
+      }
     })
   }));
 
   await import("../web/app.js");
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element("ai-section").hidden, true);
+  const config = element("configuration").innerHTML;
+  assert.match(config, /<dt>Host<\/dt><dd>127\.0\.0\.1<\/dd>/);
+  assert.match(config, /<dt>Recording folder<\/dt><dd>\/recordings<\/dd>/);
+  assert.match(config, /<dt>Parallel recordings<\/dt><dd>4<\/dd>/);
+  assert.match(config, /<dt>Enabled<\/dt><dd>No<\/dd>/);
+  assert.match(config, /test-model/);
+  assert.match(config, /https:\/\/example.com\/\?a=1&amp;b=&lt;test&gt;/);
+  assert.match(config, /\*Sky\*/);
+  assert.doesNotMatch(config, /<input|<select|<textarea|<a /);
+  assert.equal(element("ai-guide-section").hidden, true);
+  aiEnabled = true;
+  await poll();
+  assert.equal(element("ai-section").hidden, false);
+  assert.equal(element("ai-guide-section").hidden, false);
+  aiEnabled = false;
+  await poll();
+  assert.equal(element("ai-section").hidden, true);
+  assert.equal(element("ai-guide-section").hidden, true);
   assert.equal(element("ai-query").value, aiQuery);
   element("ai-query").value = "Unsaved query";
   listeners.get("ai-query:input")();
@@ -393,7 +440,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(elements.has("date"), false);
   assert.equal(element("sources").innerHTML,
     "<p><strong>Channels (3)</strong> · <strong>EPG (6)</strong> · Last successful refresh: Unknown</p>");
-  assert.equal((element("storage-scale").innerHTML.match(/<span>/g) ?? []).length, 5);
+  assert.equal(element("storage-usage").textContent, "25.00 / 100.00 GB used (25.0%)");
   assert.equal((guide.match(/<img /g) ?? []).length, 1);
   assert.ok(guide.indexOf('class="channel-icon"') < guide.indexOf("<strong>Test</strong>"));
   assert.match(guide, /<strong>No logo programme<\/strong>/);
@@ -428,12 +475,30 @@ test("Channels and guide render optional logos and hide failed images", async co
   listeners.get("error")({target: image});
   assert.equal(image.hidden, true);
 
-  for (const group of Object.values(RecordingGroup)) {
+  for (const group of [RecordingGroup.MANUAL, RecordingGroup.AI]) {
     assert.equal(element(`clear-${group}`).disabled, true);
   }
+  assert.equal(element("scheduled").innerHTML, "<p>No recordings.</p>");
+  assert.equal(element("series").innerHTML, "");
+
+  // Recurring rules alone must enable cancellation for the manual box.
+  queues = {series: [{id: 1, title: "Series", channel: "Logo channel"}], recordings: []};
+  await poll();
+  assert.equal(element("clear-scheduled").disabled, false);
+  assert.equal(element("clear-ai-scheduled").disabled, true);
+  assert.doesNotMatch(element("scheduled").innerHTML, /No recordings/);
+  assert.doesNotMatch(element("series").innerHTML, /No recordings/);
 
   queues = {
-    series: [{id: 1, title: "Series", channel: "Cinema"}],
+    series: [],
+    recordings: [{...PROGRAMME, name: "Manual", status: Status.SCHEDULED}]
+  };
+  await poll();
+  assert.doesNotMatch(element("scheduled").innerHTML, /No recordings/);
+  assert.equal(element("series").innerHTML, "");
+
+  queues = {
+    series: [{id: 1, title: "Series", channel: "Logo channel"}],
     recordings: [
       {...PROGRAMME, name: "Manual", status: Status.SCHEDULED},
       {...PROGRAMME, id: 2, name: "AI", status: Status.SCHEDULED, origin: RecordingOrigin.AI}
@@ -441,7 +506,10 @@ test("Channels and guide render optional logos and hide failed images", async co
   };
   await poll();
 
-  for (const group of Object.values(RecordingGroup)) {
+  assert.match(element("series").innerHTML, /class="channel-details"/);
+  assert.match(element("series").innerHTML, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
+
+  for (const group of [RecordingGroup.MANUAL, RecordingGroup.AI]) {
     assert.equal(element(`clear-${group}`).disabled, false);
   }
 
@@ -478,6 +546,7 @@ test("Channels and guide render optional logos and hide failed images", async co
     assert.deepEqual(JSON.parse(options.body), {group: RecordingGroup.MANUAL});
     assert.equal(element("clear-scheduled").disabled, true);
     queues.recordings = queues.recordings.filter(row => row.origin === RecordingOrigin.AI);
+    queues.series = [];
     return {ok: true, json: async () => ({ok: true})};
   });
   const clearButton = element("clear-scheduled");
@@ -492,7 +561,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(requested, true);
   assert.equal(clearButton.disabled, true);
   assert.equal(element("clear-ai-scheduled").disabled, false);
-  assert.equal(element("clear-series").disabled, false);
+  assert.equal(elements.has("clear-series"), false);
 
   files = [{name: "Saved.ts", modified: now, size: 100}];
   await poll();
@@ -544,6 +613,77 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(elements.has("ai-save"), false);
   assert.equal(element("ai-query-status").textContent, "AI scheduling complete.");
   assert.equal(element("ai-run").disabled, false);
+
+  let finishRefresh;
+  const refreshRequests = [];
+  context.mock.method(globalThis, "fetch", async path => {
+    refreshRequests.push(path);
+
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    assert.equal(path, "/api/refresh");
+    return new Promise(resolve => { finishRefresh = resolve; });
+  });
+  const refreshSources = listeners.get("refresh-guide:click");
+  const refreshing = refreshSources();
+  assert.equal(element("refresh-guide").disabled, true);
+  assert.equal(element("refresh-guide").textContent, "Refreshing…");
+  await refreshSources();
+  assert.deepEqual(refreshRequests, ["/api/refresh"]);
+  finishRefresh({ok: true, json: async () => ({ok: true})});
+  await refreshing;
+  assert.deepEqual(refreshRequests, ["/api/refresh", "/api/state"]);
+  assert.equal(element("refresh-guide").disabled, false);
+  assert.equal(element("refresh-guide").textContent, "Refresh guide");
+
+  context.mock.method(globalThis, "fetch", async () => ({
+    ok: false, json: async () => ({error: "Refresh unavailable"})
+  }));
+  await refreshSources();
+  assert.equal(element("error").textContent, "Refresh unavailable");
+  assert.equal(element("refresh-guide").disabled, false);
+  assert.equal(element("refresh-guide").textContent, "Refresh guide");
+
+  const discovery = {...PROGRAMME, title: "Discovered <film>", channel: "Cinema"};
+  const discoveryRequests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    discoveryRequests.push(path);
+    assert.equal(path, "/api/ai/discover");
+    assert.equal(element("ai-guide-search").disabled, true);
+    assert.deepEqual(JSON.parse(options.body), {query: "Temporary preferences"});
+    return {ok: true, json: async () => ({programmes: [discovery]})};
+  });
+  element("ai-guide-query").value = "Temporary preferences";
+  const discover = () => listeners.get("ai-guide-form:submit")({preventDefault: () => {}});
+  await discover();
+  assert.deepEqual(discoveryRequests, ["/api/ai/discover"]);
+  assert.match(element("ai-guide-results").innerHTML, /Discovered &lt;film&gt;/);
+  assert.match(element("ai-guide-results").innerHTML, /data-ai-programme="1"/);
+  assert.equal(element("ai-guide-search").disabled, false);
+  await poll();
+  assert.match(element("ai-guide-results").innerHTML, /Discovered &lt;film&gt;/);
+  assert.equal(element("ai-guide-query").value, "Temporary preferences");
+  assert.equal(aiQuery, "Unsaved query");
+
+  element("record-dialog").showModal = () => {};
+  await listeners.get("click")({
+    target: {closest: () => ({dataset: {aiProgramme: String(discovery.id)}})}
+  });
+  assert.match(element("record-details").textContent, /Discovered <film> · Cinema/);
+
+  context.mock.method(globalThis, "fetch", async () => ({
+    ok: false, json: async () => ({error: "Discovery unavailable"})
+  }));
+  await discover();
+  assert.equal(element("error").textContent, "Discovery unavailable");
+  assert.equal(element("ai-guide-search").disabled, false);
+  assert.equal(element("ai-guide-status").textContent, "");
 
   context.mock.method(globalThis, "fetch", async path => ({
     ok: path !== "/api/ai/run", json: async () => ({error: "AI unavailable"})

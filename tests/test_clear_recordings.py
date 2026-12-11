@@ -96,10 +96,23 @@ class ClearRecordingTests(unittest.TestCase):
 
         self.assertEqual(self._store.series(), [])
 
-    def test_manual_clear_keeps_rules(self):
-        before = self._store.series()
+    def test_manual_clear_includes_rules(self):
+        before = {row["id"]: row for row in self._store.recordings()}
         self._recorder.clear_recordings({"group": RecordingGroup.MANUAL})
-        self.assertEqual(self._store.series(), before)
+        self.assertEqual(self._store.series(), [])
+
+        for group, ids in self._ids.items():
+            for identifier in ids:
+                original = before[identifier]
+                row = self._store.recording(identifier)
+
+                if group != RecordingGroup.AI and original["status"] == Status.SCHEDULED:
+                    self.assertEqual(row["status"], Status.CANCELLED)
+                    continue
+
+                self.assertEqual(row, original)
+
+        self.assertEqual(self._file.read_bytes(), b"recorded video")
 
     def test_invalid_group_keeps_all(self):
         before = self._store.recordings()

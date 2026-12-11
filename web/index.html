@@ -13,48 +13,68 @@
 <body>
   <header>
     <h1><img class="brand-icon" src="/icon.svg" width="44" height="44" alt="">Tivu</h1>
-    <select id="theme" aria-label="Theme">
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
+    <label class="theme-switch">
+      <input id="theme" type="checkbox" role="switch" aria-label="Dark theme">
+      <span class="theme-track" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/></svg>
+      </span>
+    </label>
   </header>
   <main>
     <div id="error" role="alert" hidden></div>
     <p id="connection" role="status" hidden></p>
     <section>
-      <h2>Stats</h2>
-      <div id="sources"></div>
-      <p><strong>Recording folder</strong> · <span id="recordings-directory"></span></p>
-      <progress id="storage-usage" aria-label="Recording folder usage" max="100" value="0"></progress>
-      <div id="storage-scale" aria-hidden="true"></div>
-    </section>
-    <section>
       <h2>Recording now</h2>
       <div id="active"></div>
     </section>
-    <nav class="tabs" role="tablist" aria-label="Dashboard">
-      <button id="tab-channels" role="tab" aria-selected="true" aria-controls="panel-channels"
-        data-tab="channels">Channels</button>
-      <button id="tab-guide" role="tab" aria-selected="false" aria-controls="panel-guide" tabindex="-1"
-        data-tab="guide">Programme guide</button>
-      <button id="tab-scheduled" role="tab" aria-selected="false" aria-controls="panel-scheduled" tabindex="-1"
-        data-tab="scheduled">Scheduled recordings</button>
-      <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1"
-        data-tab="history">Recorded files</button>
-    </nav>
+    <div class="dashboard-toolbar">
+      <nav class="tabs" role="tablist" aria-label="Dashboard">
+        <button id="tab-channels" role="tab" aria-selected="true" aria-controls="panel-channels"
+          data-tab="channels">Channels</button>
+        <button id="tab-guide" role="tab" aria-selected="false" aria-controls="panel-guide" tabindex="-1"
+          data-tab="guide">Programme guide</button>
+        <button id="tab-scheduled" role="tab" aria-selected="false" aria-controls="panel-scheduled" tabindex="-1"
+          data-tab="scheduled">Scheduled recordings</button>
+        <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1"
+          data-tab="history">Recorded files</button>
+        <button id="tab-stats" role="tab" aria-selected="false" aria-controls="panel-stats" tabindex="-1"
+          data-tab="stats" aria-label="Stats" title="Stats">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 2h4l.5 3 1.5.9 2.8-1 2 3.4-2.3 2v3.4l2.3 2-2 3.4-2.8-1-1.5.9-.5 3h-4l-.5-3-1.5-.9-2.8 1-2-3.4 2.3-2v-3.4l-2.3-2 2-3.4 2.8 1 1.5-.9Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+      </nav>
+      <button id="refresh-guide" type="button"
+        title="Download channels and programme guide; run enabled AI updates">Refresh guide</button>
+    </div>
+    <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
+      <section>
+        <h2>Stats</h2>
+        <div id="sources"></div>
+        <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
+      </section>
+      <section>
+        <h2>Configuration · read only</h2>
+        <div id="configuration"></div>
+      </section>
+    </div>
     <section id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
       <h2>Channels · On now and within 1 hour</h2>
       <p>Play opens the configured player on the service's computer.</p>
       <div class="filters">
-        <label>Genre<select id="live-genre">
-            <option value="">All genres</option>
-          </select></label>
-        <label>Title<input id="live-title" type="search" placeholder="Channel title"></label>
         <label>Programme<select id="live-programme">
             <option value="">All channels</option>
             <option value="with" selected>With programme</option>
             <option value="without">Without programme</option>
           </select></label>
+        <label>Genre<select id="live-genre">
+            <option value="">All genres</option>
+          </select></label>
+        <label>Search<input id="live-title" type="search" placeholder="Channel title"></label>
       </div>
       <div id="live-channels"></div>
       <details>
@@ -63,7 +83,7 @@
       </details>
     </section>
     <div id="panel-scheduled" role="tabpanel" aria-labelledby="tab-scheduled" hidden>
-      <section>
+      <section id="ai-section" hidden>
         <div class="section-heading">
           <h2>Scheduled recordings (AI)</h2><button id="clear-ai-scheduled" data-clear="ai-scheduled"
             aria-label="Cancel all AI scheduled recordings" disabled>Cancel all</button>
@@ -78,16 +98,11 @@
       </section>
       <section>
         <div class="section-heading">
-          <h2>Scheduled recordings</h2><button id="clear-scheduled" data-clear="scheduled"
-            aria-label="Cancel all manual scheduled recordings" disabled>Cancel all</button>
+          <h2>Scheduled recordings</h2>
+          <button id="clear-scheduled" data-clear="scheduled"
+            aria-label="Cancel all manual scheduled recordings and recurring rules" disabled>Cancel all</button>
         </div>
         <div id="scheduled"></div>
-      </section>
-      <section>
-        <div class="section-heading">
-          <h2>Scheduled recordings (recurring)</h2><button id="clear-series" data-clear="series"
-            aria-label="Cancel all recurring recordings" disabled>Cancel all</button>
-        </div>
         <div id="series"></div>
       </section>
     </div>
@@ -98,21 +113,33 @@
       </div>
       <div id="history"></div>
     </section>
-    <section id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
-      <h2>Programme guide</h2>
-      <div class="filters">
-        <label>Channel<select id="channel">
-            <option value="">All channels</option>
-          </select></label>
-        <label>Genre<select id="genre">
-            <option value="">All genres</option>
-          </select></label>
-        <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
-      </div>
-      <p id="guide-count"></p>
-      <div id="guide"></div>
-      <button id="more" hidden>Show more</button>
-    </section>
+    <div id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
+      <section id="ai-guide-section" hidden>
+        <h2>Programme guide (AI)</h2>
+        <form id="ai-guide-form">
+          <label>Query<textarea id="ai-guide-query" rows="1" required
+              placeholder="Describe what you want to watch"></textarea></label>
+          <button id="ai-guide-search" type="submit">Search</button>
+        </form>
+        <p id="ai-guide-status" role="status"></p>
+        <div id="ai-guide-results"></div>
+      </section>
+      <section>
+        <h2>Programme guide</h2>
+        <div class="filters">
+          <label>Channel<select id="channel">
+              <option value="">All channels</option>
+            </select></label>
+          <label>Genre<select id="genre">
+              <option value="">All genres</option>
+            </select></label>
+          <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
+        </div>
+        <p id="guide-count"></p>
+        <div id="guide"></div>
+        <button id="more" hidden>Show more</button>
+      </section>
+    </div>
   </main>
   <dialog id="record-dialog" aria-labelledby="record-title">
     <h2 id="record-title">Record programme</h2>

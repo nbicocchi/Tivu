@@ -72,11 +72,11 @@ class PackagingTests(unittest.TestCase):
 
     def test_launcher_arguments(self):
         for arguments in (
-            [], ["--help"], ["--tray"], ["--recommend"],
-            ["--chatgpt-login"], ["--chatgpt-login", "new"], ["--chatgpt-status"],
+            [], ["--help"], ["--daemon"],
+            ["--chatgpt-login"], ["--chatgpt-status"],
             ["--chatgpt-logout"],
-            ["--tray", "--config", "/custom/config.toml"],
-            ["--config", "/custom/config.toml"], ["--tray", "--config=/custom/config.toml"],
+            ["--daemon", "--config", "/custom/config.toml"],
+            ["--config", "/custom/config.toml"], ["--daemon", "--config=/custom/config.toml"],
         ):
             with self.subTest(arguments=arguments):
                 with (

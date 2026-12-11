@@ -63,6 +63,15 @@ class _FakeProcess:
 
 
 class RefreshLoopTests(unittest.TestCase):
+    def test_manual_refresh(self):
+        instance = Recorder.__new__(Recorder)
+        instance.refresh = Mock()
+        instance.refresh_sources()
+        self.assertEqual(
+            [call.args for call in instance.refresh.call_args_list],
+            [(Source.CHANNELS,), (Source.EPG,)],
+        )
+
     def _run_loop(self, *args):
         clock = [0]
         instance = Recorder.__new__(Recorder)
@@ -365,6 +374,24 @@ class RecorderTests(unittest.TestCase):
         recorder = Recorder(self._config)
         self.assertTrue(directory.is_dir())
         self.assertEqual(recorder.state()["recordings_directory"], str(directory))
+
+    def test_config_summary(self):
+        self._config["llm"]["api_key"] = "private"
+        summary = self._recorder.state()["configuration"]
+
+        self.assertEqual(set(summary), set(self._config))
+
+        for section, values in summary.items():
+            for key, value in values.items():
+                self.assertEqual(value, self._config[section][key])
+
+        self.assertNotIn("api_key", summary["llm"])
+        self.assertEqual(
+            summary["storage"]["recordings_directory"],
+            self._config["storage"]["recordings_directory"],
+        )
+        self.assertEqual(summary["recording"]["max_parallel"], 4)
+        self.assertEqual(summary["sources"]["exclude_channels"], ["*Sky*"])
 
     def test_storage_defaults(self):
         config_path = Path(self._temp.name) / "config.toml"
