@@ -119,7 +119,6 @@ function programmeHTML(row) {
     ${channelIcon(channel)}
     <div class="details"><strong>${escape(row.title)}</strong>
     <div class="meta">${escape(row.channel)} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
-    <div class="meta">${escape((row.categories ?? []).join(" · ") || "Genre unavailable")}</div>
     <details><summary>Description</summary><p>${escape(row.description || "No description available.")}</p></details>
     </div></div><button data-programme="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
 }
