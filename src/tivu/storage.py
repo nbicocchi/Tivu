@@ -108,8 +108,14 @@ class Store:
                 db.execute(f"DELETE FROM {table}")
 
     def save_ai_query(self, query):
-        # Keep viewing preferences outside provider configuration.
+        # Start each saved query with a fresh AI queue and no exclusions.
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE recordings SET status=? WHERE origin=? AND status=?",
+                (Status.CANCELLED, RecordingOrigin.AI, Status.SCHEDULED),
+            )
+            db.execute("DELETE FROM ai_exclusions")
             db.execute(
                 "INSERT INTO preferences(name,value) VALUES(?,?) "
                 "ON CONFLICT(name) DO UPDATE SET value=excluded.value",

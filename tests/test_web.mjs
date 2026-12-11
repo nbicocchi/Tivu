@@ -492,7 +492,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(image.hidden, true);
 
   for (const group of [RecordingGroup.MANUAL, RecordingGroup.AI]) {
-    assert.equal(element(`clear-${group}`).disabled, true);
+    assert.equal(element(`clear-${group}`).disabled, group === RecordingGroup.MANUAL);
   }
   assert.equal(element("scheduled").innerHTML, "<p>No recordings.</p>");
   assert.equal(element("series").innerHTML, "");
@@ -501,7 +501,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   queues = {series: [{id: 1, title: "Series", channel: "Logo channel"}], recordings: []};
   await poll();
   assert.equal(element("clear-scheduled").disabled, false);
-  assert.equal(element("clear-ai-scheduled").disabled, true);
+  assert.equal(element("clear-ai-scheduled").disabled, false);
   assert.doesNotMatch(element("scheduled").innerHTML, /No recordings/);
   assert.doesNotMatch(element("series").innerHTML, /No recordings/);
 
@@ -708,6 +708,35 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("error").textContent, "AI unavailable");
   assert.equal(element("ai-query-status").textContent, "");
   assert.equal(element("ai-run").disabled, false);
+
+  // Query reset clears saved and unsaved preferences without running AI.
+  const queryResets = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    queryResets.push(path);
+    assert.equal(path, "/api/ai/query");
+    assert.deepEqual(JSON.parse(options.body), {query: ""});
+    aiQuery = "";
+    queues.recordings = queues.recordings.filter(row => row.origin !== RecordingOrigin.AI);
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  const resetQuery = element("clear-ai-scheduled");
+  resetQuery.dataset = {clear: RecordingGroup.AI};
+  element("ai-query").value = "Discard this query";
+  listeners.get("ai-query:input")();
+  globalThis.confirm = () => false;
+  await listeners.get("click")({target: {closest: () => resetQuery}});
+  assert.deepEqual(queryResets, []);
+  assert.equal(element("ai-query").value, "Discard this query");
+  globalThis.confirm = () => true;
+  await listeners.get("click")({target: {closest: () => resetQuery}});
+  assert.deepEqual(queryResets, ["/api/ai/query"]);
+  assert.equal(element("ai-query").value, "");
+  assert.equal(element("ai-query-status").textContent, "");
+  assert.equal(resetQuery.disabled, false);
 
   // Reset requires confirmation and drops local preferences and discovery results.
   const resetRequests = [];

@@ -19,7 +19,7 @@ const SOURCES = Object.freeze([
 const CLEAR_MESSAGES = Object.freeze({
   [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
   [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings and delete all recurring rules? Running recordings and files are kept.",
-  [RecordingGroup.AI]: "Cancel all AI scheduled recordings? Running recordings and files are kept. Future guide updates may schedule new AI picks."
+  [RecordingGroup.AI]: "Reset the AI query, scheduled AI recordings and exclusions? Running recordings and files are kept."
 });
 const clearingGroups = new Set();
 const ENTITIES = Object.freeze({
@@ -218,7 +218,8 @@ function renderRecordings() {
 
     if (id !== "active") {
       rows.sort((a, b) => a.start - b.start);
-      $(`clear-${id}`).disabled = (!rows.length && !hasRules) || clearingGroups.has(id);
+      $(`clear-${id}`).disabled = (id !== RecordingGroup.AI && !rows.length && !hasRules) ||
+        clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
     }
 
     // The manual box is empty only when both single recordings and rules are absent.
@@ -425,7 +426,8 @@ async function cancelRecording(id) {
 async function clearRecordings(button) {
   const group = button.dataset.clear;
 
-  if (clearingGroups.has(group) || !confirm(CLEAR_MESSAGES[group])) {
+  if (clearingGroups.has(group) || (group === RecordingGroup.AI && aiQueryBusy) ||
+      !confirm(CLEAR_MESSAGES[group])) {
     return;
   }
 
@@ -434,7 +436,15 @@ async function clearRecordings(button) {
   button.disabled = true;
 
   try {
-    await service.clearRecordings(group);
+    if (group === RecordingGroup.AI) {
+      // Saving an empty query resets the AI queue and exclusions atomically.
+      await service.saveAiQuery("");
+      $("ai-query").value = "";
+      aiQueryDirty = false;
+      $("ai-query-status").textContent = "";
+    } else {
+      await service.clearRecordings(group);
+    }
     $("error").hidden = true;
     await refresh();
   } finally {
@@ -465,12 +475,13 @@ async function deleteFiles() {
 async function submitAiQuery(event) {
   event.preventDefault();
 
-  if (aiQueryBusy) {
+  if (aiQueryBusy || clearingGroups.has(RecordingGroup.AI)) {
     return;
   }
 
   const query = $("ai-query").value;
   aiQueryBusy = true;
+  $("clear-ai-scheduled").disabled = true;
   $("ai-run").disabled = true;
   $("ai-query-status").textContent = "Saving and running…";
 
@@ -489,6 +500,7 @@ async function submitAiQuery(event) {
   } finally {
     aiQueryBusy = false;
     $("ai-run").disabled = false;
+    renderRecordings();
   }
 }
 

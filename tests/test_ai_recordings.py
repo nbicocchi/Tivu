@@ -69,6 +69,49 @@ class AiRecordingTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self._recorder.save_ai_query({"query": value})
 
+    def test_save_resets_ai_queue(self):
+        for query in ("Films", "Films", ""):
+            with self.subTest(query=query):
+                self._schedule()
+                self._recorder.save_ai_query({"query": query})
+                self._store.prune_recordings()
+                self.assertEqual(self._store.recordings(), [])
+                self.assertEqual(self._store.ai_query(), query)
+
+    def test_save_resets_exclusions(self):
+        for group in (None, RecordingGroup.AI):
+            with self.subTest(group=group):
+                self._schedule()
+                row, = self._store.recordings()
+
+                if group is None:
+                    self._recorder.cancel(row["id"])
+                else:
+                    self._recorder.clear_recordings({"group": group})
+
+                self._store.prune_recordings()
+                self._schedule()
+                self.assertEqual(self._store.recordings(), [])
+                self._recorder.save_ai_query({"query": "Films"})
+                self._schedule()
+                row, = self._store.recordings()
+                self.assertEqual(row["status"], Status.SCHEDULED)
+
+    def test_save_keeps_other_captures(self):
+        self._schedule()
+        row, = self._store.recordings()
+
+        with self._store.claim(row["id"], "film.ts"):
+            pass
+
+        self._store.add_recording(
+            "Manual", self._programme["url"], self._programme["start"],
+            self._programme["end"], self._now,
+        )
+        before = self._store.recordings()
+        self._recorder.save_ai_query({"query": "Films"})
+        self.assertEqual(self._store.recordings(), before)
+
     def test_manual_ai_run(self):
         with patch("tivu.recorder.Recommender") as recommender:
             recommender.return_value.select.return_value = [self._programme]
