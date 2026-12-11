@@ -15,16 +15,16 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import recorder
-from configuration import load_config
-from domain import BYTES_PER_GB, DEFAULT_MAX_GB, ChannelState, Source, Status
-from drivers import SourceReader, StorageDriver
-from recorder import Recorder
-from sources import parse_channels, parse_epg
-from storage import Store
-from webserver import handler_for
+from tivu import recorder
+from tivu.configuration import load_config
+from tivu.domain import BYTES_PER_GB, DEFAULT_MAX_GB, ChannelState, Source, Status
+from tivu.drivers import SourceReader, StorageDriver
+from tivu.recorder import Recorder
+from tivu.sources import parse_channels, parse_epg
+from tivu.storage import Store
+from tivu.webserver import handler_for
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = Path(recorder.__file__).resolve().parent
 _FUTURE_START_SECONDS = 60
 _FUTURE_END_SECONDS = 120
 _WAIT_TIMEOUT_SECONDS = 5
@@ -86,7 +86,7 @@ class RefreshLoopTests(unittest.TestCase):
         downloads = []
         instance.refresh = lambda source: downloads.append((source, clock[0]))
 
-        with patch("recorder.time.monotonic", side_effect=lambda: clock[0]):
+        with patch("tivu.recorder.time.monotonic", side_effect=lambda: clock[0]):
             instance.refresh_loop(*args)
 
         return downloads
@@ -102,6 +102,15 @@ class RefreshLoopTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_invalid_programme_window(self):
+        channels = parse_channels(_PLAYLIST)
+
+        for stop in (b"20991210190000", b"20991210200000"):
+            epg = _EPG.replace(b"20991210210000", stop)
+
+            with self.subTest(stop=stop):
+                self.assertEqual(parse_epg(epg, channels, 0), [])
+
     def test_playlist_icons(self):
         icon = "https://example.com/logo.png"
         playlist = _PLAYLIST.replace('tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"')
@@ -489,7 +498,7 @@ class RecorderTests(unittest.TestCase):
         self._config["playback"]["command"] = ["vlc", "--play-and-exit"]
         recorder = Recorder(self._config)
 
-        with patch("drivers.subprocess.Popen") as launch:
+        with patch("tivu.drivers.subprocess.Popen") as launch:
             recorder.play({"name": video.name})
             self.assertEqual(
                 launch.call_args.args[0], ["vlc", "--play-and-exit", str(video)],
@@ -499,13 +508,13 @@ class RecorderTests(unittest.TestCase):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         self._store.save_source(Source.CHANNELS, channels, [], time.time())
 
-        with patch("drivers.subprocess.Popen") as launch:
+        with patch("tivu.drivers.subprocess.Popen") as launch:
             self._recorder.play_live({"channel": channels[0]["name"]})
             self.assertEqual(launch.call_args.args[0], ["mpv", channels[0]["url"]])
 
     def test_unknown_live_channel(self):
         for channel in ("Unknown", "", None, [], _STREAM_URL):
-            with self.subTest(channel=channel), patch("drivers.subprocess.Popen") as launch:
+            with self.subTest(channel=channel), patch("tivu.drivers.subprocess.Popen") as launch:
                 with self.assertRaises(ValueError):
                     self._recorder.play_live({"channel": channel})
 
@@ -517,7 +526,7 @@ class RecorderTests(unittest.TestCase):
         (directory / "outside.ts").symlink_to(_ROOT / "recorder.py")
 
         for name in ("../outside.ts", "outside.ts", "missing.ts", "capture.log", "", None):
-            with self.subTest(name=name), patch("drivers.subprocess.Popen") as launch:
+            with self.subTest(name=name), patch("tivu.drivers.subprocess.Popen") as launch:
                 with self.assertRaises((ValueError, OSError)):
                     self._recorder.play({"name": name})
 
@@ -637,9 +646,11 @@ class RecorderTests(unittest.TestCase):
 
         before = self._recorder.state()["programmes"]
 
-        with patch.object(self._reader, "fetch", side_effect=OSError("Offline")):
-            with self.assertLogs("tv-recorder", level="ERROR"):
-                self._recorder.refresh(Source.EPG)
+        with (
+            patch.object(self._reader, "fetch", side_effect=OSError("Offline")),
+            self.assertLogs("tv-recorder", level="ERROR"),
+        ):
+            self._recorder.refresh(Source.EPG)
 
         self.assertEqual(self._recorder.state()["programmes"], before)
         sources = self._recorder.state()["sources"]
@@ -718,7 +729,7 @@ class RecorderTests(unittest.TestCase):
                 data=json.dumps({"channel": channels[0]["name"]}).encode(),
             )
 
-            with patch("drivers.subprocess.Popen") as launch:
+            with patch("tivu.drivers.subprocess.Popen") as launch:
                 with urllib.request.urlopen(live_request) as response:
                     self.assertEqual(response.status, HTTPStatus.OK)
 
@@ -745,13 +756,13 @@ class RecorderTests(unittest.TestCase):
                 data=json.dumps({"name": video.name}).encode(),
             )
 
-            with patch("drivers.subprocess.Popen") as launch:
+            with patch("tivu.drivers.subprocess.Popen") as launch:
                 with urllib.request.urlopen(play_request) as response:
                     self.assertEqual(response.status, HTTPStatus.OK)
 
                 self.assertEqual(launch.call_args.args[0], ["mpv", str(video)])
 
-            with patch("drivers.subprocess.Popen", side_effect=FileNotFoundError("No player")):
+            with patch("tivu.drivers.subprocess.Popen", side_effect=FileNotFoundError("No player")):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(play_request)
 
@@ -789,7 +800,7 @@ class RecorderTests(unittest.TestCase):
         ]
         thread = threading.Thread(target=self._recorder.scheduler_loop)
 
-        with patch("drivers.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()):
+        with patch("tivu.drivers.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()):
             thread.start()
 
             try:

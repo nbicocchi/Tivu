@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tivu"
+version = "0.1.0"
+description = "Local TV recorder with a browser-based programme guide"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "tomli>=2.0,<3; python_version < '3.11'",
+    "PyJWT[crypto]>=2.10,<3",
+]
+
+[project.optional-dependencies]
+desktop = ["PySide6>=6.5,<7"]
+test = ["build>=1,<2", "installer>=0.7,<2", "setuptools>=77", "wheel", "ruff>=0.9,<1"]
+
+[project.scripts]
+tivu = "tivu.cli:main"
+
+[project.urls]
+Repository = "https://github.com/nbicocchi/Tivu"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+tivu = ["config.toml", "web/*.js", "web/*.html", "web/*.css", "web/*.svg"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "SIM117"]

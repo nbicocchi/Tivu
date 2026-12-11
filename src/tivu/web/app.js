@@ -252,15 +252,14 @@ function renderRecordings() {
 
   for (const [id, predicate] of groups) {
     const rows = state.recordings.filter(predicate);
+    const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
 
     if (id !== "active") {
       rows.sort((a, b) => a.start - b.start);
-      const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
       $(`clear-${id}`).disabled = (!rows.length && !hasRules) || clearingGroups.has(id);
     }
 
     // The manual box is empty only when both single recordings and rules are absent.
-    const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
     $(id).innerHTML = rows.map(recordingHTML).join("") ||
       (hasRules ? "" : "<p>No recordings.</p>");
   }

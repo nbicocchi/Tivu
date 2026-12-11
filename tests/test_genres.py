@@ -4,10 +4,10 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from domain import Source
-from genres import GenreNormalizer
-from llm import LlmDriver
-from recorder import Recorder
+from tivu.domain import Source
+from tivu.genres import GenreNormalizer
+from tivu.llm import LlmDriver
+from tivu.recorder import Recorder
 
 _SETTINGS = {
     "enabled": True, "model": "test-model", "reasoning_effort": "low",
@@ -31,7 +31,7 @@ class GenreTests(unittest.TestCase):
             {"title": "Unknown", "categories": []},
         ]
 
-    def test_unique_input_and_replacement(self):
+    def test_unique_genres(self):
         self._service.normalize(self._programmes)
         self._driver.normalize.assert_called_once_with(sorted(_MAPPING))
         self.assertEqual(self._programmes, [
@@ -52,7 +52,7 @@ class GenreTests(unittest.TestCase):
 
         self._driver.normalize.assert_not_called()
 
-    def test_invalid_mapping_is_atomic(self):
+    def test_mapping_is_atomic(self):
         invalid = [
             None, [], {}, {**_MAPPING, "Extra": ["Other"]},
             {**_MAPPING, "Romantic comedy": []},
@@ -101,7 +101,7 @@ class GenreTests(unittest.TestCase):
 
                 self.assertEqual(programmes[0]["categories"], ["Original"])
 
-    def test_label_variants_are_deduped(self):
+    def test_label_deduplication(self):
         self._driver.normalize.return_value = {
             **_MAPPING, "Movie": [" Film "], "Comedy": ["  commedia  ", "Commedia"],
         }
@@ -132,7 +132,7 @@ class GenreTests(unittest.TestCase):
         self.assertEqual(saved[0]["categories"], ["Film", "Commedia"])
         instance._refresh_ai.assert_called_once()
 
-    def test_channels_skip_normalization(self):
+    def test_skip_playlist_genres(self):
         instance = Recorder.__new__(Recorder)
         instance._config = {"llm": self._settings}
         instance._genres = self._service
@@ -149,7 +149,7 @@ class GenreTests(unittest.TestCase):
 
 
 class GenreDriverTests(unittest.TestCase):
-    def test_structured_mapping_request(self):
+    def test_mapping_request(self):
         response = {
             "status": "completed",
             "output": [{"type": "message", "content": [{
@@ -163,7 +163,7 @@ class GenreDriverTests(unittest.TestCase):
         session.token.return_value = "test-token"
         driver = LlmDriver(_SETTINGS, session)
 
-        with patch("llm.urllib.request.urlopen") as request:
+        with patch("tivu.llm.urllib.request.urlopen") as request:
             request.return_value.__enter__.return_value = stream
             self.assertEqual(driver.normalize(sorted(_MAPPING)), _MAPPING)
 

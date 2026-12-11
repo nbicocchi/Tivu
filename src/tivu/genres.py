@@ -2,7 +2,7 @@
 
 import logging
 
-from llm import MAX_GENRES, LlmDriver
+from .llm import MAX_GENRES, LlmDriver
 
 _LOG = logging.getLogger("tv-recorder")
 

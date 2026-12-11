@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 
-from chatgpt import ChatGPTSession
+from .chatgpt import ChatGPTSession
 
 _RESPONSES_URL = "https://api.openai.com/v1/responses"
 _JSON_TYPE = "application/json"

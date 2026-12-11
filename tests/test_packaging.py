@@ -1,22 +1,86 @@
-import importlib.util
+import io
 import os
-from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from configuration import load_config
+from tivu import cli as _LAUNCHER
+from tivu.configuration import load_config
 
 _ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location(
-    "tivu_launcher", _ROOT / "tivu.py",
-)
-_LAUNCHER = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_LAUNCHER)
 
 
 class PackagingTests(unittest.TestCase):
+    def test_installed_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src"
+            package = root / "pkg"
+            source.mkdir()
+            (source / "tivu").symlink_to(_ROOT, target_is_directory=True)
+
+            for path in (_ROOT / "packaging/aur").glob("tivu.*"):
+                (source / path.name).symlink_to(path)
+
+            (source / "tivu-desktop.service").symlink_to(
+                _ROOT / "packaging/aur/tivu-desktop.service",
+            )
+
+            # Inspect installed files, not just the packaging recipe.
+            subprocess.run(
+                ["bash", "-ec", 'source "$1"; build; package', "bash",
+                 str(_ROOT / "packaging/aur/PKGBUILD")],
+                env={
+                    **os.environ, "srcdir": str(source), "pkgdir": str(package),
+                    "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+                },
+                check=True, capture_output=True,
+            )
+            desktop = package / "usr/share/applications/tivu.desktop"
+            self.assertIn("Icon=tivu", desktop.read_text().splitlines())
+            icon = package / "usr/share/icons/hicolor/scalable/apps/tivu.svg"
+            self.assertEqual(icon.read_bytes(), (_ROOT / "src/tivu/web/icon.svg").read_bytes())
+
+            # Run outside the checkout so missing wheel resources cannot be masked.
+            app = next(path for path in package.rglob("tivu") if (path / "__init__.py").is_file())
+            command = next(package.rglob("bin/tivu"))
+            env = {**os.environ, "PYTHONPATH": str(app.parent)}
+
+            for argument in ("--version", "--help"):
+                result = subprocess.run(
+                    [sys.executable, str(command), argument],
+                    cwd=root, env=env, check=True, capture_output=True, text=True,
+                )
+                self.assertIn("Tivu" if argument == "--version" else "--daemon", result.stdout)
+
+            result = subprocess.run(
+                [sys.executable, "-m", "tivu", "--version"],
+                cwd=root, env=env, check=True, capture_output=True, text=True,
+            )
+            self.assertIn("Tivu", result.stdout)
+
+            for name in ("genres.py", "config.toml", "web/index.html", "web/icon.svg"):
+                self.assertTrue((app / name).is_file(), name)
+
+    def test_version_without_config(self):
+        output = io.StringIO()
+
+        with (
+            patch.object(sys, "argv", ["tivu", "--version"]),
+            patch("sys.stdout", output),
+            patch.object(_LAUNCHER, "_version", return_value="0.1.0"),
+            patch.object(_LAUNCHER, "_config") as config,
+            self.assertRaises(SystemExit) as exit,
+        ):
+            _LAUNCHER.main()
+
+        self.assertEqual(exit.exception.code, 0)
+        self.assertEqual(output.getvalue(), "Tivu 0.1.0\n")
+        config.assert_not_called()
+
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
         self.addCleanup(self._temp.cleanup)
@@ -29,9 +93,6 @@ class PackagingTests(unittest.TestCase):
         self._patch = patch.dict(os.environ, self._env)
         self._patch.start()
         self.addCleanup(self._patch.stop)
-        self._template = patch.object(_LAUNCHER, "_TEMPLATE", _ROOT / "config.toml")
-        self._template.start()
-        self.addCleanup(self._template.stop)
 
     def test_xdg_config(self):
         path = _LAUNCHER._config()
@@ -79,10 +140,11 @@ class PackagingTests(unittest.TestCase):
             ["--config", "/custom/config.toml"], ["--daemon", "--config=/custom/config.toml"],
         ):
             with self.subTest(arguments=arguments):
+                path = sys.path.copy()
+
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
-                    patch.object(sys, "path", sys.path.copy()),
-                    patch.object(_LAUNCHER.runpy, "run_path") as run,
+                    patch("tivu.recorder.main") as run,
                 ):
                     _LAUNCHER.main()
                     expected = arguments.copy()
@@ -94,6 +156,5 @@ class PackagingTests(unittest.TestCase):
                             "--config", str(self._home / "config/tivu/config.toml"),
                         ))
                     self.assertEqual(sys.argv[1:], expected)
-                    run.assert_called_once_with(
-                        "/usr/lib/tivu/recorder.py", run_name="__main__",
-                    )
+                    self.assertEqual(sys.path, path)
+                    run.assert_called_once_with()

@@ -30,7 +30,8 @@ command = ["mpv"]
 timezone = "Europe/Rome"
 
 [llm]
-enabled = true
+# Enable after signing in; AI sends guide metadata to OpenAI.
+enabled = false
 model = "gpt-6.2-sol"
 reasoning_effort = "low"
 max_programmes = 5000

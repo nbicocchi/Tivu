@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from domain import HTTP_SCHEMES
+from .domain import HTTP_SCHEMES
 
 _GZIP_MAGIC = b"\x1f\x8b"
 _XMLTV_FORMAT = "%Y%m%d%H%M%S"
@@ -163,7 +163,11 @@ def parse_epg(data, channels, now):
         except ValueError:
             continue
 
-        if (end or start) <= now:
+        # Ignore invalid windows instead of offering unrecordable programmes.
+        if end is not None and end <= start:
+            continue
+
+        if (end if end is not None else start) <= now:
             continue
 
         # Preserve every supplied genre; one programme may be Film and Commedia.

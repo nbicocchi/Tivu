@@ -5,14 +5,18 @@ import logging
 import mimetypes
 import re
 import shutil
+import socket
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .domain import LOOPBACK_HOSTS
+
 _LOG = logging.getLogger("tv-recorder")
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _JSON_TYPE = "application/json"
+_ORIGIN_SCHEME = "http"
 _BINARY_TYPE = "application/octet-stream"
 _MAX_REQUEST_BYTES = 65_536
 _STATIC_FILES = {
@@ -35,6 +39,10 @@ _DELETE_FILE_PATH = "/api/files/delete"
 _DOWNLOAD_ROUTE = re.compile(r"/recordings/(\d+)/download")
 _CANCEL_ROUTE = re.compile(r"/api/recordings/(\d+)/cancel")
 _DELETE_SERIES_ROUTE = re.compile(r"/api/series/(\d+)/delete")
+
+
+class _IPv6Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
 
 
 def handler_for(recorder):
@@ -71,7 +79,35 @@ def handler_for(recorder):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+        def _local_host(self):
+            # Reject rebound domains even when their address resolves to loopback.
+            try:
+                host = urlparse("//" + self.headers.get("Host", "")).hostname
+            except ValueError:
+                return False
+
+            return host in LOOPBACK_HOSTS
+
+        def _same_origin(self):
+            origin = self.headers.get("Origin")
+
+            if not origin:
+                return True
+
+            try:
+                address = urlparse(origin)
+            except ValueError:
+                return False
+
+            return (
+                address.scheme == _ORIGIN_SCHEME
+                and address.netloc == self.headers.get("Host")
+            )
+
         def do_GET(self):
+            if not self._local_host():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": "Use a localhost address"})
+
             path = urlparse(self.path).path
 
             # Keep liveness independent of storage and background services.
@@ -112,10 +148,11 @@ def handler_for(recorder):
             return payload
 
         def do_POST(self):
-            # JSON and same-origin checks prevent browser CSRF.
-            origin = self.headers.get("Origin")
+            if not self._local_host():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": "Use a localhost address"})
 
-            if origin and urlparse(origin).netloc != self.headers.get("Host"):
+            # JSON and same-origin checks prevent browser CSRF.
+            if not self._same_origin():
                 return self._json(
                     HTTPStatus.FORBIDDEN, {"error": "Cross-origin requests are not allowed"},
                 )
@@ -127,54 +164,55 @@ def handler_for(recorder):
 
             try:
                 payload = self._payload()
+                path = urlparse(self.path).path
 
-                if self.path == _REFRESH_PATH:
+                if path == _REFRESH_PATH:
                     recorder.refresh_sources()
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _AI_QUERY_PATH:
+                if path == _AI_QUERY_PATH:
                     recorder.save_ai_query(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _AI_RUN_PATH:
+                if path == _AI_RUN_PATH:
                     recorder.run_ai()
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _AI_DISCOVER_PATH:
+                if path == _AI_DISCOVER_PATH:
                     programmes = recorder.discover_ai(payload)
                     return self._json(HTTPStatus.OK, {"programmes": programmes})
 
-                if self.path == _PLAY_PATH:
+                if path == _PLAY_PATH:
                     recorder.play(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _LIVE_PATH:
+                if path == _LIVE_PATH:
                     recorder.play_live(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _CHANNEL_STATE_PATH:
+                if path == _CHANNEL_STATE_PATH:
                     recorder.set_channel_state(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _DELETE_FILE_PATH:
+                if path == _DELETE_FILE_PATH:
                     recorder.delete_file(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                if self.path == _RECORDINGS_PATH:
+                if path == _RECORDINGS_PATH:
                     recording_id = recorder.schedule(payload)
                     return self._json(HTTPStatus.CREATED, {"id": recording_id})
 
-                if self.path == _CLEAR_RECORDINGS_PATH:
+                if path == _CLEAR_RECORDINGS_PATH:
                     recorder.clear_recordings(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                match = _DELETE_SERIES_ROUTE.fullmatch(self.path)
+                match = _DELETE_SERIES_ROUTE.fullmatch(path)
 
                 if match:
                     recorder.delete_series(int(match[1]))
                     return self._json(HTTPStatus.OK, {"ok": True})
 
-                match = _CANCEL_ROUTE.fullmatch(self.path)
+                match = _CANCEL_ROUTE.fullmatch(path)
 
                 if not match:
                     return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -194,6 +232,8 @@ def handler_for(recorder):
 
 
 def make_server(settings, recorder):
-    return ThreadingHTTPServer(
+    # Match the socket family to the validated loopback configuration.
+    server = _IPv6Server if settings["host"] == "::1" else ThreadingHTTPServer
+    return server(
         (settings["host"], settings["port"]), handler_for(recorder),
     )

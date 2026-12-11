@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import test from "node:test";
-import {RecorderAPI} from "../web/api.js";
-import {RecorderService, RecordingGroup, RecordingMode, RecordingOrigin, Status, ChannelState, ProgrammeFilter} from "../web/service.js";
+import {RecorderAPI} from "../src/tivu/web/api.js";
+import {RecorderService, RecordingGroup, RecordingMode, RecordingOrigin, Status, ChannelState, ProgrammeFilter} from "../src/tivu/web/service.js";
 
 const JSON_TYPE = "application/json";
 const PROGRAMME = Object.freeze({
   id: 1, title: "Test", url: "https://example.com/live", start: 1000, end: 2000
+});
+
+test("guide refresh shares the Stats source row", () => {
+  const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
+  const stats = html.slice(html.indexOf('id="panel-stats"'), html.indexOf('id="panel-channels"'));
+
+  assert.match(stats, /class="section-heading">\s*<div id="sources"><\/div>\s*<button id="refresh-guide"/);
+  assert.equal((html.match(/id="refresh-guide"/g) || []).length, 1);
 });
 
 test("API reads state", async context => {
@@ -379,7 +388,7 @@ test("Channels and guide render optional logos and hide failed images", async co
     })
   }));
 
-  await import("../web/app.js");
+  await import("../src/tivu/web/app.js");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(element("ai-section").hidden, true);
   const config = element("configuration").innerHTML;

@@ -7,7 +7,7 @@ arch=('any')
 url='https://github.com/nbicocchi/Tivu'
 license=('MIT')
 depends=('python' 'ffmpeg' 'tzdata' 'python-pyjwt' 'python-cryptography')
-makedepends=('git')
+makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('nodejs')
 optdepends=(
   'pyside6: desktop tray launcher'
@@ -24,9 +24,9 @@ source=(
 )
 sha256sums=(
   'SKIP'
-  '4e596f25254543087194809d582a57d33681fae2dec107c68ec02eb544f88a9c'
-  '408d06fb0f0686288509b3a55613588d381b723297257fa0a7caa27625b059f5'
-  'e48040710827692792ac73c70ff85fe76f9f5ac3f256feb6c2e8c787c3ff988a'
+  '9ac57dcb74c57d5c1da519e131719fcd8efe0c8dc756f585231bc996869714f1'
+  '7fa12bf21ba6c648774887f1d671bb1899e6f259cff810c997deb8ed7a6074df'
+  'b202858c300b7289d306b504e76d2d246b0af84eb61b6e01257cd02a546807ee'
 )
 
 pkgver() {
@@ -34,24 +34,32 @@ pkgver() {
   printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
+build() {
+  cd "$srcdir/tivu"
+  python -m build --wheel --no-isolation
+}
+
 check() {
   cd "$srcdir/tivu"
-  python -m unittest discover -s tests
+
+  # Test the installed wheel, not modules imported from the checkout.
+  local testdir="$srcdir/check"
+  local site_packages
+  site_packages="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+  python -m installer --destdir="$testdir" dist/*.whl
+  PYTHONPATH="$testdir$site_packages" python -m unittest discover -s tests
   node --test tests/*.mjs
 }
 
 package() {
   cd "$srcdir/tivu"
 
-  # Keep code read-only; the launcher creates per-user writable paths.
-  install -Dm644 chatgpt.py configuration.py desktop.py domain.py drivers.py llm.py oauth.py \
-    recommendations.py recorder.py \
-    sources.py storage.py webserver.py -t "$pkgdir/usr/lib/tivu"
-  install -Dm644 web/*.js web/*.html web/*.css web/*.svg -t "$pkgdir/usr/lib/tivu/web"
-  install -Dm644 config.toml "$pkgdir/usr/share/tivu/config.toml"
+  # Install the same wheel used by pipx; launchers create per-user writable paths.
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  # Register the app icon for desktop menus independently of the active theme.
+  install -Dm644 src/tivu/web/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/tivu.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm755 tivu.py "$pkgdir/usr/bin/tivu"
   install -Dm644 "$srcdir/tivu.service" \
     "$pkgdir/usr/lib/systemd/user/tivu.service"
   install -Dm644 "$srcdir/tivu-desktop.service" \

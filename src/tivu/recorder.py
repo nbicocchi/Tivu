@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Persistent TV recording daemon and local web dashboard."""
 
 import argparse
@@ -12,15 +11,31 @@ from enum import Enum
 from pathlib import Path
 from urllib.parse import urlparse
 
-from configuration import load_config
-from chatgpt import ChatGPTSession
-from domain import ChannelState, HTTP_SCHEMES, MAX_NAME_LENGTH, SECONDS_PER_MINUTE, RecordingGroup, RecordingMode, Source, Status
-from drivers import CaptureDriver, InstanceLock, LibraryDriver, PlaybackDriver, SourceReader, StorageDriver
-from genres import GenreNormalizer
-from recommendations import Recommender
-from sources import parse_channels, parse_epg
-from storage import Store
-from webserver import make_server
+from .chatgpt import ChatGPTSession
+from .configuration import load_config
+from .domain import (
+    HTTP_SCHEMES,
+    MAX_NAME_LENGTH,
+    SECONDS_PER_MINUTE,
+    ChannelState,
+    RecordingGroup,
+    RecordingMode,
+    Source,
+    Status,
+)
+from .drivers import (
+    CaptureDriver,
+    InstanceLock,
+    LibraryDriver,
+    PlaybackDriver,
+    SourceReader,
+    StorageDriver,
+)
+from .genres import GenreNormalizer
+from .recommendations import Recommender
+from .sources import parse_channels, parse_epg
+from .storage import Store
+from .webserver import make_server
 
 _ROOT = Path(__file__).resolve().parent
 _LOG = logging.getLogger("tv-recorder")
@@ -518,7 +533,7 @@ def main():
             desktop = None
 
             if not args.daemon:
-                from desktop import TrayDriver, has_display
+                from .desktop import TrayDriver, has_display
 
                 # Headless sessions run without importing Qt.
                 if has_display():

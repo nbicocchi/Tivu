@@ -271,7 +271,7 @@ class OAuthDriver:
         try:
             import jwt
         except ImportError:
-            raise RuntimeError("Install requirements.txt to verify ChatGPT sign-in") from None
+            raise RuntimeError("Install Tivu with pipx to verify ChatGPT sign-in") from None
 
         try:
             key = jwt.PyJWKClient(_JWKS_URL, timeout=_NETWORK_TIMEOUT).get_signing_key_from_jwt(token)

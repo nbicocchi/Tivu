@@ -34,11 +34,11 @@
         <button id="tab-channels" role="tab" aria-selected="true" aria-controls="panel-channels"
           data-tab="channels">Channels</button>
         <button id="tab-guide" role="tab" aria-selected="false" aria-controls="panel-guide" tabindex="-1"
-          data-tab="guide">Programme guide</button>
+          data-tab="guide">Guide</button>
         <button id="tab-scheduled" role="tab" aria-selected="false" aria-controls="panel-scheduled" tabindex="-1"
-          data-tab="scheduled">Scheduled recordings</button>
+          data-tab="scheduled">Schedule</button>
         <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1"
-          data-tab="history">Recorded files</button>
+          data-tab="history">Files</button>
         <button id="tab-stats" role="tab" aria-selected="false" aria-controls="panel-stats" tabindex="-1"
           data-tab="stats" aria-label="Stats" title="Stats">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -48,13 +48,15 @@
           </svg>
         </button>
       </nav>
-      <button id="refresh-guide" type="button"
-        title="Download channels and programme guide; run enabled AI updates">Refresh guide</button>
     </div>
     <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
       <section>
         <h2>Stats</h2>
-        <div id="sources"></div>
+        <div class="section-heading">
+          <div id="sources"></div>
+          <button id="refresh-guide" type="button"
+            title="Download channels and programme guide; run enabled AI updates">Refresh guide</button>
+        </div>
         <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
       </section>
       <section>

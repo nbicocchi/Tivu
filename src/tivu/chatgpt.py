@@ -3,7 +3,7 @@
 import math
 import time
 
-from oauth import CredentialStore, OAuthDriver, SessionExpired
+from .oauth import CredentialStore, OAuthDriver, SessionExpired
 
 _PLAN_SCOPE = "chatgpt.tokens.use.direct"
 _REFRESH_MARGIN = 60

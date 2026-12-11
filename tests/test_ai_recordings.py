@@ -7,16 +7,17 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
-from configuration import load_config
-from domain import ChannelState, RecordingOrigin, Source, Status
-from recorder import Recorder
-from storage import Store
-from webserver import handler_for
+from tivu.configuration import load_config
+from tivu.domain import ChannelState, RecordingOrigin, Source, Status
+from tivu.recorder import Recorder
+from tivu.storage import Store
+from tivu.webserver import handler_for
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = files("tivu")
 _PADDING = {"start": 60, "end": 120}
 _PLAYLIST = b'#EXTM3U\n#EXTINF:-1 tvg-id="cinema",Cinema\nhttps://example.com/live\n'
 _EPG = b"""<tv><channel id="cinema"/>
@@ -62,12 +63,11 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_invalid_query(self):
         for value in (None, 42, [], {}):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    self._recorder.save_ai_query({"query": value})
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self._recorder.save_ai_query({"query": value})
 
     def test_manual_ai_run(self):
-        with patch("recorder.Recommender") as recommender:
+        with patch("tivu.recorder.Recommender") as recommender:
             recommender.return_value.select.return_value = [self._programme]
             self._recorder.run_ai()
 
@@ -79,7 +79,7 @@ class AiRecordingTests(unittest.TestCase):
         self._recorder.save_ai_query({"query": "Saved preferences"})
         query = "Space documentaries"
 
-        with patch("recorder.Recommender") as recommender:
+        with patch("tivu.recorder.Recommender") as recommender:
             recommender.return_value.select.return_value = [self._programme]
             self.assertEqual(
                 self._recorder.discover_ai({"query": query}), [self._programme],
@@ -91,16 +91,15 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_discovery_invalid_query(self):
         for value in (None, 42, [], {}, "", " \n"):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    self._recorder.discover_ai({"query": value})
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self._recorder.discover_ai({"query": value})
 
     def test_discovery_disabled(self):
         with self.assertRaisesRegex(RuntimeError, "llm.enabled"):
             self._recorder.discover_ai({"query": "Films"})
 
     def test_manual_ai_error(self):
-        with patch("recorder.Recommender") as recommender:
+        with patch("tivu.recorder.Recommender") as recommender:
             recommender.return_value.select.side_effect = RuntimeError("AI unavailable")
 
             with self.assertRaisesRegex(RuntimeError, "AI unavailable"):
@@ -126,7 +125,7 @@ class AiRecordingTests(unittest.TestCase):
 
             self.assertEqual(self._store.ai_query(), "Film classici")
 
-            with patch("recorder.Recommender") as recommender:
+            with patch("tivu.recorder.Recommender") as recommender:
                 recommender.return_value.select.return_value = [self._programme]
 
                 with post("/api/ai/run", {}) as response:
@@ -254,7 +253,7 @@ class AiRecordingTests(unittest.TestCase):
             "Manual", self._programme["url"], row["start"], row["end"], self._now,
         )
 
-        with patch("recorder.time.time", return_value=row["start"] + 1):
+        with patch("tivu.recorder.time.time", return_value=row["start"] + 1):
             Recorder(self._config, store=self._store)
 
         self.assertIsNone(self._store.recording(row["id"]))
@@ -276,7 +275,7 @@ class AiRecordingTests(unittest.TestCase):
         with self._store.claim(row["id"], "partial.ts"):
             pass
 
-        with patch("recorder.time.time", return_value=row["start"] + 1):
+        with patch("tivu.recorder.time.time", return_value=row["start"] + 1):
             Recorder(self._config, store=self._store)
 
         self.assertIsNone(self._store.recording(row["id"]))
@@ -285,8 +284,8 @@ class AiRecordingTests(unittest.TestCase):
         self._config["llm"]["enabled"] = True
 
         with (
-            patch("recorder.Recommender") as recommender,
-            patch("recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG, _EPG]),
+            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG, _EPG]),
         ):
             recommender.return_value.select.return_value = [self._programme]
             self._recorder.refresh(Source.CHANNELS)
@@ -299,8 +298,8 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_disabled_llm(self):
         with (
-            patch("recorder.Recommender") as recommender,
-            patch("recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
+            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
             self._recorder.refresh(Source.CHANNELS)
             self._recorder.refresh(Source.EPG)
@@ -312,8 +311,8 @@ class AiRecordingTests(unittest.TestCase):
         self._config["llm"]["enabled"] = True
 
         with (
-            patch("recorder.Recommender") as recommender,
-            patch("recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
+            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
             recommender.return_value.select.side_effect = RuntimeError("Unavailable")
             self._recorder.refresh(Source.CHANNELS)
@@ -330,8 +329,8 @@ class AiRecordingTests(unittest.TestCase):
         self._config["llm"]["enabled"] = True
 
         with (
-            patch("recorder.Recommender") as recommender,
-            patch("recorder.SourceReader.fetch", side_effect=OSError("Offline")),
+            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.recorder.SourceReader.fetch", side_effect=OSError("Offline")),
             self.assertLogs("tv-recorder", level="ERROR"),
         ):
             self._recorder.refresh(Source.EPG)

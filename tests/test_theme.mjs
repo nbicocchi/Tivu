@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {initTheme} from "../web/theme.js";
+import {initTheme} from "../src/tivu/web/theme.js";
 
 function setup(context, saved, system) {
   const listeners = new Map();

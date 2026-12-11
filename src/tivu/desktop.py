@@ -20,7 +20,7 @@ class TrayDriver:
             gui = import_module("PySide6.QtGui")
             core = import_module("PySide6.QtCore")
         except ImportError as error:
-            raise RuntimeError("Tray requires PySide6; install requirements-desktop.txt") from error
+            raise RuntimeError("Tray requires PySide6; install with pipx install '.[desktop]'") from error
 
         self._app = widgets.QApplication([])
         self._app.setQuitOnLastWindowClosed(False)

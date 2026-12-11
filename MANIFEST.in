@@ -1,0 +1,4 @@
+include packaging/aur/PKGBUILD packaging/aur/.SRCINFO
+recursive-include docs *.png
+recursive-include packaging/aur *.service *.desktop
+recursive-include tests *.py *.mjs

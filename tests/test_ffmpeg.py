@@ -9,13 +9,14 @@ import threading
 import time
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 
-from configuration import load_config
-from domain import Status
-from recorder import Recorder
+from tivu.configuration import load_config
+from tivu.domain import Status
+from tivu.recorder import Recorder
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = files("tivu")
 _RECORDING_COUNT = 2
 _RECORDING_SECONDS = 4
 _FIXTURE_SECONDS = 10

@@ -186,7 +186,7 @@ button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px;
 .theme-switch input:checked + .theme-track svg:last-child { color: var(--button-text); }
 .theme-switch input:focus-visible + .theme-track { outline: 2px solid var(--highlight); outline-offset: 3px; }
 
-/* Keep source refresh outside the tab group and styled as an action. */
+/* Keep dashboard tabs grouped above their panels. */
 .dashboard-toolbar {
   display: flex;
   flex-wrap: wrap;

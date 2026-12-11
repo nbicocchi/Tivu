@@ -7,15 +7,16 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 
-from configuration import load_config
-from domain import RecordingGroup, Source, Status
-from recorder import Recorder
-from storage import Store
-from webserver import handler_for
+from tivu.configuration import load_config
+from tivu.domain import RecordingGroup, Source, Status
+from tivu.recorder import Recorder
+from tivu.storage import Store
+from tivu.webserver import handler_for
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = files("tivu")
 _JSON_TYPE = "application/json"
 
 
@@ -96,7 +97,7 @@ class ClearRecordingTests(unittest.TestCase):
 
         self.assertEqual(self._store.series(), [])
 
-    def test_manual_clear_includes_rules(self):
+    def test_manual_clear_rules(self):
         before = {row["id"]: row for row in self._store.recordings()}
         self._recorder.clear_recordings({"group": RecordingGroup.MANUAL})
         self.assertEqual(self._store.series(), [])

@@ -10,12 +10,11 @@ from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import llm
-import recorder
-from domain import ChannelState, Source
-from recommendations import Recommender
-from sources import parse_epg
-from storage import Store
+from tivu import llm, recorder
+from tivu.domain import ChannelState, Source
+from tivu.recommendations import Recommender
+from tivu.sources import parse_epg
+from tivu.storage import Store
 
 _ACCESS_TOKEN = "test-secret"
 _API_URL = "https://api.openai.com/v1/responses"
@@ -127,7 +126,7 @@ class RecommendationTests(unittest.TestCase):
             with self.subTest(start=start):
                 self._first["start"] = datetime.fromisoformat(start).timestamp()
                 self._first["end"] = datetime.fromisoformat(end).timestamp()
-                with patch("recommendations.time.time", return_value=self._first["start"] - 1):
+                with patch("tivu.recommendations.time.time", return_value=self._first["start"] - 1):
                     self._service.select()
                 row = json.loads(self._llm.select.call_args.args[0].splitlines()[1])
                 self.assertEqual(row[4:6], expected)
@@ -197,14 +196,14 @@ class RecommendationTests(unittest.TestCase):
         self._settings["max_programmes"] = 1
         self._llm.select.return_value = [1]
 
-        with patch("recommendations.time.time", return_value=_NOW):
+        with patch("tivu.recommendations.time.time", return_value=_NOW):
             self.assertEqual(self._service.select(), [future])
 
         rows = self._llm.select.call_args.args[0].splitlines()
         self.assertEqual(len(rows), 2)
 
     def test_no_future_skips_api(self):
-        with patch("recommendations.time.time", return_value=_NOW):
+        with patch("tivu.recommendations.time.time", return_value=_NOW):
             self.assertEqual(self._service.select(), [])
 
         self._llm.select.assert_not_called()
@@ -527,7 +526,7 @@ class RecommendationDataTests(unittest.TestCase):
         driver.select.return_value = [1]
         settings = {**_SETTINGS, "max_programmes": 1}
 
-        with patch("recommendations.time.time", return_value=_NOW):
+        with patch("tivu.recommendations.time.time", return_value=_NOW):
             selected = Recommender({
                 "llm": settings, "time": {"timezone": "UTC"},
             }, store, driver).select()
@@ -545,9 +544,9 @@ class RecommendationCliTests(unittest.TestCase):
             patch.object(sys, "argv", ["recorder.py", "--recommend"]),
             patch.object(recorder, "load_config") as config,
             patch("sys.stderr", new_callable=io.StringIO) as output,
+            self.assertRaises(SystemExit) as error,
         ):
-            with self.assertRaises(SystemExit) as error:
-                recorder.main()
+            recorder.main()
 
         self.assertEqual(error.exception.code, 2)
         self.assertIn("unrecognized arguments: --recommend", output.getvalue())

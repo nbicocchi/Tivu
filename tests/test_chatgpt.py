@@ -18,10 +18,9 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-import oauth
-import recorder
-from chatgpt import ChatGPTSession
-from oauth import CredentialStore, OAuthDriver, SessionExpired
+from tivu import oauth, recorder
+from tivu.chatgpt import ChatGPTSession
+from tivu.oauth import CredentialStore, OAuthDriver, SessionExpired
 
 _CLIENT = "oaiapp_test"
 _SUBJECT = "user-test"
@@ -57,7 +56,7 @@ class SessionTests(unittest.TestCase):
         }
         self._driver.refresh.return_value = _tokens()
         self._session = ChatGPTSession(self._store, self._driver)
-        clock = patch("chatgpt.time.time", return_value=_NOW)
+        clock = patch("tivu.chatgpt.time.time", return_value=_NOW)
         clock.start()
         self.addCleanup(clock.stop)
 
@@ -293,9 +292,8 @@ class OAuthTests(unittest.TestCase):
         ]
 
         for values, failure in invalid:
-            with self.subTest(values=values):
-                with self.assertRaises(failure):
-                    oauth._callback(urlencode(values), "expected", _CLIENT)
+            with self.subTest(values=values), self.assertRaises(failure):
+                oauth._callback(urlencode(values), "expected", _CLIENT)
 
         with self.assertRaises(RuntimeError):
             oauth._callback(urlencode({"state": "expected", "code": "private"}), "expected", None)
@@ -310,9 +308,9 @@ class OAuthTests(unittest.TestCase):
             patch.object(oauth.webbrowser, "open"),
             patch.object(oauth.time, "monotonic", side_effect=[0, 181]),
             patch("sys.stdout", new_callable=io.StringIO),
+            self.assertRaisesRegex(RuntimeError, "timed out"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "timed out"):
-                self._driver.authorize({}, "urn:uuid:test")
+            self._driver.authorize({}, "urn:uuid:test")
 
     def _identity(self, **overrides):
         now = int(time.time())
@@ -340,9 +338,11 @@ class OAuthTests(unittest.TestCase):
             keys.return_value.get_signing_key_from_jwt.return_value.key = self._key.public_key()
 
             for claims in invalid:
-                with self.subTest(claims=claims):
-                    with self.assertRaisesRegex(RuntimeError, "verification failed"):
-                        self._driver.verify(self._identity(**claims), _CLIENT, "nonce")
+                with (
+                    self.subTest(claims=claims),
+                    self.assertRaisesRegex(RuntimeError, "verification failed"),
+                ):
+                    self._driver.verify(self._identity(**claims), _CLIENT, "nonce")
 
     def test_code_exchange_form(self):
         pending = {
@@ -366,9 +366,11 @@ class OAuthTests(unittest.TestCase):
             io.BytesIO(b'{"error":"invalid_grant"}'),
         )
 
-        with patch.object(oauth.urllib.request, "urlopen", side_effect=failure):
-            with self.assertRaises(SessionExpired) as error:
-                self._driver.refresh({"client_id": _CLIENT, "refresh_token": "private-refresh"})
+        with (
+            patch.object(oauth.urllib.request, "urlopen", side_effect=failure),
+            self.assertRaises(SessionExpired) as error,
+        ):
+            self._driver.refresh({"client_id": _CLIENT, "refresh_token": "private-refresh"})
 
         self.assertNotIn("private-", str(error.exception))
 
@@ -402,9 +404,9 @@ class AuthCliTests(unittest.TestCase):
             patch.object(sys, "argv", ["recorder.py", "--chatgpt-login", _CLIENT]),
             patch.object(recorder, "ChatGPTSession") as session,
             patch("sys.stderr", new_callable=io.StringIO) as output,
+            self.assertRaises(SystemExit) as error,
         ):
-            with self.assertRaises(SystemExit) as error:
-                recorder.main()
+            recorder.main()
 
         self.assertEqual(error.exception.code, 2)
         self.assertIn("unrecognized arguments", output.getvalue())

@@ -9,7 +9,7 @@ try:
 except ImportError:
     import tomli as tomllib
 
-from domain import DEFAULT_MAX_GB, LOOPBACK_HOSTS
+from .domain import DEFAULT_MAX_GB, LOOPBACK_HOSTS
 
 CONTAINERS = ("ts", "mkv")
 _DEFAULT_PLAYER = ["mpv"]
@@ -22,6 +22,14 @@ _DEFAULT_LLM = {
     "max_programmes": 100,
     "timeout_seconds": 30,
 }
+
+
+def _finite(value):
+    # Booleans are integers in Python, but never valid numeric settings.
+    return (
+        not isinstance(value, bool) and isinstance(value, (int, float))
+        and math.isfinite(value)
+    )
 
 
 def _load_llm(config):
@@ -47,10 +55,7 @@ def _load_llm(config):
 
     timeout = llm["timeout_seconds"]
 
-    if (
-        isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout) or timeout <= 0
-    ):
+    if not _finite(timeout) or timeout <= 0:
         raise ValueError("llm.timeout_seconds must be a positive finite number")
 
 
@@ -70,10 +75,7 @@ def load_config(path):
     ZoneInfo(config["time"]["timezone"])
     maximum = config["storage"].setdefault("max_recordings_gb", DEFAULT_MAX_GB)
 
-    if (
-        isinstance(maximum, bool) or not isinstance(maximum, (int, float))
-        or not math.isfinite(maximum) or maximum <= 0
-    ):
+    if not _finite(maximum) or maximum <= 0:
         raise ValueError("storage.max_recordings_gb must be a positive finite number")
 
     playback = config.setdefault("playback", {})
@@ -97,18 +99,12 @@ def load_config(path):
     for key in ("start_padding_seconds", "end_padding_seconds"):
         value = recording[key]
 
-        if (
-            isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0
-        ):
+        if not _finite(value) or value < 0:
             raise ValueError(f"recording.{key} must be a non-negative finite number")
 
     minutes = config["sources"].setdefault("refresh_minutes", _DEFAULT_REFRESH_MINUTES)
 
-    if (
-        isinstance(minutes, bool) or not isinstance(minutes, (int, float))
-        or not math.isfinite(minutes) or minutes <= 0
-    ):
+    if not _finite(minutes) or minutes <= 0:
         raise ValueError("sources.refresh_minutes must be a positive finite number")
 
     if config["server"]["host"] not in LOOPBACK_HOSTS:

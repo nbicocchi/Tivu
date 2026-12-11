@@ -1,10 +1,11 @@
 import tempfile
 import unittest
+from importlib.resources import files
 from pathlib import Path
 
-from configuration import load_config
+from tivu.configuration import load_config
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = files("tivu")
 
 
 class SourceConfigTests(unittest.TestCase):
@@ -29,9 +30,11 @@ class SourceConfigTests(unittest.TestCase):
 
     def test_invalid_interval(self):
         for value in ("0", "-1", "inf", "nan", "true", '"720"'):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, "sources.refresh_minutes"):
-                    self._load(f"refresh_minutes = {value}")
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "sources.refresh_minutes"),
+            ):
+                self._load(f"refresh_minutes = {value}")
 
 
 class RecordingConfigTests(unittest.TestCase):
@@ -57,9 +60,8 @@ class RecordingConfigTests(unittest.TestCase):
                 )
                 self._path.write_text(text)
 
-                with self.subTest(key=key, value=value):
-                    with self.assertRaisesRegex(ValueError, key):
-                        load_config(self._path)
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    load_config(self._path)
 
     def test_zero_and_fractional(self):
         self._path.write_text(
@@ -96,6 +98,7 @@ class LlmConfigTests(unittest.TestCase):
 
     def test_template_loads(self):
         actual = load_config(_ROOT / "config.toml")["llm"]
+        self.assertIs(actual["enabled"], False)
         self.assertNotIn("interests", actual)
         self.assertTrue(self._load().keys() <= actual.keys())
 
@@ -126,9 +129,11 @@ class LlmConfigTests(unittest.TestCase):
 
         for key, values in invalid.items():
             for value in values:
-                with self.subTest(key=key, value=value):
-                    with self.assertRaisesRegex(ValueError, f"llm.{key}"):
-                        self._load(f"\n[llm]\n{key} = {value}\n")
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(ValueError, f"llm.{key}"),
+                ):
+                    self._load(f"\n[llm]\n{key} = {value}\n")
 
     def test_invalid_table(self):
         self._path.write_text('llm = "invalid"\n' + self._base)

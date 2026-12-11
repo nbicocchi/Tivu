@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from domain import BYTES_PER_GB, STORAGE_HIGH_WATER, STORAGE_LOW_WATER
+from .domain import BYTES_PER_GB, STORAGE_HIGH_WATER, STORAGE_LOW_WATER
 
 _LOG = logging.getLogger("tv-recorder")
 _DOWNLOAD_TIMEOUT = 60

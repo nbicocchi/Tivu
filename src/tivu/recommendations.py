@@ -6,8 +6,8 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from llm import LlmDriver
-from storage import Store
+from .llm import LlmDriver
+from .storage import Store
 
 _LOG = logging.getLogger("tv-recorder")
 _MAX_DESCRIPTION_CHARS = 500

@@ -4,8 +4,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-import desktop
-import recorder
+from tivu import desktop, recorder
 
 _SERVER = {"host": "127.0.0.1", "port": 8000}
 
@@ -74,16 +73,20 @@ class TrayTests(unittest.TestCase):
         self._widgets.QSystemTrayIcon.return_value.hide.assert_called_once()
 
     def test_no_graphical_session(self):
-        with patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
-            with self.assertRaisesRegex(RuntimeError, "graphical session"):
-                desktop.TrayDriver(_SERVER)
+        with (
+            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+            self.assertRaisesRegex(RuntimeError, "graphical session"),
+        ):
+            desktop.TrayDriver(_SERVER)
 
         desktop.import_module.assert_not_called()
 
     def test_missing_dependency(self):
-        with patch.object(desktop, "import_module", side_effect=ImportError):
-            with self.assertRaisesRegex(RuntimeError, "requires PySide6"):
-                desktop.TrayDriver(_SERVER)
+        with (
+            patch.object(desktop, "import_module", side_effect=ImportError),
+            self.assertRaisesRegex(RuntimeError, "requires PySide6"),
+        ):
+            desktop.TrayDriver(_SERVER)
 
     def test_missing_tray(self):
         self._widgets.QSystemTrayIcon.isSystemTrayAvailable.return_value = False

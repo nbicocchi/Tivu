@@ -5,13 +5,23 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
+from .domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
 
 _DATABASE_TIMEOUT = 30
 _RECOVERY_ERROR = "Daemon restarted; any partial recording is preserved"
 _EXPIRED_ERROR = "Recording window expired"
 _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
 _AI_QUERY_KEY = "ai_query"
+_RECORDINGS_SCHEMA = f"""
+    CREATE TABLE IF NOT EXISTS {{table}} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL,
+        start REAL NOT NULL, end REAL NOT NULL,
+        status TEXT NOT NULL DEFAULT '{Status.SCHEDULED.value}',
+        file TEXT, error TEXT, created REAL NOT NULL,
+        series_id INTEGER, programme_start REAL,
+        origin TEXT NOT NULL DEFAULT '{RecordingOrigin.MANUAL.value}', ai_channel TEXT
+    )
+"""
 
 
 class Store:
@@ -20,13 +30,8 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
 
         with self._connect() as db:
-            db.executescript(f"""
-                CREATE TABLE IF NOT EXISTS recordings (
-                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL,
-                    start REAL NOT NULL, end REAL NOT NULL,
-                    status TEXT NOT NULL DEFAULT '{Status.SCHEDULED.value}',
-                    file TEXT, error TEXT, created REAL NOT NULL
-                );
+            db.execute(_RECORDINGS_SCHEMA.format(table="recordings"))
+            db.executescript("""
                 CREATE TABLE IF NOT EXISTS channels (
                     id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT
                 );
@@ -82,10 +87,32 @@ class Store:
                 )
                 db.execute("ALTER TABLE recordings ADD COLUMN ai_channel TEXT")
 
+            self._migrate_recordings(db)
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS series_episode "
                 "ON recordings(series_id,programme_start)"
             )
+
+    def _migrate_recordings(self, db):
+        schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name='recordings'",
+        ).fetchone()["sql"]
+
+        if "AUTOINCREMENT" in schema.upper():
+            return
+
+        # Never reuse pruned IDs: stale dashboard actions must not target new captures.
+        columns = (
+            "id,name,url,start,end,status,file,error,created,"
+            "series_id,programme_start,origin,ai_channel"
+        )
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(_RECORDINGS_SCHEMA.format(table="recordings_upgrade"))
+        db.execute(
+            f"INSERT INTO recordings_upgrade({columns}) SELECT {columns} FROM recordings",
+        )
+        db.execute("DROP TABLE recordings")
+        db.execute("ALTER TABLE recordings_upgrade RENAME TO recordings")
 
     @contextmanager
     def _connect(self):

@@ -1,16 +1,18 @@
-#!/usr/bin/python
 """Start the installed app with per-user storage."""
 
 import argparse
 import json
 import os
-from pathlib import Path
 import re
-import runpy
 import sys
+from importlib.metadata import version
+from pathlib import Path
 
-_APP = Path("/usr/lib/tivu")
-_TEMPLATE = Path("/usr/share/tivu/config.toml")
+_TEMPLATE = Path(__file__).with_name("config.toml")
+
+
+def _version():
+    return version("tivu")
 
 
 def _xdg(name, default):
@@ -52,6 +54,7 @@ def _config():
 
 def main():
     parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--version", action="version", version=f"Tivu {_version()}")
     parser.add_argument("--config")
     args, _ = parser.parse_known_args()
 
@@ -59,8 +62,10 @@ def main():
     if args.config is None and "--help" not in sys.argv and "-h" not in sys.argv:
         sys.argv.extend(("--config", str(_config())))
 
-    sys.path.insert(0, str(_APP))
-    runpy.run_path(str(_APP / "recorder.py"), run_name="__main__")
+    # Keep version queries independent of recording and desktop dependencies.
+    from .recorder import main as record
+
+    record()
 
 
 if __name__ == "__main__":

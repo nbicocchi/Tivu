@@ -1,18 +1,59 @@
+import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
-from configuration import load_config
-from domain import Status
-from recorder import Recorder
-from storage import Store
+from tivu.configuration import load_config
+from tivu.domain import Status
+from tivu.recorder import Recorder
+from tivu.storage import Store
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = files("tivu")
 
 
 class RecordingCleanupTests(unittest.TestCase):
+    def test_ids_survive_cleanup(self):
+        previous = self._add(Status.COMPLETED)
+        self._store.prune_recordings()
+        current = self._add(Status.SCHEDULED)
+
+        self.assertGreater(current, previous)
+
+        with self.assertRaises(ValueError):
+            self._recorder.cancel(previous)
+
+        self.assertEqual(self._store.recording(current)["status"], Status.SCHEDULED)
+
+    def test_legacy_recording_ids(self):
+        path = Path(self._config["storage"]["database"]).with_name("legacy.sqlite")
+        previous = 7
+
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE recordings ("
+                "id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL,"
+                "start REAL NOT NULL, end REAL NOT NULL,"
+                "status TEXT NOT NULL DEFAULT 'scheduled',"
+                "file TEXT, error TEXT, created REAL NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO recordings(id,name,url,start,end,status,created) VALUES(?,?,?,?,?,?,?)",
+                (previous, "Legacy", "https://example.com/live", self._now,
+                 self._now + 60, Status.COMPLETED, self._now),
+            )
+
+        store = Store(path)
+        self.assertEqual(store.recording(previous)["name"], "Legacy")
+        store.prune_recordings()
+        current = store.add_recording(
+            "New", "https://example.com/live", self._now, self._now + 60, self._now,
+        )
+        self.assertGreater(current, previous)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
