@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tivu.configuration import load_config
-from tivu.domain import ChannelState, RecordingOrigin, Source, Status
+from tivu.domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
 from tivu.recorder import Recorder
 from tivu.storage import Store
 from tivu.webserver import handler_for
@@ -34,7 +34,10 @@ class AiRecordingTests(unittest.TestCase):
         for key in ("database", "recordings_directory", "cache_directory"):
             self._config["storage"][key] = str(Path(temp.name) / key)
 
-        self._config["llm"]["enabled"] = False
+        driver = patch("tivu.recorder.LlmDriver")
+        self._llm = driver.start().return_value
+        self.addCleanup(driver.stop)
+        self._llm.available.return_value = False
         self._store = Store(self._config["storage"]["database"])
         self._recorder = Recorder(self._config, store=self._store)
         self._now = time.time()
@@ -49,7 +52,7 @@ class AiRecordingTests(unittest.TestCase):
     def test_state_ai_enabled(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
-                self._config["llm"]["enabled"] = enabled
+                self._llm.available.return_value = enabled
                 self.assertEqual(self._recorder.state()["ai_enabled"], enabled)
 
     def test_query_persists(self):
@@ -95,7 +98,7 @@ class AiRecordingTests(unittest.TestCase):
                 self._recorder.discover_ai({"query": value})
 
     def test_discovery_disabled(self):
-        with self.assertRaisesRegex(RuntimeError, "llm.enabled"):
+        with self.assertRaisesRegex(RuntimeError, "--chatgpt-login"):
             self._recorder.discover_ai({"query": "Films"})
 
     def test_manual_ai_error(self):
@@ -197,6 +200,84 @@ class AiRecordingTests(unittest.TestCase):
         self._store.schedule_ai([], _PADDING, self._now)
         self.assertEqual(len(self._store.recordings()), 1)
 
+    def test_cancelled_ai_excluded(self):
+        self._schedule()
+        row, = self._store.recordings()
+        self._recorder.cancel(row["id"])
+        self._store.prune_recordings()
+        self._store = Store(self._config["storage"]["database"])
+
+        for shift in (-900, 0, 900):
+            with self.subTest(shift=shift):
+                self._schedule({
+                    **self._programme, "title": "  FILM \n",
+                    "start": self._programme["start"] + shift,
+                })
+                self.assertEqual(self._store.recordings(), [])
+
+    def test_exclusion_start(self):
+        padding = {"start": 1800, "end": 120}
+        self._store.schedule_ai([self._programme], padding, self._now)
+        row, = self._store.recordings()
+        self._recorder.cancel(row["id"])
+        self._store.prune_recordings()
+        self._schedule()
+        self.assertEqual(self._store.recordings(), [])
+
+    def test_exclusion_epg_shift(self):
+        self._schedule()
+        shifted = {**self._programme, "start": self._programme["start"] + 1800}
+        self._schedule(shifted)
+        row, = self._store.recordings()
+        self._recorder.cancel(row["id"])
+        self._store.prune_recordings()
+        self._schedule(shifted)
+        self.assertEqual(self._store.recordings(), [])
+
+    def test_exclusion_other_airings(self):
+        self._schedule()
+        row, = self._store.recordings()
+        self._recorder.cancel(row["id"])
+        self._store.prune_recordings()
+
+        for changes in (
+            {"channel": "Other channel"},
+            {"title": "Other film"},
+            {"start": self._programme["start"] + 901},
+        ):
+            with self.subTest(changes=changes):
+                self._schedule({**self._programme, **changes})
+                row, = self._store.recordings()
+                self.assertEqual(row["status"], Status.SCHEDULED)
+                self._store.finish(row["id"], Status.COMPLETED)
+                self._store.prune_recordings()
+
+    def test_clear_ai_exclusions(self):
+        self._schedule()
+        self._recorder.clear_recordings({"group": RecordingGroup.AI})
+        self._store.prune_recordings()
+        self._schedule()
+        self.assertEqual(self._store.recordings(), [])
+
+    def test_manual_cancel_allows_ai(self):
+        programme = self._programme
+        identifier = self._store.add_recording(
+            programme["title"], programme["url"], programme["start"],
+            programme["end"], self._now,
+        )
+        self._recorder.cancel(identifier)
+        self._store.prune_recordings()
+        self._schedule()
+        self.assertEqual(len(self._store.recordings()), 1)
+
+    def test_reset_ai_exclusions(self):
+        self._schedule()
+        row, = self._store.recordings()
+        self._recorder.cancel(row["id"])
+        self._store.reset()
+        self._schedule()
+        self.assertEqual(len(self._store.recordings()), 1)
+
     def test_active_pick_later_airing(self):
         self._schedule()
         row, = self._store.recordings()
@@ -281,7 +362,7 @@ class AiRecordingTests(unittest.TestCase):
         self.assertIsNone(self._store.recording(row["id"]))
 
     def test_only_epg_triggers_ai(self):
-        self._config["llm"]["enabled"] = True
+        self._llm.available.return_value = True
 
         with (
             patch("tivu.recorder.Recommender") as recommender,
@@ -296,7 +377,7 @@ class AiRecordingTests(unittest.TestCase):
 
         self.assertEqual(len(self._store.recordings()), 1)
 
-    def test_disabled_llm(self):
+    def test_signed_out_skips_ai(self):
         with (
             patch("tivu.recorder.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
@@ -308,7 +389,7 @@ class AiRecordingTests(unittest.TestCase):
     def test_llm_error_keeps_guide(self):
         self._schedule()
         before = self._store.recordings()
-        self._config["llm"]["enabled"] = True
+        self._llm.available.return_value = True
 
         with (
             patch("tivu.recorder.Recommender") as recommender,
@@ -326,7 +407,7 @@ class AiRecordingTests(unittest.TestCase):
         self.assertIsNone(status["error"])
 
     def test_failed_download_skips_ai(self):
-        self._config["llm"]["enabled"] = True
+        self._llm.available.return_value = True
 
         with (
             patch("tivu.recorder.Recommender") as recommender,

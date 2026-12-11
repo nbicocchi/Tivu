@@ -170,7 +170,7 @@ def parse_epg(data, channels, now):
         if (end if end is not None else start) <= now:
             continue
 
-        # Preserve every supplied genre; one programme may be Film and Commedia.
+        # Preserve every supplied genre; one programme may be Film and Comedy.
         categories = list(dict.fromkeys(
             node.text.strip() for node in element.findall("category")
             if node.text and node.text.strip()

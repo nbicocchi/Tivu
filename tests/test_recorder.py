@@ -167,6 +167,16 @@ class SourceTests(unittest.TestCase):
 
 
 class RecorderTests(unittest.TestCase):
+    def test_log_ai_startup(self):
+        for available, status in ((False, "disabled"), (True, "enabled")):
+            with self.subTest(status=status), patch("tivu.recorder.LlmDriver") as driver:
+                driver.return_value.available.return_value = available
+
+                with self.assertLogs("tv-recorder", level="INFO") as logs:
+                    Recorder(self._config, store=self._store)
+
+                self.assertEqual(logs.output, [f"INFO:tv-recorder:AI service: {status}"])
+
     def test_channel_disable_enable(self):
         channels = parse_channels(_PLAYLIST)
         programmes = parse_epg(_EPG, channels, time.time())
@@ -234,27 +244,20 @@ class RecorderTests(unittest.TestCase):
         self._store.save_source(Source.CHANNELS, channels, [], time.time())
         self.assertEqual(self._recorder.state()["channels"][0]["icon"], icon)
 
-    def test_channel_icon_migration(self):
-        path = Path(self._temp.name) / "legacy.sqlite"
+    def test_channel_icons_reopen(self):
+        channels = parse_channels(_PLAYLIST)
+        self._store.save_source(Source.CHANNELS, channels, [], time.time())
+        reopened = Store(self._config["storage"]["database"])
 
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute(
-                "CREATE TABLE channels "
-                "(id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT)"
-            )
-            db.execute(
-                "INSERT INTO channels(name,url) VALUES(?,?)", ("Legacy", _STREAM_URL),
-            )
-
-        store = Store(path)
-        self.assertEqual(store.channels()[0]["name"], "Legacy")
-        self.assertEqual(store.channels()[0]["icon"], "")
-        self.assertEqual(Store(path).channels(), store.channels())
+        self.assertEqual(reopened.channels(), self._store.channels())
+        self.assertEqual(reopened.channels()[0]["icon"], "")
 
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
         self._config = load_config(_ROOT / "config.toml")
-        self._config["llm"]["enabled"] = False
+        driver = patch("tivu.recorder.LlmDriver")
+        driver.start().return_value.available.return_value = False
+        self.addCleanup(driver.stop)
 
         for key in ("database", "recordings_directory", "cache_directory"):
             self._config["storage"][key] = str(Path(self._temp.name) / key)
@@ -274,6 +277,46 @@ class RecorderTests(unittest.TestCase):
             "name": "Test", "url": _STREAM_URL,
             "start": now + _FUTURE_START_SECONDS, "end": now + _FUTURE_END_SECONDS,
         })
+
+    def test_reset_guide(self):
+        self._schedule()
+        self._store.save_source(Source.CHANNELS, [{
+            "name": "Channel One", "epg_id": "one", "alias": "", "url": _STREAM_URL,
+        }], [], time.time())
+        self._guide([self._episode()])
+        self._store.add_series(
+            "Show", "Channel One", {"start": 0, "end": 0}, time.time(),
+        )
+        self._store.set_channel_state("Channel One", ChannelState.DISABLED, time.time())
+        self._store.save_ai_query("Films")
+        self._store.fail_source(Source.CHANNELS, time.time(), "Test error")
+        video = Path(self._config["storage"]["recordings_directory"]) / "saved.ts"
+        video.write_bytes(b"video")
+
+        self._recorder.reset_guide()
+
+        with closing(sqlite3.connect(self._config["storage"]["database"])) as db:
+            tables = db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            ).fetchall()
+
+            for (table,) in tables:
+                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0], 0)
+
+        self.assertEqual(video.read_bytes(), b"video")
+        self.assertEqual(self._recorder.state()["programmes"], [])
+        self.assertEqual(self._store.ai_query(), "")
+        self._schedule()
+        self.assertEqual(len(self._store.recordings()), 1)
+
+    def test_reset_blocks_active(self):
+        self._schedule()
+        self._recorder._active[1] = Mock()
+
+        with self.assertRaisesRegex(ValueError, "Stop all recordings"):
+            self._recorder.reset_guide()
+
+        self.assertEqual(len(self._store.recordings()), 1)
 
     def _guide(self, programmes):
         self._store.save_source(Source.EPG, [], programmes, time.time())
@@ -359,6 +402,18 @@ class RecorderTests(unittest.TestCase):
         self._series(episode)
         self.assertEqual(len(self._store.recordings()), 1)
 
+    def test_padded_series_episodes(self):
+        episode = self._episode()
+        later = {
+            **episode, "start": episode["end"],
+            "end": episode["end"] + episode["end"] - episode["start"],
+        }
+        self._guide([episode])
+        self._series(episode)
+        self._guide([episode, later])
+
+        self.assertEqual(len(self._store.recordings()), 2)
+
     def test_series_rejects_bad_match(self):
         episode = self._episode()
         self._guide([episode])
@@ -388,19 +443,8 @@ class RecorderTests(unittest.TestCase):
         self._config["llm"]["api_key"] = "private"
         summary = self._recorder.state()["configuration"]
 
-        self.assertEqual(set(summary), set(self._config))
-
-        for section, values in summary.items():
-            for key, value in values.items():
-                self.assertEqual(value, self._config[section][key])
-
-        self.assertNotIn("api_key", summary["llm"])
-        self.assertEqual(
-            summary["storage"]["recordings_directory"],
-            self._config["storage"]["recordings_directory"],
-        )
-        self.assertEqual(summary["recording"]["max_parallel"], 4)
-        self.assertEqual(summary["sources"]["exclude_channels"], ["*Sky*"])
+        self.assertEqual(summary, (_ROOT / "config.toml").read_text())
+        self.assertNotIn("private", summary)
 
     def test_storage_defaults(self):
         config_path = Path(self._temp.name) / "config.toml"
@@ -456,24 +500,12 @@ class RecorderTests(unittest.TestCase):
         restarted = Recorder(self._config)
         self.assertEqual(restarted.state()["programmes"][0]["categories"], ["Film"])
 
-    def test_migrate_categories(self):
-        database = str(Path(self._temp.name) / "legacy.sqlite")
+    def test_empty_categories_reopen(self):
+        self._guide([self._episode()])
+        reopened = Store(self._config["storage"]["database"])
 
-        with closing(sqlite3.connect(database)) as db, db:
-            db.execute(
-                "CREATE TABLE programmes (id INTEGER PRIMARY KEY, channel TEXT, url TEXT, "
-                "title TEXT, description TEXT, start REAL, end REAL)"
-            )
-            db.execute(
-                "INSERT INTO programmes(title,start,end) VALUES(?,?,?)",
-                ("Existing programme", time.time(), time.time() + _FUTURE_END_SECONDS),
-            )
-
-        store = Store(database)
-        programme = store.programmes(time.time())[0]
-        self.assertEqual(programme["title"], "Existing programme")
-        self.assertEqual(programme["categories"], [])
-        self.assertEqual(Store(database).programmes(time.time()), [programme])
+        self.assertEqual(reopened.programmes(time.time())[0]["categories"], [])
+        self.assertEqual(reopened.programmes(time.time()), self._store.programmes(time.time()))
 
     def test_library_tracks_disk(self):
         directory = Path(self._config["storage"]["recordings_directory"])
@@ -766,7 +798,8 @@ class RecorderTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(play_request)
 
-                self.assertEqual(error.exception.code, HTTPStatus.BAD_REQUEST)
+                with error.exception:
+                    self.assertEqual(error.exception.code, HTTPStatus.BAD_REQUEST)
 
             delete_file = urllib.request.Request(
                 base + "/api/files/delete", method="POST",
@@ -784,7 +817,8 @@ class RecorderTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request)
 
-            self.assertEqual(error.exception.code, HTTPStatus.FORBIDDEN)
+            with error.exception:
+                self.assertEqual(error.exception.code, HTTPStatus.FORBIDDEN)
         finally:
             server.shutdown()
             server.server_close()

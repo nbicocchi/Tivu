@@ -1,21 +1,23 @@
 """Load and validate daemon configuration."""
 
 import math
+import tomllib
 from pathlib import Path
 from zoneinfo import ZoneInfo
-
-try:
-    import tomllib
-except ImportError:
-    import tomli as tomllib
 
 from .domain import DEFAULT_MAX_GB, LOOPBACK_HOSTS
 
 CONTAINERS = ("ts", "mkv")
+CONFIG_TEXT_KEY = "_source_text"
 _DEFAULT_PLAYER = ["mpv"]
 _DEFAULT_REFRESH_MINUTES = 720
+_LOCAL_DIRECTORY = ".tivu"
+_CONFIG_FILE = "config.toml"
+_OPENAI_SECTION = "llm-openai"
+_CONFIG_SECTIONS = {
+    "server", "storage", "sources", "recording", "playback", "time", _OPENAI_SECTION,
+}
 _DEFAULT_LLM = {
-    "enabled": False,
     "model": "gpt-6.2-sol",
     "reasoning_effort": "low",
     "max_results": 10,
@@ -33,37 +35,68 @@ def _finite(value):
 
 
 def _load_llm(config):
-    # Older configurations remain valid; authentication lives outside this file.
-    llm = config.setdefault("llm", {})
+    # Keep provider naming at the configuration boundary.
+    section = _OPENAI_SECTION
+    llm = config.pop(section, {})
+    config["llm"] = llm
 
     if not isinstance(llm, dict):
-        raise ValueError("llm must be a table")
+        raise ValueError(f"{section} must be a table")
+
+    unknown = llm.keys() - _DEFAULT_LLM.keys()
+
+    if unknown:
+        raise ValueError(f"Unknown {section} settings: {', '.join(sorted(unknown))}")
 
     for key, default in _DEFAULT_LLM.items():
         llm.setdefault(key, default)
 
-    if not isinstance(llm["enabled"], bool):
-        raise ValueError("llm.enabled must be a boolean")
-
     for key in ("max_results", "max_programmes"):
         if type(llm[key]) is not int or llm[key] <= 0:
-            raise ValueError(f"llm.{key} must be a positive integer")
+            raise ValueError(f"{section}.{key} must be a positive integer")
 
     for key in ("model", "reasoning_effort"):
         if not isinstance(llm[key], str) or not llm[key].strip():
-            raise ValueError(f"llm.{key} must be a non-empty string")
+            raise ValueError(f"{section}.{key} must be a non-empty string")
 
     timeout = llm["timeout_seconds"]
 
     if not _finite(timeout) or timeout <= 0:
-        raise ValueError("llm.timeout_seconds must be a positive finite number")
+        raise ValueError(f"{section}.timeout_seconds must be a positive finite number")
 
 
-def load_config(path):
+def _local_config():
+    path = Path.cwd() / _LOCAL_DIRECTORY / _CONFIG_FILE
+
+    if path.exists():
+        return path
+
+    # Keep development settings and storage in one ignored directory.
+    template = Path(__file__).with_name(_CONFIG_FILE).read_text()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with path.open("x") as stream:
+            stream.write(template)
+    except FileExistsError:
+        pass
+
+    return path
+
+
+def load_config(path=None):
+    path = _local_config() if path is None else path
     path = Path(path).resolve()
 
-    with path.open("rb") as stream:
-        config = tomllib.load(stream)
+    # Retain the loaded file verbatim for the read-only dashboard.
+    text = path.read_bytes().decode("utf-8")
+    config = tomllib.loads(text)
+    unknown = config.keys() - _CONFIG_SECTIONS
+
+    if unknown:
+        raise ValueError(f"Unknown configuration sections: {', '.join(sorted(unknown))}")
+
+    config[CONFIG_TEXT_KEY] = text
 
     # Resolve relative paths against the config, not the working directory.
     for key in ("database", "recordings_directory", "cache_directory"):

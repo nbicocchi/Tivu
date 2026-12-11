@@ -1,4 +1,5 @@
 import json
+import logging
 import socket
 import threading
 import unittest
@@ -50,6 +51,36 @@ class HealthTests(unittest.TestCase):
 
         self.assertEqual(self._recorder.mock_calls, [])
 
+    def test_access_log_is_debug(self):
+        with (
+            self.assertLogs("tv-recorder", level="DEBUG") as logs,
+            urllib.request.urlopen(self._base + "/health", timeout=_REQUEST_TIMEOUT) as response,
+        ):
+            response.read()
+
+        self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
+
+    def test_missing_route_is_debug(self):
+        with self.assertLogs("tv-recorder", level="DEBUG") as logs:
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(self._base + "/missing", timeout=_REQUEST_TIMEOUT)
+
+            error.exception.close()
+
+        self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
+        self.assertIn('"GET /missing HTTP/1.1" 404 -', logs.output[0])
+
+    def test_http_error_is_warning(self):
+        request = urllib.request.Request(self._base + "/health", method="DELETE")
+
+        with self.assertLogs("tv-recorder", level="WARNING") as logs:
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+
+            error.exception.close()
+
+        self.assertEqual([record.levelno for record in logs.records], [logging.WARNING])
+
     def test_unknown_stays_not_found(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(self._base + "/health/unknown", timeout=_REQUEST_TIMEOUT)
@@ -86,6 +117,18 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(json.load(response), {"ok": True})
 
         self._recorder.refresh_sources.assert_called_once_with()
+
+    def test_reset_guide(self):
+        request = urllib.request.Request(
+            self._base + "/api/reset", data=b"{}",
+            headers={"Content-Type": _JSON_TYPE}, method="POST",
+        )
+
+        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertEqual(json.load(response), {"ok": True})
+
+        self._recorder.reset_guide.assert_called_once_with()
 
     def test_refresh_query_string(self):
         request = urllib.request.Request(

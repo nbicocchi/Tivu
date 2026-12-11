@@ -60,6 +60,10 @@ class CredentialStore:
 
         self._path = Path(path) if path is not None else directory / "tivu/chatgpt.json"
 
+    def snapshot(self):
+        # Atomic replacements allow status reads without waiting for browser login.
+        return self._load()
+
     @contextmanager
     def locked(self):
         self._path.parent.mkdir(mode=_DIRECTORY_MODE, parents=True, exist_ok=True)

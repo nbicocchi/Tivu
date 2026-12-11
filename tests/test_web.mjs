@@ -9,12 +9,25 @@ const PROGRAMME = Object.freeze({
   id: 1, title: "Test", url: "https://example.com/live", start: 1000, end: 2000
 });
 
-test("guide refresh shares the Stats source row", () => {
+test("guide refresh ends the Stats box", () => {
   const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
   const stats = html.slice(html.indexOf('id="panel-stats"'), html.indexOf('id="panel-channels"'));
 
-  assert.match(stats, /class="section-heading">\s*<div id="sources"><\/div>\s*<button id="refresh-guide"/);
+  assert.match(stats, /id="storage-usage"[\s\S]*<button id="refresh-guide"[^>]*>Refresh guide<\/button>\s*<button id="reset-guide"[^>]*>Reset guide<\/button>\s*<\/section>/);
   assert.equal((html.match(/id="refresh-guide"/g) || []).length, 1);
+});
+
+test("service resets the database through the API", async context => {
+  const fetch = context.mock.method(globalThis, "fetch", async () => ({
+    ok: true, json: async () => ({ok: true})
+  }));
+
+  await new RecorderService().resetGuide();
+
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, "/api/reset");
+  assert.equal(options.method, "POST");
+  assert.equal(options.body, "{}");
 });
 
 test("API reads state", async context => {
@@ -359,6 +372,8 @@ test("Channels and guide render optional logos and hide failed images", async co
   let files = [];
   let aiQuery = "Classic films";
   let aiEnabled = false;
+  const configText = '# Keep comments\n[storage]\nrecordings_directory = "recordings"\n' +
+    '[llm-openai]\nmodel = "<test>&"\n';
   context.mock.method(globalThis, "setInterval", callback => { poll = callback; });
   context.mock.method(globalThis, "fetch", async () => ({
     ok: true,
@@ -378,37 +393,29 @@ test("Channels and guide render optional logos and hide failed images", async co
       ],
       sources: [], ...queues, files, ai_query: aiQuery, ai_enabled: aiEnabled,
       storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
-      configuration: {
-        server: {host: "127.0.0.1", port: 8000},
-        storage: {recordings_directory: "/recordings"},
-        sources: {channels_url: 'https://example.com/?a=1&b=<test>', exclude_channels: ["*Sky*"]},
-        recording: {max_parallel: 4},
-        llm: {enabled: false, model: "test-model", timeout_seconds: 30}
-      }
+      configuration: configText
     })
   }));
 
   await import("../src/tivu/web/app.js");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(element("ai-section").hidden, true);
-  const config = element("configuration").innerHTML;
-  assert.match(config, /<dt>Host<\/dt><dd>127\.0\.0\.1<\/dd>/);
-  assert.match(config, /<dt>Recording folder<\/dt><dd>\/recordings<\/dd>/);
-  assert.match(config, /<dt>Parallel recordings<\/dt><dd>4<\/dd>/);
-  assert.match(config, /<dt>Enabled<\/dt><dd>No<\/dd>/);
-  assert.match(config, /test-model/);
-  assert.match(config, /https:\/\/example.com\/\?a=1&amp;b=&lt;test&gt;/);
-  assert.match(config, /\*Sky\*/);
-  assert.doesNotMatch(config, /<input|<select|<textarea|<a /);
+  assert.equal(element("ai-login").hidden, false);
+  assert.equal(element("ai-status").textContent, "Disabled");
+  assert.equal(element("configuration").textContent, configText);
   assert.equal(element("ai-guide-section").hidden, true);
   aiEnabled = true;
   await poll();
+  assert.equal(element("ai-status").textContent, "Enabled");
   assert.equal(element("ai-section").hidden, false);
   assert.equal(element("ai-guide-section").hidden, false);
+  assert.equal(element("ai-login").hidden, true);
   aiEnabled = false;
   await poll();
+  assert.equal(element("ai-status").textContent, "Disabled");
   assert.equal(element("ai-section").hidden, true);
   assert.equal(element("ai-guide-section").hidden, true);
+  assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-query").value, aiQuery);
   element("ai-query").value = "Unsaved query";
   listeners.get("ai-query:input")();
@@ -456,7 +463,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.doesNotMatch(guide, /<strong>Finished programme<\/strong>/);
   assert.doesNotMatch(guide, /<strong>Just ended programme<\/strong>/);
   assert.match(guide, /<strong>Future programme<\/strong>/);
-  assert.equal(element("guide-count").textContent, "4 programmes · showing 4");
+  assert.equal(elements.has("guide-count"), false);
   assert.ok(guide.indexOf("<strong>Earlier programme</strong>") < guide.indexOf("<strong>Test</strong>"));
   assert.ok(guide.indexOf("<strong>Test</strong>") < guide.indexOf("<strong>Future programme</strong>"));
 
@@ -701,4 +708,32 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("error").textContent, "AI unavailable");
   assert.equal(element("ai-query-status").textContent, "");
   assert.equal(element("ai-run").disabled, false);
+
+  // Reset requires confirmation and drops local preferences and discovery results.
+  const resetRequests = [];
+  context.mock.method(globalThis, "fetch", async path => {
+    if (path === "/api/state") {
+      return dashboard;
+    }
+
+    resetRequests.push(path);
+    assert.equal(element("reset-guide").disabled, true);
+    assert.equal(element("refresh-guide").disabled, true);
+    aiQuery = "";
+    queues = {recordings: [], series: []};
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  globalThis.confirm = () => false;
+  await listeners.get("reset-guide:click")();
+  assert.deepEqual(resetRequests, []);
+
+  element("ai-query").value = "Discard this edit";
+  listeners.get("ai-query:input")();
+  globalThis.confirm = () => true;
+  await listeners.get("reset-guide:click")();
+  assert.deepEqual(resetRequests, ["/api/reset"]);
+  assert.equal(element("ai-query").value, "");
+  assert.equal(element("ai-guide-results").innerHTML, "");
+  assert.equal(element("reset-guide").disabled, false);
+  assert.equal(element("refresh-guide").disabled, false);
 });

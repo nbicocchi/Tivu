@@ -25,6 +25,8 @@
   <main>
     <div id="error" role="alert" hidden></div>
     <p id="connection" role="status" hidden></p>
+    <p id="ai-login" role="status" hidden>Sign in with <code>--chatgpt-login</code> to use AI.
+      Login enables automatic AI guide updates and sends metadata to OpenAI.</p>
     <section>
       <h2>Recording now</h2>
       <div id="active"></div>
@@ -52,21 +54,22 @@
     <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
       <section>
         <h2>Stats</h2>
-        <div class="section-heading">
-          <div id="sources"></div>
-          <button id="refresh-guide" type="button"
-            title="Download channels and programme guide; run enabled AI updates">Refresh guide</button>
-        </div>
+        <div id="sources"></div>
+        <p><strong>AI</strong> · <span id="ai-status"></span></p>
         <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
+        <button id="refresh-guide" type="button"
+          title="Download channels and programme guide; run AI updates when signed in">Refresh guide</button>
+        <button id="reset-guide" type="button"
+          title="Delete all database contents; keep configuration and video files">Reset guide</button>
       </section>
       <section>
-        <h2>Configuration · read only</h2>
-        <div id="configuration"></div>
+        <h2>Configuration</h2>
+        <pre id="configuration"></pre>
       </section>
     </div>
     <section id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
       <h2>Channels · On now and within 1 hour</h2>
-      <p>Play opens the configured player on the service's computer.</p>
+      <p>See what’s on now and next, watch live, and manage channels.</p>
       <div class="filters">
         <label>Programme<select id="live-programme">
             <option value="">All channels</option>
@@ -90,9 +93,10 @@
           <h2>Scheduled recordings (AI)</h2><button id="clear-ai-scheduled" data-clear="ai-scheduled"
             aria-label="Cancel all AI scheduled recordings" disabled>Cancel all</button>
         </div>
+        <p>Save your interests to automatically schedule recordings after each guide update.</p>
         <form id="ai-query-form">
           <label>Query<textarea id="ai-query" rows="1"
-              placeholder="Describe what you want to record"></textarea></label>
+              placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
           <button id="ai-run" type="submit">Save</button>
         </form>
         <p id="ai-query-status" role="status"></p>
@@ -104,6 +108,7 @@
           <button id="clear-scheduled" data-clear="scheduled"
             aria-label="Cancel all manual scheduled recordings and recurring rules" disabled>Cancel all</button>
         </div>
+        <p>Manage your manually scheduled recordings and recurring rules.</p>
         <div id="scheduled"></div>
         <div id="series"></div>
       </section>
@@ -113,14 +118,16 @@
         <h2>Recorded files</h2><button id="delete-files" data-files-delete
           aria-label="Delete all recorded files" disabled>Delete all</button>
       </div>
+      <p>Play or delete recordings stored on disk.</p>
       <div id="history"></div>
     </section>
     <div id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
       <section id="ai-guide-section" hidden>
         <h2>Programme guide (AI)</h2>
+        <p>Find programmes matching your interests without automatic scheduling.</p>
         <form id="ai-guide-form">
           <label>Query<textarea id="ai-guide-query" rows="1" required
-              placeholder="Describe what you want to watch"></textarea></label>
+              placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
           <button id="ai-guide-search" type="submit">Search</button>
         </form>
         <p id="ai-guide-status" role="status"></p>
@@ -128,6 +135,7 @@
       </section>
       <section>
         <h2>Programme guide</h2>
+        <p>Browse upcoming programmes and schedule recordings.</p>
         <div class="filters">
           <label>Channel<select id="channel">
               <option value="">All channels</option>
@@ -137,7 +145,6 @@
             </select></label>
           <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
         </div>
-        <p id="guide-count"></p>
         <div id="guide"></div>
         <button id="more" hidden>Show more</button>
       </section>

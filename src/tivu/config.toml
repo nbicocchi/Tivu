@@ -1,6 +1,6 @@
 [server]
 host = "127.0.0.1"
-port = 8000
+port = 17863
 
 [storage]
 database = "data/recorder.sqlite"
@@ -20,8 +20,8 @@ ffmpeg = "/usr/bin/ffmpeg"
 container = "ts"
 max_parallel = 4
 reconnect_attempts = 3
-start_padding_seconds = 0
-end_padding_seconds = 0
+start_padding_seconds = 300
+end_padding_seconds = 300
 
 [playback]
 command = ["mpv"]
@@ -29,9 +29,8 @@ command = ["mpv"]
 [time]
 timezone = "Europe/Rome"
 
-[llm]
-# Enable after signing in; AI sends guide metadata to OpenAI.
-enabled = false
+[llm-openai]
+# Signing in enables AI, including automatic guide updates.
 model = "gpt-6.2-sol"
 reasoning_effort = "low"
 max_programmes = 5000

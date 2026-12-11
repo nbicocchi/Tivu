@@ -1,6 +1,5 @@
 import io
 import json
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -21,7 +20,6 @@ _API_URL = "https://api.openai.com/v1/responses"
 _NOW = 1_800_000_000
 _QUERY = "I like classic movies."
 _SETTINGS = {
-    "enabled": True,
     "model": "gpt-6.2-sol", "reasoning_effort": "low",
     "max_results": 2,
     "max_programmes": 100,
@@ -65,6 +63,7 @@ class RecommendationTests(unittest.TestCase):
         self._second = _programme("Another movie")
         self._store.programmes.return_value = [self._first, self._second]
         self._llm = Mock()
+        self._llm.available.return_value = True
         self._llm.select.return_value = [2, 1]
         self._config = {"llm": self._settings, "time": {"timezone": "UTC"}}
         self._service = Recommender(
@@ -227,14 +226,18 @@ class RecommendationTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self._service.select()
 
-    def test_disabled_skips_api(self):
-        self._settings["enabled"] = False
+    def test_signed_out_skips_api(self):
+        self._llm.available.return_value = False
 
-        with self.assertRaisesRegex(RuntimeError, "llm.enabled"):
+        with self.assertRaisesRegex(RuntimeError, "--chatgpt-login"):
             self._service.select()
 
         self._store.programmes.assert_not_called()
         self._llm.select.assert_not_called()
+
+    def test_signed_in_selects(self):
+        self.assertEqual(self._service.select(), [self._second, self._first])
+        self._llm.available.assert_called_once_with()
 
     def test_empty_interests(self):
         self._store.ai_query.return_value = " \n"
@@ -246,6 +249,14 @@ class RecommendationTests(unittest.TestCase):
 
 
 class LlmDriverTests(unittest.TestCase):
+    def test_availability_delegates(self):
+        for available in (False, True):
+            self._session.available.return_value = available
+            self.assertEqual(self._driver.available(), available)
+
+        self._session.token.assert_not_called()
+        self._open.assert_not_called()
+
     def setUp(self):
         request = patch.object(llm.urllib.request, "urlopen")
         self._open = request.start()
@@ -492,20 +503,12 @@ class RecommendationDataTests(unittest.TestCase):
         store.set_channel_state("Cinema", ChannelState.DISABLED, _NOW)
         self.assertEqual(store.programmes(_NOW), [])
 
-    def test_old_guide_migration(self):
-        db = sqlite3.connect(self._path)
-        self.addCleanup(db.close)
-
-        with db:
-            db.execute(
-                "CREATE TABLE programmes (id INTEGER PRIMARY KEY, channel TEXT, url TEXT, "
-                "title TEXT, description TEXT, start REAL, end REAL)",
-            )
-            db.execute(
-                "INSERT INTO programmes(title,start,end) VALUES(?,?,?)",
-                ("Classic movie", _NOW, _NOW + 3600),
-            )
-
+    def test_optional_metadata_reopen(self):
+        store = Store(self._path)
+        programme = _programme("Classic movie")
+        programme.pop("year", None)
+        programme.pop("subtitle", None)
+        store.save_source(Source.EPG, [], [programme], _NOW)
         programme = Store(self._path).programmes(_NOW)[0]
         self.assertEqual(programme["title"], "Classic movie")
         self.assertEqual(programme["year"], "")

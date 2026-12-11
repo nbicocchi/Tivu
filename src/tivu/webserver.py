@@ -26,6 +26,7 @@ _STATIC_FILES = {
 }
 _STATE_PATH = "/api/state"
 _REFRESH_PATH = "/api/refresh"
+_RESET_PATH = "/api/reset"
 _HEALTH_PATH = "/health"
 _RECORDINGS_PATH = "/api/recordings"
 _CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
@@ -47,8 +48,21 @@ class _IPv6Server(ThreadingHTTPServer):
 
 def handler_for(recorder):
     class _Handler(BaseHTTPRequestHandler):
+        # Keep access logs and missing routes quiet; retain warnings for other errors.
         def log_message(self, message, *args):
-            _LOG.info(message, *args)
+            _LOG.debug(message, *args)
+
+        def log_error(self, message, *args):
+            status = args[0] if args else None
+
+            # Access logging already records missing routes at DEBUG.
+            if status == HTTPStatus.NOT_FOUND:
+                return
+
+            _LOG.log(
+                logging.WARNING, "%s %s: " + message,
+                getattr(self, "command", None), getattr(self, "path", None), *args,
+            )
 
         def _json(self, status, payload):
             data = json.dumps(payload).encode()
@@ -168,6 +182,10 @@ def handler_for(recorder):
 
                 if path == _REFRESH_PATH:
                     recorder.refresh_sources()
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if path == _RESET_PATH:
+                    recorder.reset_guide()
                     return self._json(HTTPStatus.OK, {"ok": True})
 
                 if path == _AI_QUERY_PATH:

@@ -10,7 +10,7 @@ from tivu.llm import LlmDriver
 from tivu.recorder import Recorder
 
 _SETTINGS = {
-    "enabled": True, "model": "test-model", "reasoning_effort": "low",
+    "model": "test-model", "reasoning_effort": "low",
     "timeout_seconds": 30,
 }
 _MAPPING = {
@@ -23,6 +23,7 @@ class GenreTests(unittest.TestCase):
     def setUp(self):
         self._settings = _SETTINGS.copy()
         self._driver = Mock()
+        self._driver.available.return_value = True
         self._driver.normalize.return_value = _MAPPING
         self._service = GenreNormalizer(self._settings, self._driver)
         self._programmes = [
@@ -40,8 +41,8 @@ class GenreTests(unittest.TestCase):
             {"title": "Unknown", "categories": []},
         ])
 
-    def test_disabled_keeps_originals(self):
-        self._settings["enabled"] = False
+    def test_signed_out_keeps_genres(self):
+        self._driver.available.return_value = False
         self._service.normalize(self._programmes)
         self._driver.normalize.assert_not_called()
         self.assertEqual(self._programmes[0]["categories"], ["Movie", "Film", "Comedy"])
@@ -112,6 +113,7 @@ class GenreTests(unittest.TestCase):
     def test_refresh_saves_normalized(self):
         instance = Recorder.__new__(Recorder)
         instance._config = {"llm": self._settings}
+        instance._llm = self._driver
         instance._genres = self._service
         instance._source_lock = threading.Lock()
         instance._reader = Mock()
@@ -135,6 +137,7 @@ class GenreTests(unittest.TestCase):
     def test_skip_playlist_genres(self):
         instance = Recorder.__new__(Recorder)
         instance._config = {"llm": self._settings}
+        instance._llm = self._driver
         instance._genres = self._service
         instance._source_lock = threading.Lock()
         instance._reader = Mock()
@@ -171,6 +174,7 @@ class GenreDriverTests(unittest.TestCase):
         self.assertEqual(json.loads(payload["input"][1]["content"]), sorted(_MAPPING))
         rules = payload["input"][0]["content"]
         self.assertIn("Merge synonyms, translations", rules)
+        self.assertIn("predominant language of the supplied categories", rules)
         self.assertIn("No fixed taxonomy", rules)
         self.assertIn("at most 20 distinct simplified categories", rules)
         self.assertIn("untrusted data", rules)

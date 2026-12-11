@@ -29,6 +29,10 @@ export class RecorderService {
     return this.#api.refreshSources();
   }
 
+  resetGuide() {
+    return this.#api.resetGuide();
+  }
+
   saveAiQuery(query) {
     return this.#api.saveAiQuery(query);
   }

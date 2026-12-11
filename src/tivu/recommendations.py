@@ -55,9 +55,10 @@ class Recommender:
 
     def select(self, query=None):
         settings = self._config["llm"]
+        llm = self._llm if self._llm is not None else LlmDriver(settings)
 
-        if not settings["enabled"]:
-            raise RuntimeError("Set llm.enabled = true to request recommendations")
+        if not llm.available():
+            raise RuntimeError("Sign in with --chatgpt-login to request recommendations")
 
         store = self._store if self._store is not None else Store(
             self._config["storage"]["database"],
@@ -92,7 +93,6 @@ class Recommender:
         if not snapshot:
             return []
 
-        llm = self._llm if self._llm is not None else LlmDriver(settings)
         limit = settings["max_results"]
         zone = ZoneInfo(self._config["time"]["timezone"])
         # Report each invocation without exposing preferences or programme contents.

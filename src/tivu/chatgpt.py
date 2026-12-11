@@ -44,6 +44,26 @@ class ChatGPTSession:
         self._store = store if store is not None else CredentialStore()
         self._driver = driver if driver is not None else OAuthDriver()
 
+    def available(self):
+        # Inspect local consent only; token() verifies renewability on actual requests.
+        try:
+            data = self._store.snapshot()
+            account = data["accounts"].get(data.get("active"), {})
+            expiry = account.get("expires_at", 0)
+            access = account.get("access_token")
+
+            if (
+                not isinstance(access, str) or not access
+                or _PLAN_SCOPE not in account.get("scopes", [])
+                or isinstance(expiry, bool) or not isinstance(expiry, (int, float))
+                or not math.isfinite(expiry)
+            ):
+                return False
+
+            return expiry > time.time() + _REFRESH_MARGIN or bool(account.get("refresh_token"))
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError, OverflowError):
+            return False
+
     def login(self, selection=None):
         with self._store.locked() as data:
             selected = selection or data.get("active") or data.get("pending")

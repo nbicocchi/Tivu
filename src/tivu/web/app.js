@@ -6,6 +6,7 @@ const REFRESH_INTERVAL_MS = 10_000;
 const MILLISECONDS_PER_SECOND = 1000;
 const PERCENT_MAX = 100;
 const BYTES_PER_GB = 1_000_000_000;
+const RESET_MESSAGE = "Delete the entire database, including the guide, schedules, recurring rules and AI preferences? Configuration and video files are kept.";
 const TAB_SELECTOR = "[data-tab]";
 const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
 const TAB_KEYS = Object.freeze({
@@ -14,28 +15,6 @@ const TAB_KEYS = Object.freeze({
 const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
   {name: "epg", label: "EPG"}
-]);
-const CONFIG_GROUPS = Object.freeze([
-  ["server", "Server", {host: "Host", port: "Port"}],
-  ["storage", "Storage", {
-    database: "Database", recordings_directory: "Recording folder",
-    cache_directory: "Cache folder", max_recordings_gb: "Recording limit (GB)"
-  }],
-  ["sources", "Sources", {
-    channels_url: "Channels URL", epg_url: "EPG URL",
-    refresh_minutes: "Refresh interval (min)", exclude_channels: "Excluded channels"
-  }],
-  ["recording", "Recording", {
-    ffmpeg: "FFmpeg", container: "Container", max_parallel: "Parallel recordings",
-    reconnect_attempts: "Reconnect attempts", start_padding_seconds: "Start padding (s)",
-    end_padding_seconds: "End padding (s)"
-  }],
-  ["playback", "Playback", {command: "Player command"}],
-  ["time", "Time", {timezone: "Timezone"}],
-  ["llm", "AI", {
-    enabled: "Enabled", model: "Model", reasoning_effort: "Reasoning effort",
-    max_programmes: "Programme limit", max_results: "Result limit", timeout_seconds: "Timeout (s)"
-  }]
 ]);
 const CLEAR_MESSAGES = Object.freeze({
   [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
@@ -166,7 +145,6 @@ function renderGuide() {
     service.matchesGenre(row, genre))
     .sort((left, right) => left.start - right.start);
 
-  $("guide-count").textContent = `${rows.length} programmes · showing ${Math.min(limit, rows.length)}`;
   $("guide").innerHTML = rows.slice(0, limit).map(row => programmeHTML(row)).join("") ||
     "<p>No matching programmes. Source data may still be loading.</p>";
   $("more").hidden = rows.length <= limit;
@@ -204,30 +182,14 @@ function renderSources() {
 }
 
 function renderConfig() {
-  // Render plain text, never editable controls or executable source links.
-  $("configuration").innerHTML = CONFIG_GROUPS.map(([section, title, fields]) => {
-    const config = state.configuration?.[section] ?? {};
-    const rows = Object.entries(fields).map(([key, label]) => {
-      let value = config[key] ?? "—";
-
-      if (Array.isArray(value)) {
-        value = value.join(" · ") || "None";
-      }
-
-      if (typeof value === "boolean") {
-        value = value ? "Yes" : "No";
-      }
-
-      return `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`;
-    }).join("");
-
-    return `<div><h4>${title}</h4><dl>${rows}</dl></div>`;
-  }).join("");
+  // Preserve the original TOML without interpreting it as HTML.
+  $("configuration").textContent = state.configuration ?? "";
 }
 
 function renderRecordings() {
-  // Hide AI controls until configuration explicitly enables them.
+  // Follow login changes without restarting or exposing credentials.
   $("ai-section").hidden = !state.ai_enabled;
+  $("ai-login").hidden = state.ai_enabled;
 
   // Polling must not overwrite unsaved query edits.
   if (!aiQueryDirty) {
@@ -350,6 +312,9 @@ async function refresh() {
     $("storage-usage").textContent =
       `${(used / BYTES_PER_GB).toFixed(2)} / ${(maximum / BYTES_PER_GB).toFixed(2)} GB used (${percent.toFixed(1)}%)`;
 
+    // Keep the Stats status aligned with current login availability.
+    $("ai-status").textContent = state.ai_enabled ? "Enabled" : "Disabled";
+
     renderSources();
     renderConfig();
     renderRecordings();
@@ -372,6 +337,7 @@ async function refreshSources() {
 
   refreshingSources = true;
   $("refresh-guide").disabled = true;
+  $("reset-guide").disabled = true;
   $("refresh-guide").textContent = "Refreshing…";
 
   try {
@@ -383,7 +349,35 @@ async function refreshSources() {
   } finally {
     refreshingSources = false;
     $("refresh-guide").disabled = false;
+    $("reset-guide").disabled = false;
     $("refresh-guide").textContent = "Refresh guide";
+  }
+}
+
+async function resetGuide() {
+  if (refreshingSources || !confirm(RESET_MESSAGE)) {
+    return;
+  }
+
+  refreshingSources = true;
+  $("refresh-guide").disabled = true;
+  $("reset-guide").disabled = true;
+
+  try {
+    await service.resetGuide();
+
+    // Drop local AI results and edits along with the persisted preferences.
+    aiGuideResults = null;
+    aiQueryDirty = false;
+    $("ai-guide-results").innerHTML = "";
+    $("error").hidden = true;
+    await refresh();
+  } catch (error) {
+    showError(error);
+  } finally {
+    refreshingSources = false;
+    $("refresh-guide").disabled = false;
+    $("reset-guide").disabled = false;
   }
 }
 
@@ -619,6 +613,7 @@ document.addEventListener("error", event => {
 }, true);
 $("record-form").addEventListener("submit", submitRecording);
 $("refresh-guide").addEventListener("click", refreshSources);
+$("reset-guide").addEventListener("click", resetGuide);
 // Track edits separately from server state so background refreshes are safe.
 $("ai-query").addEventListener("input", () => { aiQueryDirty = true; });
 $("ai-query-form").addEventListener("submit", submitAiQuery);

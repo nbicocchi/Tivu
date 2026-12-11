@@ -2,10 +2,59 @@ import tempfile
 import unittest
 from importlib.resources import files
 from pathlib import Path
+from unittest.mock import patch
 
 from tivu.configuration import load_config
 
 _ROOT = files("tivu")
+
+
+class LocalConfigTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self._directory = Path(temp.name)
+        self._path = self._directory / ".tivu/config.toml"
+        self._cwd = patch.object(Path, "cwd", return_value=self._directory)
+        self._cwd.start()
+        self.addCleanup(self._cwd.stop)
+
+    def test_create_local_config(self):
+        config = load_config()
+
+        self.assertEqual(self._path.read_text(), (_ROOT / "config.toml").read_text())
+
+        for key, relative in (
+            ("database", "data/recorder.sqlite"),
+            ("recordings_directory", "recordings"),
+            ("cache_directory", "data/cache"),
+        ):
+            self.assertEqual(config["storage"][key], str(self._path.parent / relative))
+
+    def test_preserve_local_config(self):
+        text = (_ROOT / "config.toml").read_text().replace(
+            'recordings_directory = "recordings"', 'recordings_directory = "saved"',
+        )
+        self._path.parent.mkdir()
+        self._path.write_text(text)
+        config = load_config()
+
+        self.assertEqual(self._path.read_text(), text)
+        self.assertEqual(config["storage"]["recordings_directory"], str(self._path.parent / "saved"))
+
+    def test_explicit_config(self):
+        custom = self._directory / "custom.toml"
+        custom.write_text((_ROOT / "config.toml").read_text())
+        load_config(custom)
+
+        self.assertFalse(self._path.exists())
+
+    def test_preserve_source_text(self):
+        text = "# Original configuration\r\n" + (_ROOT / "config.toml").read_text()
+        self._path.parent.mkdir()
+        self._path.write_bytes(text.encode())
+
+        self.assertEqual(load_config()["_source_text"], text)
 
 
 class SourceConfigTests(unittest.TestCase):
@@ -66,7 +115,7 @@ class RecordingConfigTests(unittest.TestCase):
     def test_zero_and_fractional(self):
         self._path.write_text(
             self._base.replace("reconnect_attempts = 3", "reconnect_attempts = 0")
-            .replace("start_padding_seconds = 0", "start_padding_seconds = 0.5")
+            .replace("start_padding_seconds = 300", "start_padding_seconds = 0.5")
         )
         recording = load_config(self._path)["recording"]
         self.assertEqual(recording["reconnect_attempts"], 0)
@@ -78,15 +127,15 @@ class LlmConfigTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self._path = Path(temp.name) / "config.toml"
-        self._base = (_ROOT / "config.toml").read_text().split("\n[llm]")[0]
+        self._base = (_ROOT / "config.toml").read_text().split("\n[llm", 1)[0]
 
     def _load(self, section=""):
         self._path.write_text(self._base + section)
         return load_config(self._path)["llm"]
 
-    def test_legacy_config(self):
+    def test_default_settings(self):
         llm = self._load()
-        self.assertIs(llm["enabled"], False)
+        self.assertNotIn("enabled", llm)
         self.assertEqual(llm["model"], "gpt-6.2-sol")
         self.assertEqual(llm["reasoning_effort"], "low")
         self.assertNotIn("interests", llm)
@@ -98,18 +147,18 @@ class LlmConfigTests(unittest.TestCase):
 
     def test_template_loads(self):
         actual = load_config(_ROOT / "config.toml")["llm"]
-        self.assertIs(actual["enabled"], False)
+        self.assertNotIn("enabled", actual)
         self.assertNotIn("interests", actual)
         self.assertTrue(self._load().keys() <= actual.keys())
 
     def test_custom_connection(self):
         llm = self._load(
-            '\n[llm]\nenabled = true\n'
+            '\n[llm-openai]\n'
             'model = "local-model"\nreasoning_effort = "medium"\n'
             'timeout_seconds = 12.5\n'
             'max_results = 3\nmax_programmes = 50\n',
         )
-        self.assertIs(llm["enabled"], True)
+        self.assertNotIn("enabled", llm)
         self.assertEqual(llm["model"], "local-model")
         self.assertEqual(llm["reasoning_effort"], "medium")
         self.assertEqual(llm["timeout_seconds"], 12.5)
@@ -117,9 +166,24 @@ class LlmConfigTests(unittest.TestCase):
         self.assertEqual(llm["max_programmes"], 50)
         self.assertNotIn("api_key", llm)
 
+    def test_old_section(self):
+        with self.assertRaisesRegex(ValueError, "Unknown configuration sections: llm"):
+            self._load('\n[llm]\nmodel = "legacy-model"\n')
+
+    def test_unknown_section(self):
+        with self.assertRaisesRegex(ValueError, "Unknown configuration sections: typo"):
+            self._load('\n[typo]\nmodel = "test-model"\n')
+
+    def test_unknown_setting(self):
+        for value in ("true", "false"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "Unknown llm-openai settings: enabled"),
+            ):
+                self._load(f"\n[llm-openai]\nenabled = {value}\n")
+
     def test_invalid_settings(self):
         invalid = {
-            "enabled": ('"true"', "1"),
             "model": ('""', '" "', "42"),
             "reasoning_effort": ('""', '" "', "42"),
             "max_results": ("0", "-1", "true", "1.5", '"3"'),
@@ -131,12 +195,12 @@ class LlmConfigTests(unittest.TestCase):
             for value in values:
                 with (
                     self.subTest(key=key, value=value),
-                    self.assertRaisesRegex(ValueError, f"llm.{key}"),
+                    self.assertRaisesRegex(ValueError, f"llm-openai.{key}"),
                 ):
-                    self._load(f"\n[llm]\n{key} = {value}\n")
+                    self._load(f"\n[llm-openai]\n{key} = {value}\n")
 
     def test_invalid_table(self):
-        self._path.write_text('llm = "invalid"\n' + self._base)
+        self._path.write_text('llm-openai = "invalid"\n' + self._base)
 
-        with self.assertRaisesRegex(ValueError, "llm must be a table"):
+        with self.assertRaisesRegex(ValueError, "llm-openai must be a table"):
             load_config(self._path)

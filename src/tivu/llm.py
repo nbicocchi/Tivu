@@ -136,6 +136,9 @@ class LlmDriver:
         self._settings = settings
         self._session = session if session is not None else ChatGPTSession()
 
+    def available(self):
+        return self._session.available()
+
     def select(self, guide, interests, limit):
         payload = {
             "model": self._settings["model"],

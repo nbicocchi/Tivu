@@ -5,15 +5,27 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from .domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
+from .domain import (
+    SECONDS_PER_MINUTE,
+    ChannelState,
+    RecordingGroup,
+    RecordingOrigin,
+    Source,
+    Status,
+)
 
 _DATABASE_TIMEOUT = 30
 _RECOVERY_ERROR = "Daemon restarted; any partial recording is preserved"
 _EXPIRED_ERROR = "Recording window expired"
 _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
 _AI_QUERY_KEY = "ai_query"
+_AI_SHIFT_TOLERANCE = 15 * SECONDS_PER_MINUTE
+_RESET_TABLES = (
+    "recordings", "series", "programmes", "channels",
+    "disabled_channels", "preferences", "source_status", "ai_exclusions",
+)
 _RECORDINGS_SCHEMA = f"""
-    CREATE TABLE IF NOT EXISTS {{table}} (
+    CREATE TABLE IF NOT EXISTS recordings (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL,
         start REAL NOT NULL, end REAL NOT NULL,
         status TEXT NOT NULL DEFAULT '{Status.SCHEDULED.value}',
@@ -30,10 +42,11 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
 
         with self._connect() as db:
-            db.execute(_RECORDINGS_SCHEMA.format(table="recordings"))
+            db.execute(_RECORDINGS_SCHEMA)
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS channels (
-                    id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT
+                    id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT,
+                    icon TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS disabled_channels (
                     name TEXT PRIMARY KEY
@@ -41,9 +54,15 @@ class Store:
                 CREATE TABLE IF NOT EXISTS preferences (
                     name TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS ai_exclusions (
+                    title TEXT NOT NULL, channel TEXT NOT NULL, start REAL NOT NULL,
+                    PRIMARY KEY(title,channel,start)
+                );
                 CREATE TABLE IF NOT EXISTS programmes (
                     id INTEGER PRIMARY KEY, channel TEXT, url TEXT, title TEXT,
-                    description TEXT, start REAL, end REAL
+                    description TEXT, start REAL, end REAL,
+                    categories TEXT NOT NULL DEFAULT '[]',
+                    subtitle TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS source_status (
                     name TEXT PRIMARY KEY, last_success REAL, last_attempt REAL, error TEXT
@@ -56,63 +75,10 @@ class Store:
                 );
             """)
 
-            # Keep cached channels when adding playlist logos.
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(channels)")}
-
-            if "icon" not in columns:
-                db.execute("ALTER TABLE channels ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
-
-            # Upgrade existing guides without discarding schedules or source data.
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(programmes)")}
-
-            if "categories" not in columns:
-                db.execute("ALTER TABLE programmes ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'")
-
-            # Keep recommendation metadata when the guide is cached.
-            for column in ("subtitle", "year"):
-                if column not in columns:
-                    db.execute(f"ALTER TABLE programmes ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
-
-            if "series_id" not in columns:
-                db.execute("ALTER TABLE recordings ADD COLUMN series_id INTEGER")
-                db.execute("ALTER TABLE recordings ADD COLUMN programme_start REAL")
-
-            # Existing schedules remain manual; AI entries retain their channel identity.
-            if "origin" not in columns:
-                db.execute(
-                    f"ALTER TABLE recordings ADD COLUMN origin TEXT NOT NULL "
-                    f"DEFAULT '{RecordingOrigin.MANUAL.value}'"
-                )
-                db.execute("ALTER TABLE recordings ADD COLUMN ai_channel TEXT")
-
-            self._migrate_recordings(db)
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS series_episode "
                 "ON recordings(series_id,programme_start)"
             )
-
-    def _migrate_recordings(self, db):
-        schema = db.execute(
-            "SELECT sql FROM sqlite_master WHERE name='recordings'",
-        ).fetchone()["sql"]
-
-        if "AUTOINCREMENT" in schema.upper():
-            return
-
-        # Never reuse pruned IDs: stale dashboard actions must not target new captures.
-        columns = (
-            "id,name,url,start,end,status,file,error,created,"
-            "series_id,programme_start,origin,ai_channel"
-        )
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(_RECORDINGS_SCHEMA.format(table="recordings_upgrade"))
-        db.execute(
-            f"INSERT INTO recordings_upgrade({columns}) SELECT {columns} FROM recordings",
-        )
-        db.execute("DROP TABLE recordings")
-        db.execute("ALTER TABLE recordings_upgrade RENAME TO recordings")
 
     @contextmanager
     def _connect(self):
@@ -132,6 +98,14 @@ class Store:
     def ai_query(self):
         rows = self._rows("SELECT value FROM preferences WHERE name=?", (_AI_QUERY_KEY,))
         return rows[0]["value"] if rows else ""
+
+    def reset(self):
+        # Clear all application data atomically; retain IDs to reject stale actions.
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            for table in _RESET_TABLES:
+                db.execute(f"DELETE FROM {table}")
 
     def save_ai_query(self, query):
         # Keep viewing preferences outside provider configuration.
@@ -174,6 +148,22 @@ class Store:
             if not result.rowcount:
                 raise ValueError("Recording not found or no longer cancellable")
 
+            self._save_ai_exclusions(db, db.execute(
+                "SELECT * FROM recordings WHERE id=?", (recording_id,),
+            ).fetchall())
+
+    def _save_ai_exclusions(self, db, rows):
+        # Keep broadcast identities after cancelled queue entries are pruned.
+        for row in rows:
+            if row["origin"] != RecordingOrigin.AI:
+                continue
+
+            title = " ".join(row["name"].split()).casefold()
+            db.execute(
+                "INSERT OR IGNORE INTO ai_exclusions(title,channel,start) VALUES(?,?,?)",
+                (title, row["ai_channel"], row["programme_start"]),
+            )
+
     def schedule_ai(self, programmes, padding, now):
         # Upsert selected AI picks; keep unselected, manual, and active recordings.
         with self._connect() as db:
@@ -186,6 +176,15 @@ class Store:
                     continue
 
                 title, channel, url = programme["title"], programme["channel"], programme["url"]
+
+                # Ignore cancelled broadcasts even when the guide shifts their start.
+                if db.execute(
+                    "SELECT 1 FROM ai_exclusions WHERE title=? AND channel=? "
+                    "AND start BETWEEN ? AND ?",
+                    (" ".join(title.split()).casefold(), channel,
+                     start - _AI_SHIFT_TOLERANCE, start + _AI_SHIFT_TOLERANCE),
+                ).fetchone():
+                    continue
 
                 if db.execute(
                     "SELECT 1 FROM disabled_channels WHERE name=?", (channel,),
@@ -214,18 +213,20 @@ class Store:
                 if capture_start <= now:
                     capture_start = start
 
-                values = (url, capture_start, end + padding["end"], now)
+                values = (url, capture_start, end + padding["end"], now, start)
 
                 if pending:
                     db.execute(
-                        "UPDATE recordings SET url=?,start=?,end=?,created=?,error=NULL WHERE id=?",
+                        "UPDATE recordings SET url=?,start=?,end=?,created=?,programme_start=?,"
+                        "error=NULL WHERE id=?",
                         (*values, pending["id"]),
                     )
                     continue
 
                 db.execute(
-                    "INSERT INTO recordings(url,start,end,created,name,origin,ai_channel) "
-                    "VALUES(?,?,?,?,?,?,?)",
+                    "INSERT INTO recordings"
+                    "(url,start,end,created,programme_start,name,origin,ai_channel) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
                     (*values, title, RecordingOrigin.AI, channel),
                 )
 
@@ -235,6 +236,14 @@ class Store:
     def clear_recordings(self, group):
         # Clear one queue atomically; active captures and retained files are untouched.
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            if group == RecordingGroup.AI:
+                self._save_ai_exclusions(db, db.execute(
+                    "SELECT * FROM recordings WHERE origin=? AND status=?",
+                    (RecordingOrigin.AI, Status.SCHEDULED),
+                ).fetchall())
+
             if group in (RecordingGroup.RECURRING, RecordingGroup.MANUAL):
                 db.execute(
                     "UPDATE recordings SET status=? WHERE series_id IN "
@@ -287,7 +296,7 @@ class Store:
             )
 
     def _schedule_series(self, db, now):
-        # Schedule unseen episodes; pruned cancellations may be scheduled again.
+        # Match episode identity: another episode's padding must not hide this one.
         db.execute(
             "INSERT OR IGNORE INTO recordings"
             "(name,url,start,end,created,series_id,programme_start) "
@@ -296,7 +305,8 @@ class Store:
             "WHERE p.end>? AND p.end>p.start "
             "AND p.channel NOT IN (SELECT name FROM disabled_channels) AND NOT EXISTS ("
             "SELECT 1 FROM recordings r WHERE r.name=p.title AND r.url=p.url "
-            "AND r.start<=p.start AND r.end>=p.end)",
+            "AND r.start<=p.start AND r.end>=p.end "
+            "AND (r.series_id IS NULL OR r.programme_start=p.start))",
             (now, now),
         )
 

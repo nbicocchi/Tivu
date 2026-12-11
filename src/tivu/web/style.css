@@ -65,11 +65,7 @@ h1 { display: flex; align-items: center; gap: 12px; letter-spacing: -.05em; }
 h2 { font-size: 1.2rem; }
 
 /* Keep long paths and source URLs inside the Stats box. */
-#configuration { display: grid; gap: 20px; }
-#configuration h4 { margin: 0 0 12px; }
-#configuration dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; }
-#configuration dt { color: var(--muted); }
-#configuration dd { margin: 0; overflow-wrap: anywhere; }
+#configuration { overflow-x: auto; }
 
 /* Keep queue-wide actions beside their section title on narrow screens too. */
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }

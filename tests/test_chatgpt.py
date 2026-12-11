@@ -63,6 +63,48 @@ class SessionTests(unittest.TestCase):
     def _read(self):
         return json.loads(self._path.read_text())
 
+    def test_login_availability(self):
+        self.assertFalse(self._session.available())
+        self._session.login()
+        self.assertTrue(self._session.available())
+        self._session.logout()
+        self.assertFalse(self._session.available())
+        self._driver.refresh.assert_not_called()
+
+    def test_renewable_availability(self):
+        self._session.login()
+        self._expire()
+        self.assertTrue(self._session.available())
+        self._driver.refresh.assert_not_called()
+
+        with self._store.locked() as data:
+            data["accounts"][_CLIENT].pop("refresh_token")
+            self._store.save(data)
+
+        self.assertFalse(self._session.available())
+
+    def test_poll_does_not_lock(self):
+        self._session.login()
+
+        with patch.object(self._store, "locked", side_effect=AssertionError("Blocking read")):
+            self.assertTrue(self._session.available())
+
+    def test_bad_store_unavailable(self):
+        self._session.login()
+        self._path.write_text("{invalid")
+        self.assertFalse(self._session.available())
+
+    def test_missing_refresh_near_end(self):
+        self._session.login()
+
+        with self._store.locked() as data:
+            account = data["accounts"][_CLIENT]
+            account["expires_at"] = _NOW + 1
+            account.pop("refresh_token")
+            self._store.save(data)
+
+        self.assertFalse(self._session.available())
+
     def test_login_and_permissions(self):
         self.assertEqual(self._session.login(), "user@example.com")
         data = self._read()
@@ -131,6 +173,7 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not authorized"):
             self._session.token()
 
+        self.assertFalse(self._session.available())
         self.assertEqual(self._read()["accounts"][_CLIENT]["subject"], _SUBJECT)
 
     def test_invalid_token_type(self):
@@ -187,6 +230,7 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("access_token", account)
         self.assertNotIn("refresh_token", account)
         self.assertEqual(account["subject"], _SUBJECT)
+        self.assertFalse(self._session.available())
 
     def test_network_failure_retains(self):
         self._session.login()
@@ -198,6 +242,7 @@ class SessionTests(unittest.TestCase):
             self._session.token()
 
         self.assertEqual(self._read(), previous)
+        self.assertTrue(self._session.available())
 
     def test_logout(self):
         self._session.login()

@@ -31,7 +31,7 @@ metadata or guide categories to OpenAI.
 
 ## Install
 
-Requires **Python 3.10+**, **FFmpeg**, timezone data and **Git**.
+Requires **Python 3.11+**, **FFmpeg**, timezone data and **Git**.
 Install **mpv** or configure another player for playback.
 
 ### Linux · pipx
@@ -57,7 +57,7 @@ tivu --refresh
 ```
 
 Reopen your terminal if `tivu` is not on PATH. Open
-**http://127.0.0.1:8000**, then explore **Channels**, **Guide**, **Schedule** and
+**http://127.0.0.1:17863**, then explore **Channels**, **Guide**, **Schedule** and
 **Files**. **Stats** shows configuration, storage and the **Refresh guide** button.
 
 For headless use, install with `pipx install .` and run `tivu --daemon --refresh`.
@@ -89,6 +89,17 @@ pip install -e '.[desktop]'
 tivu --refresh
 ```
 
+On Arch, run directly from the project root without installation or a virtualenv:
+
+```bash
+sudo pacman -S --needed python python-pyjwt python-cryptography ffmpeg tzdata pyside6 mpv
+PYTHONPATH=src python -m tivu.recorder --refresh
+```
+
+This keeps configuration, database, cache and recordings in the ignored `.tivu/`
+directory in the project root.
+Existing configuration is preserved. Add `--daemon` to skip the tray.
+
 Run checks with Node.js and FFmpeg installed:
 
 ```bash
@@ -111,12 +122,16 @@ for all settings.
 | `recording` | Concurrent recordings, retries, `ts`/`mkv` format and recording padding |
 | `playback` | Player command, such as `["mpv"]` or `["vlc", "--play-and-exit"]` |
 | `time` | Display timezone |
-| `llm` | Enable AI, select a model and limit guide input/results |
+| `llm-openai` | Select a model and limit guide input/results |
 | `server` | Localhost address and port |
 
 Recordings and database default to `~/.local/share/tivu/`; cache defaults to
 `~/.cache/tivu/`. XDG environment variables are supported. Existing configuration
-is preserved on upgrades. Use `tivu --config /path/to/config.toml` for another file.
+is kept unchanged. Use `tivu --config /path/to/config.toml` for another file.
+
+Only the current configuration and database schema are supported; there are no
+legacy migrations. Older installations need a fresh database and configuration.
+Back up existing data before replacing either.
 
 Use **Refresh guide** or `--refresh` for an immediate download; otherwise downloads
 begin after the configured refresh interval.
@@ -133,12 +148,14 @@ Sign in using the same Linux account that runs Tivu:
 tivu --chatgpt-login
 ```
 
-In your configuration, set `[llm]` → `enabled = true` and choose a model available
-to your ChatGPT account. Restart Tivu.
+Login enables AI, including automatic guide updates that send metadata to OpenAI.
+Logout disables new AI requests. No `enabled` setting or restart is required.
+Choose an available model in `[llm-openai]`; restart after changing model settings.
+For development, use `PYTHONPATH=src python -m tivu.recorder --chatgpt-login`.
 
 - In **Guide**, use the AI search to discover programmes without scheduling them.
 - In **Schedule**, save an AI query to schedule matches now and on future guide updates.
-- Guide refreshes also simplify genres when AI is enabled.
+- Guide refreshes also simplify genres while signed in.
 
 No API key is required. Eligible requests use your ChatGPT plan and share its
 usage limits. Credentials are stored with owner-only permissions.

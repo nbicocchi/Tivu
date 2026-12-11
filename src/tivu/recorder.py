@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .chatgpt import ChatGPTSession
-from .configuration import load_config
+from .configuration import CONFIG_TEXT_KEY, load_config
 from .domain import (
     HTTP_SCHEMES,
     MAX_NAME_LENGTH,
@@ -32,12 +32,12 @@ from .drivers import (
     StorageDriver,
 )
 from .genres import GenreNormalizer
+from .llm import LlmDriver
 from .recommendations import Recommender
 from .sources import parse_channels, parse_epg
 from .storage import Store
 from .webserver import make_server
 
-_ROOT = Path(__file__).resolve().parent
 _LOG = logging.getLogger("tv-recorder")
 _SOURCE_POLL_SECONDS = 1
 _SCHEDULER_POLL_SECONDS = 0.5
@@ -47,21 +47,6 @@ _FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
 _STOPPED_ERROR = "Daemon stopped; partial file preserved"
 _STORAGE_POLL_SECONDS = 10
-_CONFIG_FIELDS = {
-    "server": ("host", "port"),
-    "storage": ("database", "recordings_directory", "cache_directory", "max_recordings_gb"),
-    "sources": ("channels_url", "epg_url", "refresh_minutes", "exclude_channels"),
-    "recording": (
-        "ffmpeg", "container", "max_parallel", "reconnect_attempts",
-        "start_padding_seconds", "end_padding_seconds",
-    ),
-    "playback": ("command",),
-    "time": ("timezone",),
-    "llm": (
-        "enabled", "model", "reasoning_effort", "max_programmes", "max_results",
-        "timeout_seconds",
-    ),
-}
 
 
 class _RefreshMode(Enum):
@@ -72,7 +57,8 @@ class _RefreshMode(Enum):
 class Recorder:
     def __init__(self, config, store=None, reader=None, captures=None):
         self._config = config
-        self._genres = GenreNormalizer(config["llm"])
+        self._llm = LlmDriver(config["llm"])
+        self._genres = GenreNormalizer(config["llm"], llm=self._llm)
         self._store = store if store is not None else Store(config["storage"]["database"])
         self._reader = reader if reader is not None else SourceReader(
             config["sources"], config["storage"]["cache_directory"],
@@ -99,6 +85,9 @@ class Recorder:
         self._store.recover(now)
         self._store.expire(now)
         self._prune_recordings()
+
+        # Report login availability before starting background workers.
+        _LOG.info("AI service: %s", "enabled" if self._llm.available() else "disabled")
 
     def stop(self):
         self._stop_event.set()
@@ -170,7 +159,7 @@ class Recorder:
             raise ValueError("Enter an AI query")
 
         # Return a request-local snapshot; discovery never changes preferences or schedules.
-        return Recommender(self._config, store=self._store).select(query)
+        return Recommender(self._config, store=self._store, llm=self._llm).select(query)
 
     def set_channel_state(self, payload):
         name = payload.get("channel")
@@ -241,6 +230,16 @@ class Recorder:
         for source in Source:
             self.refresh(source)
 
+    def reset_guide(self):
+        # Serialize with refresh and capture startup; never orphan a running capture.
+        with self._source_lock, self._file_lock:
+            if self._active:
+                raise ValueError("Stop all recordings before resetting the guide")
+
+            self._store.reset()
+            self._attempts.clear()
+            self._retry_at.clear()
+
     def refresh(self, name):
         source = Source(name)
 
@@ -262,7 +261,7 @@ class Recorder:
                 self._store.fail_source(source, attempted, str(error))
                 return
 
-            if source == Source.EPG and self._config["llm"]["enabled"]:
+            if source == Source.EPG and self._llm.available():
                 self._refresh_ai()
 
     def _refresh_ai(self):
@@ -273,7 +272,7 @@ class Recorder:
             _LOG.exception("Could not refresh AI recordings")
 
     def _schedule_ai(self):
-        programmes = Recommender(self._config, store=self._store).select()
+        programmes = Recommender(self._config, store=self._store, llm=self._llm).select()
         recording = self._config["recording"]
         padding = {
             "start": recording["start_padding_seconds"],
@@ -423,17 +422,13 @@ class Recorder:
 
     def state(self):
         return {
-            # Expose selected settings only; future credentials stay private.
-            "configuration": {
-                section: {key: self._config[section][key] for key in keys}
-                for section, keys in _CONFIG_FIELDS.items()
-            },
+            "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
             "timezone": self._config["time"]["timezone"],
             "recordings_directory": self._captures.directory,
             "storage": self._storage.usage(),
             "recordings": self._store.recordings(),
             "series": self._store.series(),
-            "ai_enabled": self._config["llm"]["enabled"],
+            "ai_enabled": self._llm.available(),
             "ai_query": self._store.ai_query(),
             "files": self._library.files(),
             "channels": [
@@ -491,7 +486,7 @@ def _serve(config, desktop=None, refresh=_RefreshMode.DELAYED):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--config", type=Path, default=_ROOT / "config.toml", help="use a custom configuration file",
+        "--config", type=Path, help="use a custom configuration file",
     )
     parser.add_argument(
         "--refresh", action="store_true", help="download playlist and guide at startup",
@@ -504,7 +499,7 @@ def main():
     mode.add_argument("--chatgpt-logout", action="store_true", help="sign out of the active ChatGPT account")
     mode.add_argument("--chatgpt-status", action="store_true", help="list saved ChatGPT accounts")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(levelname)s %(message)s")
     config = load_config(args.config)
 
     if args.chatgpt_login or args.chatgpt_logout or args.chatgpt_status:
@@ -514,6 +509,7 @@ def main():
             if args.chatgpt_login:
                 label = session.login()
                 print(f"You're using your ChatGPT plan: {label}")
+                print("AI enabled: guide updates may send programme metadata to OpenAI.")
                 print("Manage usage: https://chatgpt.com/settings/usage")
             elif args.chatgpt_logout:
                 session.logout()

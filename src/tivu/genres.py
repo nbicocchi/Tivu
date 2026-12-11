@@ -13,9 +13,6 @@ class GenreNormalizer:
         self._llm = llm
 
     def normalize(self, programmes):
-        if not self._settings["enabled"]:
-            return
-
         categories = sorted({
             category for programme in programmes
             for category in programme.get("categories", [])
@@ -27,6 +24,10 @@ class GenreNormalizer:
         # Validate the whole mapping before replacing any original category.
         try:
             driver = self._llm if self._llm is not None else LlmDriver(self._settings)
+
+            if not driver.available():
+                return
+
             _LOG.info(
                 "Invoking LLM: model=%s categories=%d",
                 self._settings["model"], len(categories),

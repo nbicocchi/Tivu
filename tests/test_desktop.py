@@ -105,13 +105,14 @@ class LauncherTests(unittest.TestCase):
                 "server": _SERVER,
                 "recording": {"ffmpeg": "ffmpeg"},
                 "storage": {"database": "/unused"},
-            }),
+            }) as config,
             patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
             patch.object(recorder, "InstanceLock"),
             patch.object(recorder, "_serve") as serve,
         ):
             recorder.main()
 
+        config.assert_called_once_with(None)
         self.assertIsNone(serve.call_args.args[1])
         self.assertEqual(serve.call_args.args[2], recorder._RefreshMode.DELAYED)
 

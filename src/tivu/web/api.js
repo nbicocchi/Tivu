@@ -1,6 +1,7 @@
 const JSON_TYPE = "application/json";
 const STATE_PATH = "/api/state";
 const REFRESH_PATH = "/api/refresh";
+const RESET_PATH = "/api/reset";
 const RECORDINGS_PATH = "/api/recordings";
 const PLAY_PATH = "/api/play";
 const LIVE_PATH = "/api/live";
@@ -38,6 +39,10 @@ export class RecorderAPI {
 
   refreshSources() {
     return this.#request(REFRESH_PATH, METHOD.POST, {});
+  }
+
+  resetGuide() {
+    return this.#request(RESET_PATH, METHOD.POST, {});
   }
 
   saveAiQuery(query) {
