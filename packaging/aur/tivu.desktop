@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Tivu
-Comment=Record TV and open the dashboard
+Comment=AI-enabled IPTV viewer and recorder
 Exec=tivu
 Icon=tivu
 Terminal=false

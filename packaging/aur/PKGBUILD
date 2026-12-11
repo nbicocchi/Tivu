@@ -1,8 +1,8 @@
 # Maintainer: Nicola Bicocchi <nbicocchi@unimore.it>
 pkgname=tivu-git
-pkgver=r3.11eb300
+pkgver=r9.348814d
 pkgrel=1
-pkgdesc='Local TV recorder with a browser-based programme guide'
+pkgdesc='AI-enabled IPTV viewer and recorder'
 arch=('any')
 url='https://github.com/nbicocchi/Tivu'
 license=('MIT')
@@ -26,7 +26,7 @@ sha256sums=(
   'SKIP'
   '9ac57dcb74c57d5c1da519e131719fcd8efe0c8dc756f585231bc996869714f1'
   '7fa12bf21ba6c648774887f1d671bb1899e6f259cff810c997deb8ed7a6074df'
-  'b202858c300b7289d306b504e76d2d246b0af84eb61b6e01257cd02a546807ee'
+  'b603f0fdc1b7ffb2f103755701792ceecbde2bce469ddb14f9ec51042afc589c'
 )
 
 pkgver() {
