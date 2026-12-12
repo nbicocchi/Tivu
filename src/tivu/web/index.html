@@ -12,7 +12,7 @@
 
 <body>
   <header>
-    <h1><img class="brand-icon" src="/icon.svg" width="44" height="44" alt="">Tivu</h1>
+    <h1><img class="brand-icon" src="/icon.svg" width="44" height="44" alt="">Tivu <small id="version"></small></h1>
     <label class="theme-switch">
       <input id="theme" type="checkbox" role="switch" aria-label="Dark theme">
       <span class="theme-track" aria-hidden="true">
@@ -29,7 +29,8 @@
       Login enables automatic AI guide updates and sends metadata to OpenAI.</p>
     <section>
       <h2>Recording now</h2>
-      <div id="active"></div>
+      <div id="active" class="results-scroll" role="region" tabindex="0"
+        aria-label="Active recordings"></div>
     </section>
     <div class="dashboard-toolbar">
       <nav class="tabs" role="tablist" aria-label="Dashboard">
@@ -54,9 +55,11 @@
     <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
       <section>
         <h2>Stats</h2>
-        <div id="sources"></div>
-        <p><strong>AI</strong> · <span id="ai-status"></span></p>
+        <div id="sources" class="results-scroll" role="region" tabindex="0"
+          aria-label="Source statistics"></div>
         <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
+        <p><strong>AI</strong> · <span id="ai-status"></span></p>
+        <p><strong>Version</strong> · <span id="stats-version"></span></p>
         <button id="refresh-guide" type="button"
           title="Download channels and programme guide; run AI updates when signed in">Refresh guide</button>
         <button id="reset-guide" type="button"
@@ -64,7 +67,8 @@
       </section>
       <section>
         <h2>Configuration</h2>
-        <pre id="configuration"></pre>
+        <pre id="configuration" class="results-scroll" role="region" tabindex="0"
+          aria-label="Configuration contents"></pre>
       </section>
     </div>
     <section id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
@@ -81,10 +85,12 @@
           </select></label>
         <label>Search<input id="live-title" type="search" placeholder="Channel title"></label>
       </div>
-      <div id="live-channels"></div>
+      <div id="live-channels" class="results-scroll" role="region" tabindex="0"
+        aria-label="Live channels"></div>
       <details>
         <summary>Disabled channels (<span id="disabled-count">0</span>)</summary>
-        <div id="disabled-channels"></div>
+        <div id="disabled-channels" class="results-scroll" role="region" tabindex="0"
+          aria-label="Disabled channels"></div>
       </details>
     </section>
     <div id="panel-scheduled" role="tabpanel" aria-labelledby="tab-scheduled" hidden>
@@ -100,7 +106,8 @@
           <button id="ai-run" type="submit">Save</button>
         </form>
         <p id="ai-query-status" role="status"></p>
-        <div id="ai-scheduled"></div>
+        <div id="ai-scheduled" class="results-scroll" role="region" tabindex="0"
+          aria-label="AI scheduled recordings"></div>
       </section>
       <section>
         <div class="section-heading">
@@ -109,8 +116,10 @@
             aria-label="Cancel all manual scheduled recordings and recurring rules" disabled>Cancel all</button>
         </div>
         <p>Manage your manually scheduled recordings and recurring rules.</p>
-        <div id="scheduled"></div>
-        <div id="series"></div>
+        <div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">
+          <div id="scheduled"></div>
+          <div id="series"></div>
+        </div>
       </section>
     </div>
     <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
@@ -119,11 +128,15 @@
           aria-label="Delete all recorded files" disabled>Delete all</button>
       </div>
       <p>Play or delete recordings stored on disk.</p>
-      <div id="history"></div>
+      <div id="history" class="results-scroll" role="region" tabindex="0"
+        aria-label="Recorded files"></div>
     </section>
     <div id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
       <section id="ai-guide-section" hidden>
-        <h2>Programme guide (AI)</h2>
+        <div class="section-heading">
+          <h2>Programme guide (AI)</h2><button id="clear-ai-guide" type="button"
+            aria-label="Reset AI guide query">Reset query</button>
+        </div>
         <p>Find programmes matching your interests without automatic scheduling.</p>
         <form id="ai-guide-form">
           <label>Query<textarea id="ai-guide-query" rows="1" required
@@ -131,7 +144,8 @@
           <button id="ai-guide-search" type="submit">Search</button>
         </form>
         <p id="ai-guide-status" role="status"></p>
-        <div id="ai-guide-results"></div>
+        <div id="ai-guide-results" class="results-scroll" role="region" tabindex="0"
+          aria-label="AI guide search results"></div>
       </section>
       <section>
         <h2>Programme guide</h2>
@@ -145,7 +159,7 @@
             </select></label>
           <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
         </div>
-        <div id="guide"></div>
+        <div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"></div>
         <button id="more" hidden>Show more</button>
       </section>
     </div>

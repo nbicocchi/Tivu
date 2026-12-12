@@ -2,7 +2,7 @@
 
 import logging
 
-from .llm import MAX_GENRES, LlmDriver
+from .llm import LlmDriver
 
 _LOG = logging.getLogger("tv-recorder")
 
@@ -64,10 +64,5 @@ class GenreNormalizer:
                 cleaned.append(labels.setdefault(label.casefold(), label))
 
             result[category] = list(dict.fromkeys(cleaned))
-
-        if len(labels) > MAX_GENRES:
-            raise RuntimeError(
-                f"LLM returned {len(labels)} distinct genres; expected at most {MAX_GENRES}"
-            )
 
         return result

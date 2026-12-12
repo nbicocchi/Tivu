@@ -8,6 +8,7 @@ import signal
 import threading
 import time
 from enum import Enum
+from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -46,6 +47,7 @@ _RETRY_DELAY_SECONDS = 5
 _FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
 _STOPPED_ERROR = "Daemon stopped; partial file preserved"
+_CAPACITY_ERROR = "Recording start missed: parallel recording limit reached"
 _STORAGE_POLL_SECONDS = 10
 
 
@@ -219,7 +221,7 @@ class Recorder:
             return channels, parse_epg(data, channels, now)
 
         channels = parse_channels(
-            data.decode("utf-8-sig"), self._config["sources"]["exclude_channels"],
+            data.decode("utf-8-sig"), self._config["sources"]["disable_channels"],
         )
         cached = self._reader.cached(Source.EPG)
         programmes = parse_epg(cached, channels, now) if cached is not None else []
@@ -268,8 +270,8 @@ class Recorder:
         # Recommendation failures must not invalidate a successfully downloaded guide.
         try:
             self._schedule_ai()
-        except Exception:
-            _LOG.exception("Could not refresh AI recordings")
+        except Exception as error:
+            _LOG.error("Could not refresh AI recordings: %s", error)
 
     def _schedule_ai(self):
         programmes = Recommender(self._config, store=self._store, llm=self._llm).select()
@@ -373,7 +375,11 @@ class Recorder:
 
         for row in self._store.due(now):
             if len(self._active) >= self._config["recording"]["max_parallel"]:
-                return
+                # Reject missed starts; reconnects already captured the beginning.
+                if row["id"] not in self._attempts:
+                    self._store.finish(row["id"], Status.MISSED, _CAPACITY_ERROR)
+
+                continue
 
             if now < self._retry_at.get(row["id"], 0):
                 continue
@@ -422,6 +428,7 @@ class Recorder:
 
     def state(self):
         return {
+            "version": version("tivu"),
             "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
             "timezone": self._config["time"]["timezone"],
             "recordings_directory": self._captures.directory,

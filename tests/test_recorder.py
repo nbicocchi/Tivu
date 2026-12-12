@@ -142,7 +142,8 @@ class SourceTests(unittest.TestCase):
 
     def test_available_channels(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
-        self.assertEqual(len(channels), 1)
+        self.assertEqual(len(channels), 2)
+        self.assertEqual(channels[1]["state"], ChannelState.DISABLED)
         programmes = parse_epg(_EPG, channels, time.time())
         self.assertEqual([row["title"] for row in programmes], ["Available programme"])
 
@@ -167,6 +168,36 @@ class SourceTests(unittest.TestCase):
 
 
 class RecorderTests(unittest.TestCase):
+    def test_patterns_disable_channels(self):
+        self._config["sources"]["disable_channels"] = ["*sKy*"]
+
+        with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
+            self._recorder.refresh(Source.CHANNELS)
+
+        channels = self._recorder.state()["channels"]
+        self.assertEqual(
+            [(row["name"], row["state"]) for row in channels],
+            [
+                ("Channel One HD", ChannelState.ENABLED),
+                ("Sky Cinema", ChannelState.DISABLED),
+            ],
+        )
+
+        self._recorder.set_channel_state({
+            "channel": "Sky Cinema", "state": ChannelState.ENABLED,
+        })
+        self.assertEqual(self._store.channels()[1]["state"], ChannelState.ENABLED)
+
+    def test_patterns_disable_all(self):
+        self._config["sources"]["disable_channels"] = ["*"]
+
+        with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
+            self._recorder.refresh(Source.CHANNELS)
+
+        channels = self._recorder.state()["channels"]
+        self.assertEqual(len(channels), 2)
+        self.assertTrue(all(row["state"] == ChannelState.DISABLED for row in channels))
+
     def test_log_ai_startup(self):
         for available, status in ((False, "disabled"), (True, "enabled")):
             with self.subTest(status=status), patch("tivu.recorder.LlmDriver") as driver:
@@ -438,6 +469,12 @@ class RecorderTests(unittest.TestCase):
         recorder = Recorder(self._config)
         self.assertTrue(directory.is_dir())
         self.assertEqual(recorder.state()["recordings_directory"], str(directory))
+
+    def test_version_state(self):
+        with patch("tivu.recorder.version", return_value="1.2.3") as version:
+            self.assertEqual(self._recorder.state()["version"], "1.2.3")
+
+        version.assert_called_once_with("tivu")
 
     def test_config_summary(self):
         self._config["llm"]["api_key"] = "private"
@@ -824,6 +861,32 @@ class RecorderTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_parallel_overflow_missed(self):
+        self._config["recording"]["max_parallel"] = 1
+        now = time.time()
+        ids = [
+            self._recorder.schedule({
+                "name": f"Test {index}", "url": _STREAM_URL,
+                "start": now - 1, "end": now + _FUTURE_START_SECONDS,
+            }) for index in range(3)
+        ]
+
+        def launch(row):
+            self._recorder._active[row["id"]] = Mock()
+
+        with patch.object(self._recorder, "_launch", side_effect=launch) as start:
+            self._recorder._launch_due(now)
+            self.assertEqual(start.call_count, 1)
+
+            for recording_id in ids[1:]:
+                self.assertEqual(self._store.recording(recording_id)["status"], Status.MISSED)
+
+            # Freeing capacity must not revive recordings that missed their start.
+            self._recorder._active.clear()
+            self._store.finish(ids[0], Status.COMPLETED)
+            self._recorder._launch_due(now + 1)
+            self.assertEqual(start.call_count, 1)
+
     def test_parallel_cancellation(self):
         self._config["recording"]["max_parallel"] = 2
         ids = [
@@ -839,12 +902,10 @@ class RecorderTests(unittest.TestCase):
 
             try:
                 self._wait_for(lambda: len(self._running()) == 2)
-                self.assertEqual(
-                    len([row for row in self._recorder.state()["recordings"]
-                         if row["status"] == Status.SCHEDULED]), 1,
-                )
+                self._wait_for(lambda: self._store.recording(ids[2]) is None)
                 self._recorder.cancel(ids[0])
-                self._wait_for(lambda: ids[2] in self._running())
+                self._wait_for(lambda: self._store.recording(ids[0]) is None)
+                self.assertNotIn(ids[2], self._running())
                 self.assertIsNone(self._store.recording(ids[0]))
             finally:
                 self._recorder.stop()

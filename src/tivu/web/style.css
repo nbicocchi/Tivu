@@ -14,6 +14,7 @@
   --button-text: #ffffff;
   --radius: 6px;
   --button-width: 7rem;
+  --results-height: 80vh;
   background: var(--background);
   color: var(--text);
 }
@@ -62,10 +63,14 @@ header {
 
 h1 { display: flex; align-items: center; gap: 12px; letter-spacing: -.05em; }
 .brand-icon { flex-shrink: 0; }
+#version { font-size: .4em; font-weight: normal; letter-spacing: normal; }
 h2 { font-size: 1.2rem; }
 
 /* Keep long paths and source URLs inside the Stats box. */
 #configuration { overflow-x: auto; }
+
+/* Avoid doubled paragraph margins inside the scrollable Stats summary. */
+#sources p { margin: 0; }
 
 /* Keep queue-wide actions beside their section title on narrow screens too. */
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
@@ -109,6 +114,13 @@ input, select, button, textarea {
 #ai-query-form label, #ai-guide-form label { min-width: 0; }
 #ai-run, #ai-guide-search { flex-shrink: 0; }
 #ai-query, #ai-guide-query { resize: vertical; }
+
+/* Bound result lists while keeping forms and headings outside the scroll area. */
+.results-scroll {
+  max-height: var(--results-height);
+  overflow-y: auto;
+}
+.results-scroll:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
 
 /* Use one width for every button, including tabs and form actions. */
 button {

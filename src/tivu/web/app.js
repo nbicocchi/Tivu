@@ -306,6 +306,11 @@ function renderGenres() {
 async function refresh() {
   try {
     state = await service.refresh();
+    // Keep both version labels aligned with the running application.
+    for (const id of ["version", "stats-version"]) {
+      $(id).textContent = state.version ?? "";
+    }
+
     $("connection").hidden = true;
     const {used, maximum} = state.storage;
     const percent = PERCENT_MAX * used / maximum;
@@ -504,6 +509,18 @@ async function submitAiQuery(event) {
   }
 }
 
+function resetAiDiscovery() {
+  if (aiGuideBusy || !confirm("Reset the AI guide query and search results?")) {
+    return;
+  }
+
+  // Clear only local discovery state; scheduling preferences are independent.
+  aiGuideResults = null;
+  $("ai-guide-query").value = "";
+  $("ai-guide-results").innerHTML = "";
+  $("ai-guide-status").textContent = "";
+}
+
 async function submitAiDiscovery(event) {
   event.preventDefault();
 
@@ -512,6 +529,7 @@ async function submitAiDiscovery(event) {
   }
 
   aiGuideBusy = true;
+  $("clear-ai-guide").disabled = true;
   $("ai-guide-search").disabled = true;
   $("ai-guide-status").textContent = "Searching…";
 
@@ -526,6 +544,7 @@ async function submitAiDiscovery(event) {
     showError(error);
   } finally {
     aiGuideBusy = false;
+    $("clear-ai-guide").disabled = false;
     $("ai-guide-search").disabled = false;
   }
 }
@@ -630,6 +649,7 @@ $("reset-guide").addEventListener("click", resetGuide);
 $("ai-query").addEventListener("input", () => { aiQueryDirty = true; });
 $("ai-query-form").addEventListener("submit", submitAiQuery);
 $("ai-guide-form").addEventListener("submit", submitAiDiscovery);
+$("clear-ai-guide").addEventListener("click", resetAiDiscovery);
 $("record-dismiss").addEventListener("click", () => $("record-dialog").close());
 
 for (const id of ["channel", "search", "genre"]) {

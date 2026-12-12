@@ -410,6 +410,14 @@ class Store:
                     "VALUES(:name,:epg_id,:alias,:url,:icon)",
                     [{**row, "icon": row.get("icon", "")} for row in channels],
                 )
+                # Apply configured patterns through the same preferences as the GUI.
+                db.executemany(
+                    "INSERT OR IGNORE INTO disabled_channels(name) VALUES(?)",
+                    [
+                        (row["name"],) for row in channels
+                        if row.get("state") == ChannelState.DISABLED
+                    ],
+                )
 
             db.execute("DELETE FROM programmes")
             db.executemany(

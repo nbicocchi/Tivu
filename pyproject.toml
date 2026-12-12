@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tivu"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local TV recorder with a browser-based programme guide"
 readme = "README.md"
 requires-python = ">=3.11"

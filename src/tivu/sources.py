@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from .domain import HTTP_SCHEMES
+from .domain import HTTP_SCHEMES, ChannelState
 
 _GZIP_MAGIC = b"\x1f\x8b"
 _XMLTV_FORMAT = "%Y%m%d%H%M%S"
@@ -36,7 +36,7 @@ def _normalize(value):
     return "".join(c for c in value if c.isalnum())
 
 
-def _excluded(channel, patterns):
+def _matches(channel, patterns):
     return any(
         fnmatch.fnmatchcase(value.casefold(), pattern.casefold())
         for pattern in patterns
@@ -68,7 +68,7 @@ def _deduplicate(channels):
     return [entry[1] for entry in selected.values()]
 
 
-def parse_channels(text, excluded=()):
+def parse_channels(text, disabled=()):
     channels = []
     pending = None
 
@@ -88,14 +88,18 @@ def parse_channels(text, excluded=()):
         if not line or line.startswith("#") or not pending:
             continue
 
-        if line.startswith(_STREAM_PREFIXES) and not _excluded(pending, excluded):
+        if line.startswith(_STREAM_PREFIXES):
             pending["url"] = line
+            # Keep matching channels available for the GUI's disabled list.
+            if _matches(pending, disabled):
+                pending["state"] = ChannelState.DISABLED
+
             channels.append(pending)
 
         pending = None
 
     if not channels:
-        raise ValueError("The playlist contains no supported, non-excluded channels")
+        raise ValueError("The playlist contains no supported channels")
 
     return _deduplicate(channels)
 

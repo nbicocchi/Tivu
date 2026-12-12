@@ -13,7 +13,7 @@ max_recordings_gb = 100
 channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
 epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
 refresh_minutes = 720
-exclude_channels = ["*Sky*"]
+disable_channels = ["*Sky*", "*blocked*"]
 
 [recording]
 ffmpeg = "/usr/bin/ffmpeg"

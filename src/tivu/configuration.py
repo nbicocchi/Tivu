@@ -135,7 +135,9 @@ def load_config(path=None):
         if not _finite(value) or value < 0:
             raise ValueError(f"recording.{key} must be a non-negative finite number")
 
-    minutes = config["sources"].setdefault("refresh_minutes", _DEFAULT_REFRESH_MINUTES)
+    sources = config["sources"]
+    sources.setdefault("disable_channels", [])
+    minutes = sources.setdefault("refresh_minutes", _DEFAULT_REFRESH_MINUTES)
 
     if not _finite(minutes) or minutes <= 0:
         raise ValueError("sources.refresh_minutes must be a positive finite number")

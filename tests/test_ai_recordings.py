@@ -441,9 +441,14 @@ class AiRecordingTests(unittest.TestCase):
             recommender.return_value.select.side_effect = RuntimeError("Unavailable")
             self._recorder.refresh(Source.CHANNELS)
 
-            with self.assertLogs("tv-recorder", level="ERROR"):
+            with self.assertLogs("tv-recorder", level="ERROR") as logs:
                 self._recorder.refresh(Source.EPG)
 
+        self.assertEqual(
+            logs.output,
+            ["ERROR:tv-recorder:Could not refresh AI recordings: Unavailable"],
+        )
+        self.assertIsNone(logs.records[0].exc_info)
         self.assertEqual(self._store.recordings(), before)
         self.assertEqual(len(self._store.programmes(self._now)), 1)
         status = next(row for row in self._store.source_status() if row["name"] == Source.EPG)

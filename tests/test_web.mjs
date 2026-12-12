@@ -13,8 +13,32 @@ test("guide refresh ends the Stats box", () => {
   const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
   const stats = html.slice(html.indexOf('id="panel-stats"'), html.indexOf('id="panel-channels"'));
 
-  assert.match(stats, /id="storage-usage"[\s\S]*<button id="refresh-guide"[^>]*>Refresh guide<\/button>\s*<button id="reset-guide"[^>]*>Reset guide<\/button>\s*<\/section>/);
+  assert.match(stats, /id="storage-usage"[\s\S]*<p><strong>Version<\/strong> · <span id="stats-version"><\/span><\/p>\s*<button id="refresh-guide"[^>]*>Refresh guide<\/button>\s*<button id="reset-guide"[^>]*>Reset guide<\/button>\s*<\/section>/);
   assert.equal((html.match(/id="refresh-guide"/g) || []).length, 1);
+});
+
+test("result boxes scroll independently of forms and headings", () => {
+  const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/tivu/web/style.css", import.meta.url), "utf8");
+
+  for (const id of ["ai-scheduled", "ai-guide-results", "active", "sources",
+    "live-channels", "disabled-channels", "history"]) {
+    assert.match(html, new RegExp(
+      `<div id="${id}" class="results-scroll" role="region" tabindex="0"\\s+aria-label="[^"]+"></div>`
+    ));
+  }
+
+  assert.match(html, /<pre id="configuration" class="results-scroll" role="region" tabindex="0"\s+aria-label="[^"]+"><\/pre>/);
+  assert.match(html, /<div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">\s*<div id="scheduled"><\/div>\s*<div id="series"><\/div>\s*<\/div>/);
+  assert.match(html, /<div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"><\/div>/);
+  assert.match(css, /--results-height:\s*240vh;/);
+  assert.match(css, /\.results-scroll\s*\{[^}]*max-height:\s*var\(--results-height\);[^}]*overflow-y:\s*auto;/);
+});
+
+test("Stats source text does not add nested paragraph spacing", () => {
+  const css = readFileSync(new URL("../src/tivu/web/style.css", import.meta.url), "utf8");
+
+  assert.match(css, /#sources p\s*\{\s*margin:\s*0;\s*\}/);
 });
 
 test("service resets the database through the API", async context => {
@@ -393,7 +417,7 @@ test("Channels and guide render optional logos and hide failed images", async co
       ],
       sources: [], ...queues, files, ai_query: aiQuery, ai_enabled: aiEnabled,
       storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
-      configuration: configText
+      configuration: configText, version: "0.1.0"
     })
   }));
 
@@ -403,6 +427,8 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-status").textContent, "Disabled");
   assert.equal(element("configuration").textContent, configText);
+  assert.equal(element("version").textContent, "0.1.0");
+  assert.equal(element("stats-version").textContent, "0.1.0");
   assert.equal(element("ai-guide-section").hidden, true);
   aiEnabled = true;
   await poll();
@@ -672,6 +698,7 @@ test("Channels and guide render optional logos and hide failed images", async co
     discoveryRequests.push(path);
     assert.equal(path, "/api/ai/discover");
     assert.equal(element("ai-guide-search").disabled, true);
+    assert.equal(element("clear-ai-guide").disabled, true);
     assert.deepEqual(JSON.parse(options.body), {query: "Temporary preferences"});
     return {ok: true, json: async () => ({programmes: [discovery]})};
   });
@@ -700,6 +727,28 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("error").textContent, "Discovery unavailable");
   assert.equal(element("ai-guide-search").disabled, false);
   assert.equal(element("ai-guide-status").textContent, "");
+
+  // Guide reset stays local and survives polling without changing scheduling preferences.
+  const resetDiscovery = listeners.get("clear-ai-guide:click");
+  assert.equal(element("clear-ai-guide").disabled, false);
+  globalThis.confirm = () => false;
+  resetDiscovery();
+  assert.equal(element("ai-guide-query").value, "Temporary preferences");
+  assert.match(element("ai-guide-results").innerHTML, /Discovered &lt;film&gt;/);
+
+  globalThis.confirm = () => true;
+  context.mock.method(globalThis, "fetch", async path => {
+    assert.equal(path, "/api/state");
+    return dashboard;
+  });
+  element("ai-guide-status").textContent = "Search complete.";
+  resetDiscovery();
+  assert.equal(element("ai-guide-query").value, "");
+  assert.equal(element("ai-guide-status").textContent, "");
+  assert.equal(element("ai-guide-results").innerHTML, "");
+  await poll();
+  assert.equal(element("ai-guide-results").innerHTML, "");
+  assert.equal(aiQuery, "Unsaved query");
 
   context.mock.method(globalThis, "fetch", async path => ({
     ok: path !== "/api/ai/run", json: async () => ({error: "AI unavailable"})

@@ -84,27 +84,18 @@ class GenreTests(unittest.TestCase):
 
         self.assertEqual(self._programmes[0]["categories"], ["Movie", "Film", "Comedy"])
 
-    def test_category_limit(self):
-        for count in (MAX_GENRES, MAX_GENRES + 1):
+    def test_flexible_category_count(self):
+        for count in (MAX_GENRES - 1, MAX_GENRES, MAX_GENRES + 1):
             with self.subTest(count=count):
                 programmes = [{"categories": ["Original"]}]
                 self._driver.normalize.return_value = {
                     "Original": [f"Genre {index}" for index in range(count)],
                 }
 
-                if count <= MAX_GENRES:
-                    self._service.normalize(programmes)
-                    self.assertEqual(len(programmes[0]["categories"]), count)
-                    continue
-
-                with self.assertLogs("tv-recorder", level="ERROR") as logs:
+                with self.assertNoLogs("tv-recorder", level="ERROR"):
                     self._service.normalize(programmes)
 
-                self.assertIn(
-                    f"returned {count} distinct genres; expected at most {MAX_GENRES}",
-                    "\n".join(logs.output),
-                )
-                self.assertEqual(programmes[0]["categories"], ["Original"])
+                self.assertEqual(len(programmes[0]["categories"]), count)
 
     def test_label_deduplication(self):
         self._driver.normalize.return_value = {
