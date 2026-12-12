@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from tivu.domain import Source
 from tivu.genres import GenreNormalizer
-from tivu.llm import LlmDriver
+from tivu.llm import MAX_GENRES, LlmDriver
 from tivu.recorder import Recorder
 
 _SETTINGS = {
@@ -85,21 +85,25 @@ class GenreTests(unittest.TestCase):
         self.assertEqual(self._programmes[0]["categories"], ["Movie", "Film", "Comedy"])
 
     def test_category_limit(self):
-        for count in (20, 21):
+        for count in (MAX_GENRES, MAX_GENRES + 1):
             with self.subTest(count=count):
                 programmes = [{"categories": ["Original"]}]
                 self._driver.normalize.return_value = {
                     "Original": [f"Genre {index}" for index in range(count)],
                 }
 
-                if count <= 20:
+                if count <= MAX_GENRES:
                     self._service.normalize(programmes)
                     self.assertEqual(len(programmes[0]["categories"]), count)
                     continue
 
-                with self.assertLogs("tv-recorder", level="ERROR"):
+                with self.assertLogs("tv-recorder", level="ERROR") as logs:
                     self._service.normalize(programmes)
 
+                self.assertIn(
+                    f"returned {count} distinct genres; expected at most {MAX_GENRES}",
+                    "\n".join(logs.output),
+                )
                 self.assertEqual(programmes[0]["categories"], ["Original"])
 
     def test_label_deduplication(self):

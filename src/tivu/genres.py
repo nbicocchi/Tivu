@@ -66,6 +66,8 @@ class GenreNormalizer:
             result[category] = list(dict.fromkeys(cleaned))
 
         if len(labels) > MAX_GENRES:
-            raise RuntimeError("LLM category mapping exceeds the genre limit")
+            raise RuntimeError(
+                f"LLM returned {len(labels)} distinct genres; expected at most {MAX_GENRES}"
+            )
 
         return result
