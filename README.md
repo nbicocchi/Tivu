@@ -126,3 +126,5 @@ systemctl --user enable --now tivu.service
 # Or desktop tray at graphical login (requires the desktop installation)
 systemctl --user enable --now tivu-desktop.service
 ```
+
+Architecture and checks: [development notes](docs/architecture.md).

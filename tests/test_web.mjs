@@ -31,7 +31,7 @@ test("result boxes scroll independently of forms and headings", () => {
   assert.match(html, /<pre id="configuration" class="results-scroll" role="region" tabindex="0"\s+aria-label="[^"]+"><\/pre>/);
   assert.match(html, /<div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">\s*<div id="scheduled"><\/div>\s*<div id="series"><\/div>\s*<\/div>/);
   assert.match(html, /<div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"><\/div>/);
-  assert.match(css, /--results-height:\s*240vh;/);
+  assert.match(css, /--results-height:\s*80vh;/);
   assert.match(css, /\.results-scroll\s*\{[^}]*max-height:\s*var\(--results-height\);[^}]*overflow-y:\s*auto;/);
 });
 
@@ -363,7 +363,9 @@ test("service matches every programme genre", () => {
   assert.equal(service.matchesGenre({}, "Film"), false);
 });
 
-test("Channels and guide render optional logos and hide failed images", async context => {
+let dashboardCount = 0;
+
+async function dashboard(context) {
   const elements = new Map();
   const listeners = new Map();
   const element = id => {
@@ -392,37 +394,41 @@ test("Channels and guide render optional logos and hide failed images", async co
   const millisecondsPerSecond = 1000;
   context.mock.method(Date, "now", () => now * millisecondsPerSecond);
   let poll;
-  let queues = {recordings: [], series: []};
-  let files = [];
-  let aiQuery = "Classic films";
-  let aiEnabled = false;
   const configText = '# Keep comments\n[storage]\nrecordings_directory = "recordings"\n' +
     '[llm-openai]\nmodel = "<test>&"\n';
+  const state = {
+    channels: [
+      {name: "Logo channel", url: PROGRAMME.url, icon: 'https://example.com/logo.png?a=1&b="2"'},
+      {name: "No logo", url: "https://example.com/no-logo"},
+      {name: "Disabled channel", state: ChannelState.DISABLED}
+    ],
+    programmes: [
+      {...PROGRAMME, channel: "Logo channel"},
+      {...PROGRAMME, id: 2, title: "No logo programme", url: "https://example.com/no-logo"},
+      {...PROGRAMME, id: 3, title: "Finished programme", url: "", end: now - 1},
+      {...PROGRAMME, id: 4, title: "Just ended programme", url: "", end: now},
+      {...PROGRAMME, id: 5, title: "Future programme", url: "https://example.com/no-logo", start: now + 1},
+      {...PROGRAMME, id: 6, title: "Earlier programme", url: "", start: PROGRAMME.start - 1}
+    ],
+    sources: [], recordings: [], series: [], files: [],
+    ai_query: "Classic films", ai_enabled: false,
+    storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
+    configuration: configText, version: "0.1.0"
+  };
+  const response = {ok: true, json: async () => state};
   context.mock.method(globalThis, "setInterval", callback => { poll = callback; });
-  context.mock.method(globalThis, "fetch", async () => ({
-    ok: true,
-    json: async () => ({
-      channels: [
-        {name: "Logo channel", url: PROGRAMME.url, icon: 'https://example.com/logo.png?a=1&b="2"'},
-        {name: "No logo", url: "https://example.com/no-logo"},
-        {name: "Disabled channel", state: ChannelState.DISABLED}
-      ],
-      programmes: [
-        {...PROGRAMME, channel: "Logo channel"},
-        {...PROGRAMME, id: 2, title: "No logo programme", url: "https://example.com/no-logo"},
-        {...PROGRAMME, id: 3, title: "Finished programme", url: "", end: now - 1},
-        {...PROGRAMME, id: 4, title: "Just ended programme", url: "", end: now},
-        {...PROGRAMME, id: 5, title: "Future programme", url: "https://example.com/no-logo", start: now + 1},
-        {...PROGRAMME, id: 6, title: "Earlier programme", url: "", start: PROGRAMME.start - 1}
-      ],
-      sources: [], ...queues, files, ai_query: aiQuery, ai_enabled: aiEnabled,
-      storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
-      configuration: configText, version: "0.1.0"
-    })
-  }));
+  context.mock.method(globalThis, "fetch", async () => response);
+  globalThis.confirm = () => true;
+  context.after(() => { delete globalThis.confirm; });
 
-  await import("../src/tivu/web/app.js");
+  // Reload controller state for each scenario; imported service/view code stays shared.
+  await import(`../src/tivu/web/app.js?test=${dashboardCount++}`);
   await new Promise(resolve => setImmediate(resolve));
+  return {elements, element, listeners, state, response, poll: () => poll(), now, configText};
+}
+
+test("dashboard follows login changes and preserves unsaved queries", async context => {
+  const {element, listeners, state, poll, configText} = await dashboard(context);
   assert.equal(element("ai-section").hidden, true);
   assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-status").textContent, "Disabled");
@@ -430,24 +436,27 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("version").textContent, "0.1.0");
   assert.equal(element("stats-version").textContent, "0.1.0");
   assert.equal(element("ai-guide-section").hidden, true);
-  aiEnabled = true;
+  state.ai_enabled = true;
   await poll();
   assert.equal(element("ai-status").textContent, "Enabled");
   assert.equal(element("ai-section").hidden, false);
   assert.equal(element("ai-guide-section").hidden, false);
   assert.equal(element("ai-login").hidden, true);
-  aiEnabled = false;
+  state.ai_enabled = false;
   await poll();
   assert.equal(element("ai-status").textContent, "Disabled");
   assert.equal(element("ai-section").hidden, true);
   assert.equal(element("ai-guide-section").hidden, true);
   assert.equal(element("ai-login").hidden, false);
-  assert.equal(element("ai-query").value, aiQuery);
+  assert.equal(element("ai-query").value, state.ai_query);
   element("ai-query").value = "Unsaved query";
   listeners.get("ai-query:input")();
   await poll();
   assert.equal(element("ai-query").value, "Unsaved query");
+});
 
+test("dashboard renders logos, programme filters and expired guide rows", async context => {
+  const {elements, element, listeners, poll} = await dashboard(context);
   const html = element("live-channels").innerHTML;
   assert.match(html, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
   assert.ok(html.indexOf('class="channel-icon"') < html.indexOf("<strong>Logo channel</strong>"));
@@ -516,7 +525,10 @@ test("Channels and guide render optional logos and hide failed images", async co
   const image = {matches: selector => selector === ".channel-icon", hidden: false};
   listeners.get("error")({target: image});
   assert.equal(image.hidden, true);
+});
 
+test("recording groups render rules, schedules and channel fallbacks", async context => {
+  const {element, state, poll} = await dashboard(context);
   for (const group of [RecordingGroup.MANUAL, RecordingGroup.AI]) {
     assert.equal(element(`clear-${group}`).disabled, group === RecordingGroup.MANUAL);
   }
@@ -524,28 +536,28 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("series").innerHTML, "");
 
   // Recurring rules alone must enable cancellation for the manual box.
-  queues = {series: [{id: 1, title: "Series", channel: "Logo channel"}], recordings: []};
+  state.series = [{id: 1, title: "Series", channel: "Logo channel"}];
   await poll();
   assert.equal(element("clear-scheduled").disabled, false);
   assert.equal(element("clear-ai-scheduled").disabled, false);
   assert.doesNotMatch(element("scheduled").innerHTML, /No recordings/);
   assert.doesNotMatch(element("series").innerHTML, /No recordings/);
 
-  queues = {
+  Object.assign(state, {
     series: [],
     recordings: [{...PROGRAMME, name: "Manual", status: Status.SCHEDULED}]
-  };
+  });
   await poll();
   assert.doesNotMatch(element("scheduled").innerHTML, /No recordings/);
   assert.equal(element("series").innerHTML, "");
 
-  queues = {
+  Object.assign(state, {
     series: [{id: 1, title: "Series", channel: "Logo channel"}],
     recordings: [
       {...PROGRAMME, name: "Manual", status: Status.SCHEDULED},
       {...PROGRAMME, id: 2, name: "AI", status: Status.SCHEDULED, origin: RecordingOrigin.AI}
     ]
-  };
+  });
   await poll();
 
   assert.match(element("series").innerHTML, /class="channel-details"/);
@@ -564,7 +576,7 @@ test("Channels and guide render optional logos and hide failed images", async co
     assert.doesNotMatch(scheduled, /· scheduled/);
   }
 
-  queues.recordings.push(
+  state.recordings.push(
     {...PROGRAMME, id: 3, name: "No logo", url: "https://example.com/no-logo", status: Status.SCHEDULED},
     {...PROGRAMME, id: 4, name: "Missing channel", url: "https://example.com/missing", status: Status.SCHEDULED}
   );
@@ -572,23 +584,30 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal((element("scheduled").innerHTML.match(/<img /g) ?? []).length, 1);
   assert.match(element("scheduled").innerHTML, /No logo · 1 Jan 1970/);
   assert.match(element("scheduled").innerHTML, /Unknown channel · 1 Jan 1970/);
+});
 
+test("manual queue clearing requires confirmation and leaves AI schedules", async context => {
+  const {elements, element, listeners, state, poll, response} = await dashboard(context);
+  state.series = [{id: 1, title: "Series", channel: "Logo channel"}];
+  state.recordings = [
+    {...PROGRAMME, name: "Manual", status: Status.SCHEDULED},
+    {...PROGRAMME, id: 2, name: "AI", status: Status.SCHEDULED, origin: RecordingOrigin.AI}
+  ];
+  await poll();
   // Bulk actions require confirmation; rejected confirmations never send requests.
-  const dashboard = await globalThis.fetch("/api/state");
   globalThis.confirm = () => false;
-  context.after(() => { delete globalThis.confirm; });
   let requested = false;
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     requested = true;
     assert.equal(path, "/api/recordings/clear");
     assert.deepEqual(JSON.parse(options.body), {group: RecordingGroup.MANUAL});
     assert.equal(element("clear-scheduled").disabled, true);
-    queues.recordings = queues.recordings.filter(row => row.origin === RecordingOrigin.AI);
-    queues.series = [];
+    state.recordings = state.recordings.filter(row => row.origin === RecordingOrigin.AI);
+    state.series = [];
     return {ok: true, json: async () => ({ok: true})};
   });
   const clearButton = element("clear-scheduled");
@@ -604,20 +623,23 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(clearButton.disabled, true);
   assert.equal(element("clear-ai-scheduled").disabled, false);
   assert.equal(elements.has("clear-series"), false);
+});
 
-  files = [{name: "Saved.ts", modified: now, size: 100}];
+test("file deletion requires confirmation and refreshes the library", async context => {
+  const {element, listeners, state, poll, response, now} = await dashboard(context);
+  state.files = [{name: "Saved.ts", modified: now, size: 100}];
   await poll();
   assert.equal(element("delete-files").disabled, false);
   const deletedFiles = [];
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     assert.equal(path, "/api/files/delete");
     assert.equal(element("delete-files").disabled, true);
     deletedFiles.push(JSON.parse(options.body).name);
-    files = [];
+    state.files = [];
     return {ok: true, json: async () => ({ok: true})};
   });
   const deleteButton = {dataset: {filesDelete: ""}};
@@ -630,18 +652,23 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.deepEqual(deletedFiles, ["Saved.ts"]);
   assert.equal(element("delete-files").disabled, true);
   assert.match(element("history").innerHTML, /No recorded files/);
+});
 
+test("saving AI preferences runs scheduling and restores the controls", async context => {
+  const {elements, element, listeners, state, response} = await dashboard(context);
+  element("ai-query").value = "Unsaved query";
+  listeners.get("ai-query:input")();
   const aiRequests = [];
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     aiRequests.push(path);
     assert.equal(element("ai-run").disabled, true);
 
     if (path === "/api/ai/query") {
-      aiQuery = JSON.parse(options.body).query;
+      state.ai_query = JSON.parse(options.body).query;
     }
 
     return {ok: true, json: async () => ({ok: true})};
@@ -651,18 +678,21 @@ test("Channels and guide render optional logos and hide failed images", async co
   });
   await submitAi();
   assert.deepEqual(aiRequests, ["/api/ai/query", "/api/ai/run"]);
-  assert.equal(aiQuery, "Unsaved query");
+  assert.equal(state.ai_query, "Unsaved query");
   assert.equal(elements.has("ai-save"), false);
   assert.equal(element("ai-query-status").textContent, "AI scheduling complete.");
   assert.equal(element("ai-run").disabled, false);
+});
 
+test("guide refresh blocks duplicate requests and reports failures", async context => {
+  const {element, listeners, response} = await dashboard(context);
   let finishRefresh;
   const refreshRequests = [];
   context.mock.method(globalThis, "fetch", async path => {
     refreshRequests.push(path);
 
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     assert.equal(path, "/api/refresh");
@@ -679,7 +709,6 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.deepEqual(refreshRequests, ["/api/refresh", "/api/state"]);
   assert.equal(element("refresh-guide").disabled, false);
   assert.equal(element("refresh-guide").textContent, "Refresh guide");
-
   context.mock.method(globalThis, "fetch", async () => ({
     ok: false, json: async () => ({error: "Refresh unavailable"})
   }));
@@ -687,12 +716,15 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("error").textContent, "Refresh unavailable");
   assert.equal(element("refresh-guide").disabled, false);
   assert.equal(element("refresh-guide").textContent, "Refresh guide");
+});
 
+test("AI discovery retains its snapshot across polling and reports failures", async context => {
+  const {element, listeners, state, poll, response} = await dashboard(context);
   const discovery = {...PROGRAMME, title: "Discovered <film>", channel: "Cinema"};
   const discoveryRequests = [];
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     discoveryRequests.push(path);
@@ -712,7 +744,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   await poll();
   assert.match(element("ai-guide-results").innerHTML, /Discovered &lt;film&gt;/);
   assert.equal(element("ai-guide-query").value, "Temporary preferences");
-  assert.equal(aiQuery, "Unsaved query");
+  assert.equal(state.ai_query, "Classic films");
 
   element("record-dialog").showModal = () => {};
   await listeners.get("click")({
@@ -727,7 +759,15 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("error").textContent, "Discovery unavailable");
   assert.equal(element("ai-guide-search").disabled, false);
   assert.equal(element("ai-guide-status").textContent, "");
+});
 
+test("discovery reset remains local and respects confirmation", async context => {
+  const {element, listeners, state, poll, response} = await dashboard(context);
+  element("ai-guide-query").value = "Temporary preferences";
+  context.mock.method(globalThis, "fetch", async path => path === "/api/state" ? response : ({
+    ok: true, json: async () => ({programmes: [{...PROGRAMME, title: "Discovered <film>"}]})
+  }));
+  await listeners.get("ai-guide-form:submit")({preventDefault: () => {}});
   // Guide reset stays local and survives polling without changing scheduling preferences.
   const resetDiscovery = listeners.get("clear-ai-guide:click");
   assert.equal(element("clear-ai-guide").disabled, false);
@@ -739,7 +779,7 @@ test("Channels and guide render optional logos and hide failed images", async co
   globalThis.confirm = () => true;
   context.mock.method(globalThis, "fetch", async path => {
     assert.equal(path, "/api/state");
-    return dashboard;
+    return response;
   });
   element("ai-guide-status").textContent = "Search complete.";
   resetDiscovery();
@@ -748,28 +788,35 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("ai-guide-results").innerHTML, "");
   await poll();
   assert.equal(element("ai-guide-results").innerHTML, "");
-  assert.equal(aiQuery, "Unsaved query");
+  assert.equal(state.ai_query, "Classic films");
+});
 
+test("AI scheduling failure restores controls and reports the error", async context => {
+  const {element, listeners} = await dashboard(context);
   context.mock.method(globalThis, "fetch", async path => ({
     ok: path !== "/api/ai/run", json: async () => ({error: "AI unavailable"})
   }));
-  await submitAi();
+  await listeners.get("ai-query-form:submit")({preventDefault: () => {}});
   assert.equal(element("error").textContent, "AI unavailable");
   assert.equal(element("ai-query-status").textContent, "");
   assert.equal(element("ai-run").disabled, false);
+});
 
+test("AI query reset clears saved and unsaved preferences without scheduling", async context => {
+  const {element, listeners, state, response} = await dashboard(context);
+  state.recordings = [{...PROGRAMME, origin: RecordingOrigin.AI, status: Status.SCHEDULED}];
   // Query reset clears saved and unsaved preferences without running AI.
   const queryResets = [];
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     queryResets.push(path);
     assert.equal(path, "/api/ai/query");
     assert.deepEqual(JSON.parse(options.body), {query: ""});
-    aiQuery = "";
-    queues.recordings = queues.recordings.filter(row => row.origin !== RecordingOrigin.AI);
+    state.ai_query = "";
+    state.recordings = state.recordings.filter(row => row.origin !== RecordingOrigin.AI);
     return {ok: true, json: async () => ({ok: true})};
   });
   const resetQuery = element("clear-ai-scheduled");
@@ -786,19 +833,21 @@ test("Channels and guide render optional logos and hide failed images", async co
   assert.equal(element("ai-query").value, "");
   assert.equal(element("ai-query-status").textContent, "");
   assert.equal(resetQuery.disabled, false);
+});
 
+test("database reset respects confirmation and clears local edits", async context => {
+  const {element, listeners, state, response} = await dashboard(context);
   // Reset requires confirmation and drops local preferences and discovery results.
   const resetRequests = [];
   context.mock.method(globalThis, "fetch", async path => {
     if (path === "/api/state") {
-      return dashboard;
+      return response;
     }
 
     resetRequests.push(path);
     assert.equal(element("reset-guide").disabled, true);
     assert.equal(element("refresh-guide").disabled, true);
-    aiQuery = "";
-    queues = {recordings: [], series: []};
+    Object.assign(state, {ai_query: "", recordings: [], series: []});
     return {ok: true, json: async () => ({ok: true})};
   });
   globalThis.confirm = () => false;

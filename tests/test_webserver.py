@@ -51,6 +51,15 @@ class HealthTests(unittest.TestCase):
 
         self.assertEqual(self._recorder.mock_calls, [])
 
+    def test_view_resource(self):
+        with urllib.request.urlopen(
+            self._base + "/view.js", timeout=_REQUEST_TIMEOUT,
+        ) as response:
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertIn(b"export function createView", response.read())
+
+        self.assertEqual(self._recorder.mock_calls, [])
+
     def test_access_log_is_debug(self):
         with (
             self.assertLogs("tv-recorder", level="DEBUG") as logs,

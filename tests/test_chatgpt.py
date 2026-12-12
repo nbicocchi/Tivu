@@ -18,7 +18,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from tivu import oauth, recorder
+from tivu import oauth
+from tivu import runtime as recorder
 from tivu.chatgpt import ChatGPTSession
 from tivu.oauth import CredentialStore, OAuthDriver, SessionExpired
 

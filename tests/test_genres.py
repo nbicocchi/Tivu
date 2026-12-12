@@ -6,8 +6,8 @@ from unittest.mock import Mock, patch
 
 from tivu.domain import Source
 from tivu.genres import GenreNormalizer
+from tivu.guide import GuideService
 from tivu.llm import MAX_GENRES, LlmDriver
-from tivu.recorder import Recorder
 
 _SETTINGS = {
     "model": "test-model", "reasoning_effort": "low",
@@ -106,16 +106,24 @@ class GenreTests(unittest.TestCase):
         self.assertEqual(self._programmes[1]["categories"], ["commedia", "Romantico"])
 
     def test_refresh_saves_normalized(self):
-        instance = Recorder.__new__(Recorder)
-        instance._config = {"llm": self._settings}
-        instance._llm = self._driver
-        instance._genres = self._service
-        instance._source_lock = threading.Lock()
-        instance._reader = Mock()
-        instance._store = Mock()
-        instance._source_snapshot = Mock(return_value=([], self._programmes))
-        instance._refresh_ai = Mock()
-        with self.assertLogs("tv-recorder", level="INFO") as logs:
+        reader = Mock()
+        reader.fetch.return_value = b"<tv/>"
+        store = Mock()
+        store.channels.return_value = []
+        instance = GuideService(
+            {
+                "llm": self._settings,
+                "recording": {"start_padding_seconds": 0, "end_padding_seconds": 0},
+            },
+            store, reader, self._driver, threading.Lock(), threading.Event(),
+        )
+
+        with (
+            patch("tivu.guide.parse_epg", return_value=self._programmes),
+            patch("tivu.guide.Recommender") as recommender,
+            self.assertLogs("tv-recorder", level="INFO") as logs,
+        ):
+            recommender.return_value.select.return_value = []
             instance.refresh(Source.EPG)
 
         downloaded = next(
@@ -125,25 +133,26 @@ class GenreTests(unittest.TestCase):
             index for index, line in enumerate(logs.output) if "Invoking LLM:" in line
         )
         self.assertLess(downloaded, invoked)
-        saved = instance._store.save_source.call_args.args[2]
+        saved = store.save_source.call_args.args[2]
         self.assertEqual(saved[0]["categories"], ["Film", "Commedia"])
-        instance._refresh_ai.assert_called_once()
+        store.schedule_ai.assert_called_once()
 
     def test_skip_playlist_genres(self):
-        instance = Recorder.__new__(Recorder)
-        instance._config = {"llm": self._settings}
-        instance._llm = self._driver
-        instance._genres = self._service
-        instance._source_lock = threading.Lock()
-        instance._reader = Mock()
-        instance._store = Mock()
-        instance._source_snapshot = Mock(return_value=([], self._programmes))
-        instance._refresh_ai = Mock()
-        instance.refresh(Source.CHANNELS)
-        saved = instance._store.save_source.call_args.args[2]
+        reader = Mock()
+        reader.fetch.return_value = b"#EXTINF:-1,Channel\nhttps://example.com/live\n"
+        reader.cached.return_value = b"<tv/>"
+        store = Mock()
+        instance = GuideService(
+            {"llm": self._settings, "sources": {"disable_channels": []}},
+            store, reader, self._driver, threading.Lock(), threading.Event(),
+        )
+        with patch("tivu.guide.parse_epg", return_value=self._programmes):
+            instance.refresh(Source.CHANNELS)
+
+        saved = store.save_source.call_args.args[2]
         self.assertEqual(saved[0]["categories"], ["Movie", "Film", "Comedy"])
         self._driver.normalize.assert_not_called()
-        instance._refresh_ai.assert_not_called()
+        store.schedule_ai.assert_not_called()
 
 
 class GenreDriverTests(unittest.TestCase):

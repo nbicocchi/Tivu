@@ -63,7 +63,7 @@ def main():
         sys.argv.extend(("--config", str(_config())))
 
     # Keep version queries independent of recording and desktop dependencies.
-    from .recorder import main as record
+    from .runtime import main as record
 
     record()
 

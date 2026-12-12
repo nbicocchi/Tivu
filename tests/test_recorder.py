@@ -17,8 +17,16 @@ from unittest.mock import Mock, patch
 
 from tivu import recorder
 from tivu.configuration import load_config
-from tivu.domain import BYTES_PER_GB, DEFAULT_MAX_GB, ChannelState, Source, Status
+from tivu.domain import (
+    BYTES_PER_GB,
+    DEFAULT_MAX_GB,
+    ChannelState,
+    RefreshMode,
+    Source,
+    Status,
+)
 from tivu.drivers import SourceReader, StorageDriver
+from tivu.guide import GuideService
 from tivu.recorder import Recorder
 from tivu.sources import parse_channels, parse_epg
 from tivu.storage import Store
@@ -64,29 +72,40 @@ class _FakeProcess:
 
 class RefreshLoopTests(unittest.TestCase):
     def test_manual_refresh(self):
-        instance = Recorder.__new__(Recorder)
-        instance.refresh = Mock()
+        reader = Mock()
+        reader.fetch.side_effect = [_PLAYLIST.encode(), _EPG]
+        reader.cached.return_value = None
+        store = Mock()
+        store.channels.return_value = parse_channels(_PLAYLIST)
+        llm = Mock()
+        llm.available.return_value = False
+        instance = GuideService(
+            {"sources": {"disable_channels": []}, "llm": {}},
+            store, reader, llm, threading.Lock(), threading.Event(),
+        )
         instance.refresh_sources()
         self.assertEqual(
-            [call.args for call in instance.refresh.call_args_list],
+            [call.args for call in reader.fetch.call_args_list],
             [(Source.CHANNELS,), (Source.EPG,)],
         )
 
     def _run_loop(self, *args):
         clock = [0]
-        instance = Recorder.__new__(Recorder)
-        instance._config = {"sources": {"refresh_minutes": 1}}
-        instance._stop_event = Mock()
-        instance._stop_event.is_set.side_effect = lambda: clock[0] > 60
+        stop = Mock()
+        stop.is_set.side_effect = lambda: clock[0] > 60
 
         def advance(seconds):
             clock[0] += seconds
 
-        instance._stop_event.wait.side_effect = advance
+        stop.wait.side_effect = advance
+        instance = GuideService(
+            {"sources": {"refresh_minutes": 1}, "llm": {}},
+            Mock(), Mock(), Mock(), threading.Lock(), stop,
+        )
         downloads = []
         instance.refresh = lambda source: downloads.append((source, clock[0]))
 
-        with patch("tivu.recorder.time.monotonic", side_effect=lambda: clock[0]):
+        with patch("tivu.guide.time.monotonic", side_effect=lambda: clock[0]):
             instance.refresh_loop(*args)
 
         return downloads
@@ -96,7 +115,7 @@ class RefreshLoopTests(unittest.TestCase):
 
     def test_forced_then_periodic(self):
         self.assertEqual(
-            self._run_loop(recorder._RefreshMode.IMMEDIATE),
+            self._run_loop(RefreshMode.IMMEDIATE),
             [(source, tick) for tick in (0, 60) for source in Source],
         )
 
@@ -168,7 +187,7 @@ class SourceTests(unittest.TestCase):
 
 
 class RecorderTests(unittest.TestCase):
-    def test_patterns_disable_channels(self):
+    def test_patterns_disable(self):
         self._config["sources"]["disable_channels"] = ["*sKy*"]
 
         with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
@@ -342,7 +361,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_reset_blocks_active(self):
         self._schedule()
-        self._recorder._active[1] = Mock()
+        self._recorder._scheduler._active[1] = Mock()
 
         with self.assertRaisesRegex(ValueError, "Stop all recordings"):
             self._recorder.reset_guide()
@@ -520,8 +539,10 @@ class RecorderTests(unittest.TestCase):
             pass
 
         # Use the running recorder: constructing another would recover its active claim.
-        with patch.object(self._recorder, "_storage", StorageDriver(directory, 100 / BYTES_PER_GB)):
-            self._recorder._clean_storage()
+        with patch.object(
+            self._recorder._scheduler, "_storage", StorageDriver(directory, 100 / BYTES_PER_GB),
+        ):
+            self._recorder._scheduler._clean_storage()
 
         self.assertTrue(active.exists())
         self.assertFalse(old.exists())
@@ -567,7 +588,7 @@ class RecorderTests(unittest.TestCase):
         self._config["playback"]["command"] = ["vlc", "--play-and-exit"]
         recorder = Recorder(self._config)
 
-        with patch("tivu.drivers.subprocess.Popen") as launch:
+        with patch("tivu.library_driver.subprocess.Popen") as launch:
             recorder.play({"name": video.name})
             self.assertEqual(
                 launch.call_args.args[0], ["vlc", "--play-and-exit", str(video)],
@@ -577,13 +598,13 @@ class RecorderTests(unittest.TestCase):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         self._store.save_source(Source.CHANNELS, channels, [], time.time())
 
-        with patch("tivu.drivers.subprocess.Popen") as launch:
+        with patch("tivu.library_driver.subprocess.Popen") as launch:
             self._recorder.play_live({"channel": channels[0]["name"]})
             self.assertEqual(launch.call_args.args[0], ["mpv", channels[0]["url"]])
 
     def test_unknown_live_channel(self):
         for channel in ("Unknown", "", None, [], _STREAM_URL):
-            with self.subTest(channel=channel), patch("tivu.drivers.subprocess.Popen") as launch:
+            with self.subTest(channel=channel), patch("tivu.library_driver.subprocess.Popen") as launch:
                 with self.assertRaises(ValueError):
                     self._recorder.play_live({"channel": channel})
 
@@ -595,7 +616,7 @@ class RecorderTests(unittest.TestCase):
         (directory / "outside.ts").symlink_to(_ROOT / "recorder.py")
 
         for name in ("../outside.ts", "outside.ts", "missing.ts", "capture.log", "", None):
-            with self.subTest(name=name), patch("tivu.drivers.subprocess.Popen") as launch:
+            with self.subTest(name=name), patch("tivu.library_driver.subprocess.Popen") as launch:
                 with self.assertRaises((ValueError, OSError)):
                     self._recorder.play({"name": name})
 
@@ -639,7 +660,7 @@ class RecorderTests(unittest.TestCase):
             patch.object(self._recorder._captures, "filename", return_value=video.name),
             patch.object(self._recorder._captures, "start"),
         ):
-            self._recorder._launch(self._store.recording(recording_id))
+            self._recorder._scheduler._launch(self._store.recording(recording_id))
 
         self._recorder.cancel(recording_id)
 
@@ -648,10 +669,10 @@ class RecorderTests(unittest.TestCase):
 
         self.assertTrue(video.exists())
 
-        capture = self._recorder._active[recording_id][1]
+        capture = self._recorder._scheduler._active[recording_id][1]
         capture.reason = Status.CANCELLED
         capture.poll.return_value = 0
-        self._recorder._poll_active(time.time())
+        self._recorder._scheduler._poll_active(time.time())
         self._recorder.delete_file({"name": video.name})
         self.assertFalse(video.exists())
 
@@ -659,13 +680,13 @@ class RecorderTests(unittest.TestCase):
         recording_id = self._schedule()
 
         with patch.object(self._recorder._captures, "start"):
-            self._recorder._launch(self._store.recording(recording_id))
+            self._recorder._scheduler._launch(self._store.recording(recording_id))
 
         filename = self._store.recording(recording_id)["file"]
         self._recorder.cancel(recording_id)
 
         with patch.object(self._recorder._storage, "clean") as clean:
-            self._recorder._clean_storage()
+            self._recorder._scheduler._clean_storage()
 
         clean.assert_called_once_with({filename})
 
@@ -798,7 +819,7 @@ class RecorderTests(unittest.TestCase):
                 data=json.dumps({"channel": channels[0]["name"]}).encode(),
             )
 
-            with patch("tivu.drivers.subprocess.Popen") as launch:
+            with patch("tivu.library_driver.subprocess.Popen") as launch:
                 with urllib.request.urlopen(live_request) as response:
                     self.assertEqual(response.status, HTTPStatus.OK)
 
@@ -825,13 +846,13 @@ class RecorderTests(unittest.TestCase):
                 data=json.dumps({"name": video.name}).encode(),
             )
 
-            with patch("tivu.drivers.subprocess.Popen") as launch:
+            with patch("tivu.library_driver.subprocess.Popen") as launch:
                 with urllib.request.urlopen(play_request) as response:
                     self.assertEqual(response.status, HTTPStatus.OK)
 
                 self.assertEqual(launch.call_args.args[0], ["mpv", str(video)])
 
-            with patch("tivu.drivers.subprocess.Popen", side_effect=FileNotFoundError("No player")):
+            with patch("tivu.library_driver.subprocess.Popen", side_effect=FileNotFoundError("No player")):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(play_request)
 
@@ -872,19 +893,19 @@ class RecorderTests(unittest.TestCase):
         ]
 
         def launch(row):
-            self._recorder._active[row["id"]] = Mock()
+            self._recorder._scheduler._active[row["id"]] = Mock()
 
-        with patch.object(self._recorder, "_launch", side_effect=launch) as start:
-            self._recorder._launch_due(now)
+        with patch.object(self._recorder._scheduler, "_launch", side_effect=launch) as start:
+            self._recorder._scheduler._launch_due(now)
             self.assertEqual(start.call_count, 1)
 
             for recording_id in ids[1:]:
                 self.assertEqual(self._store.recording(recording_id)["status"], Status.MISSED)
 
             # Freeing capacity must not revive recordings that missed their start.
-            self._recorder._active.clear()
+            self._recorder._scheduler._active.clear()
             self._store.finish(ids[0], Status.COMPLETED)
-            self._recorder._launch_due(now + 1)
+            self._recorder._scheduler._launch_due(now + 1)
             self.assertEqual(start.call_count, 1)
 
     def test_parallel_cancellation(self):
@@ -897,7 +918,7 @@ class RecorderTests(unittest.TestCase):
         ]
         thread = threading.Thread(target=self._recorder.scheduler_loop)
 
-        with patch("tivu.drivers.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()):
+        with patch("tivu.capture_driver.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()):
             thread.start()
 
             try:

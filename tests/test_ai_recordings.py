@@ -97,7 +97,7 @@ class AiRecordingTests(unittest.TestCase):
                 row, = self._store.recordings()
                 self.assertEqual(row["status"], Status.SCHEDULED)
 
-    def test_save_keeps_other_captures(self):
+    def test_save_keeps_captures(self):
         self._schedule()
         row, = self._store.recordings()
 
@@ -113,7 +113,7 @@ class AiRecordingTests(unittest.TestCase):
         self.assertEqual(self._store.recordings(), before)
 
     def test_manual_ai_run(self):
-        with patch("tivu.recorder.Recommender") as recommender:
+        with patch("tivu.guide.Recommender") as recommender:
             recommender.return_value.select.return_value = [self._programme]
             self._recorder.run_ai()
 
@@ -125,7 +125,7 @@ class AiRecordingTests(unittest.TestCase):
         self._recorder.save_ai_query({"query": "Saved preferences"})
         query = "Space documentaries"
 
-        with patch("tivu.recorder.Recommender") as recommender:
+        with patch("tivu.guide.Recommender") as recommender:
             recommender.return_value.select.return_value = [self._programme]
             self.assertEqual(
                 self._recorder.discover_ai({"query": query}), [self._programme],
@@ -145,7 +145,7 @@ class AiRecordingTests(unittest.TestCase):
             self._recorder.discover_ai({"query": "Films"})
 
     def test_manual_ai_error(self):
-        with patch("tivu.recorder.Recommender") as recommender:
+        with patch("tivu.guide.Recommender") as recommender:
             recommender.return_value.select.side_effect = RuntimeError("AI unavailable")
 
             with self.assertRaisesRegex(RuntimeError, "AI unavailable"):
@@ -171,7 +171,7 @@ class AiRecordingTests(unittest.TestCase):
 
             self.assertEqual(self._store.ai_query(), "Film classici")
 
-            with patch("tivu.recorder.Recommender") as recommender:
+            with patch("tivu.guide.Recommender") as recommender:
                 recommender.return_value.select.return_value = [self._programme]
 
                 with post("/api/ai/run", {}) as response:
@@ -408,7 +408,7 @@ class AiRecordingTests(unittest.TestCase):
         self._llm.available.return_value = True
 
         with (
-            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG, _EPG]),
         ):
             recommender.return_value.select.return_value = [self._programme]
@@ -422,7 +422,7 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_signed_out_skips_ai(self):
         with (
-            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
             self._recorder.refresh(Source.CHANNELS)
@@ -435,7 +435,7 @@ class AiRecordingTests(unittest.TestCase):
         self._llm.available.return_value = True
 
         with (
-            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
             recommender.return_value.select.side_effect = RuntimeError("Unavailable")
@@ -458,7 +458,7 @@ class AiRecordingTests(unittest.TestCase):
         self._llm.available.return_value = True
 
         with (
-            patch("tivu.recorder.Recommender") as recommender,
+            patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=OSError("Offline")),
             self.assertLogs("tv-recorder", level="ERROR"),
         ):

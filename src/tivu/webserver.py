@@ -22,6 +22,7 @@ _MAX_REQUEST_BYTES = 65_536
 _STATIC_FILES = {
     "/": "index.html", "/app.js": "app.js", "/style.css": "style.css",
     "/api.js": "api.js", "/service.js": "service.js", "/theme.js": "theme.js",
+    "/view.js": "view.js",
     "/icon.svg": "icon.svg",
 }
 _STATE_PATH = "/api/state"

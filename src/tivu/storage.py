@@ -6,20 +6,20 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .domain import (
-    SECONDS_PER_MINUTE,
     ChannelState,
     RecordingGroup,
     RecordingOrigin,
     Source,
     Status,
 )
+from .planning import schedule_ai
 
 _DATABASE_TIMEOUT = 30
 _RECOVERY_ERROR = "Daemon restarted; any partial recording is preserved"
 _EXPIRED_ERROR = "Recording window expired"
 _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
 _AI_QUERY_KEY = "ai_query"
-_AI_SHIFT_TOLERANCE = 15 * SECONDS_PER_MINUTE
+_WRITE_TRANSACTION = "BEGIN IMMEDIATE"
 _RESET_TABLES = (
     "recordings", "series", "programmes", "channels",
     "disabled_channels", "preferences", "source_status", "ai_exclusions",
@@ -34,6 +34,58 @@ _RECORDINGS_SCHEMA = f"""
         origin TEXT NOT NULL DEFAULT '{RecordingOrigin.MANUAL.value}', ai_channel TEXT
     )
 """
+
+
+class _AiQueue:
+    """Domain queries bound to the caller's existing transaction."""
+
+    def __init__(self, db):
+        self._db = db
+
+    def excluded(self, title, channel, window):
+        return self._db.execute(
+            "SELECT 1 FROM ai_exclusions WHERE title=? AND channel=? "
+            "AND start BETWEEN ? AND ?",
+            (" ".join(title.split()).casefold(), channel, *window),
+        ).fetchone() is not None
+
+    def channel_enabled(self, channel):
+        return self._db.execute(
+            "SELECT 1 FROM disabled_channels WHERE name=?", (channel,),
+        ).fetchone() is None
+
+    def covered(self, programme):
+        return self._db.execute(
+            "SELECT 1 FROM recordings WHERE name=? AND status IN (?,?) AND ("
+            "(origin=? AND ai_channel=? AND status=? AND start<? AND end>?) OR "
+            "(url=? AND start<=? AND end>=? AND origin!=?))",
+            (programme["title"], Status.SCHEDULED, Status.RECORDING, RecordingOrigin.AI,
+             programme["channel"], Status.RECORDING, programme["end"], programme["start"],
+             programme["url"], programme["start"], programme["end"], RecordingOrigin.AI),
+        ).fetchone() is not None
+
+    def save(self, programme, start, end, now):
+        pending = self._db.execute(
+            "SELECT id FROM recordings WHERE origin=? AND ai_channel=? "
+            "AND name=? AND status=?",
+            (RecordingOrigin.AI, programme["channel"], programme["title"], Status.SCHEDULED),
+        ).fetchone()
+        values = (programme["url"], start, end, now, programme["start"])
+
+        if pending:
+            self._db.execute(
+                "UPDATE recordings SET url=?,start=?,end=?,created=?,programme_start=?,"
+                "error=NULL WHERE id=?",
+                (*values, pending["id"]),
+            )
+            return
+
+        self._db.execute(
+            "INSERT INTO recordings"
+            "(url,start,end,created,programme_start,name,origin,ai_channel) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (*values, programme["title"], RecordingOrigin.AI, programme["channel"]),
+        )
 
 
 class Store:
@@ -102,7 +154,7 @@ class Store:
     def reset(self):
         # Clear all application data atomically; retain IDs to reject stale actions.
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute(_WRITE_TRANSACTION)
 
             for table in _RESET_TABLES:
                 db.execute(f"DELETE FROM {table}")
@@ -110,7 +162,7 @@ class Store:
     def save_ai_query(self, query):
         # Start each saved query with a fresh AI queue and no exclusions.
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute(_WRITE_TRANSACTION)
             db.execute(
                 "UPDATE recordings SET status=? WHERE origin=? AND status=?",
                 (Status.CANCELLED, RecordingOrigin.AI, Status.SCHEDULED),
@@ -171,70 +223,10 @@ class Store:
             )
 
     def schedule_ai(self, programmes, padding, now):
-        # Upsert selected AI picks; keep unselected, manual, and active recordings.
+        # Keep policy outside SQL without splitting the atomic queue update.
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-
-            for programme in programmes:
-                start, end = programme["start"], programme["end"]
-
-                if start <= now or end is None or end <= start:
-                    continue
-
-                title, channel, url = programme["title"], programme["channel"], programme["url"]
-
-                # Ignore cancelled broadcasts even when the guide shifts their start.
-                if db.execute(
-                    "SELECT 1 FROM ai_exclusions WHERE title=? AND channel=? "
-                    "AND start BETWEEN ? AND ?",
-                    (" ".join(title.split()).casefold(), channel,
-                     start - _AI_SHIFT_TOLERANCE, start + _AI_SHIFT_TOLERANCE),
-                ).fetchone():
-                    continue
-
-                if db.execute(
-                    "SELECT 1 FROM disabled_channels WHERE name=?", (channel,),
-                ).fetchone():
-                    continue
-
-                duplicate = db.execute(
-                    "SELECT 1 FROM recordings WHERE name=? AND status IN (?,?) AND ("
-                    "(origin=? AND ai_channel=? AND status=? AND start<? AND end>?) OR "
-                    "(url=? AND start<=? AND end>=? AND origin!=?))",
-                    (title, Status.SCHEDULED, Status.RECORDING, RecordingOrigin.AI,
-                     channel, Status.RECORDING, end, start, url, start, end, RecordingOrigin.AI),
-                ).fetchone()
-
-                if duplicate:
-                    continue
-
-                pending = db.execute(
-                    "SELECT id FROM recordings WHERE origin=? AND ai_channel=? "
-                    "AND name=? AND status=?",
-                    (RecordingOrigin.AI, channel, title, Status.SCHEDULED),
-                ).fetchone()
-                # If pre-roll has elapsed, wait for the future programme start instead.
-                capture_start = start - padding["start"]
-
-                if capture_start <= now:
-                    capture_start = start
-
-                values = (url, capture_start, end + padding["end"], now, start)
-
-                if pending:
-                    db.execute(
-                        "UPDATE recordings SET url=?,start=?,end=?,created=?,programme_start=?,"
-                        "error=NULL WHERE id=?",
-                        (*values, pending["id"]),
-                    )
-                    continue
-
-                db.execute(
-                    "INSERT INTO recordings"
-                    "(url,start,end,created,programme_start,name,origin,ai_channel) "
-                    "VALUES(?,?,?,?,?,?,?,?)",
-                    (*values, title, RecordingOrigin.AI, channel),
-                )
+            db.execute(_WRITE_TRANSACTION)
+            schedule_ai(_AiQueue(db), programmes, padding, now)
 
     def series(self):
         return self._rows("SELECT * FROM series ORDER BY title,channel")
@@ -242,7 +234,7 @@ class Store:
     def clear_recordings(self, group):
         # Clear one queue atomically; active captures and retained files are untouched.
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute(_WRITE_TRANSACTION)
 
             if group == RecordingGroup.AI:
                 self._save_ai_exclusions(db, db.execute(

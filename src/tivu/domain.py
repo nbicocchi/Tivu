@@ -18,6 +18,11 @@ class Source(str, Enum):
     EPG = "epg"
 
 
+class RefreshMode(Enum):
+    DELAYED = "delayed"
+    IMMEDIATE = "immediate"
+
+
 class ChannelState(str, Enum):
     ENABLED = "enabled"
     DISABLED = "disabled"

@@ -1,33 +1,22 @@
-import {RecorderService, RecordingGroup, RecordingMode, Status, ChannelState} from "./service.js";
+import {RecorderService, RecordingGroup} from "./service.js";
 import {initTheme} from "./theme.js";
+import {createView} from "./view.js";
 
 const GUIDE_PAGE_SIZE = 100;
 const REFRESH_INTERVAL_MS = 10_000;
-const MILLISECONDS_PER_SECOND = 1000;
-const PERCENT_MAX = 100;
-const BYTES_PER_GB = 1_000_000_000;
 const RESET_MESSAGE = "Delete the entire database, including the guide, schedules, recurring rules and AI preferences? Configuration and video files are kept.";
 const TAB_SELECTOR = "[data-tab]";
-const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
 const TAB_KEYS = Object.freeze({
   LEFT: "ArrowLeft", RIGHT: "ArrowRight", FIRST: "Home", LAST: "End"
 });
-const SOURCES = Object.freeze([
-  {name: "channels", label: "Channels"},
-  {name: "epg", label: "EPG"}
-]);
 const CLEAR_MESSAGES = Object.freeze({
   [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
   [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings and delete all recurring rules? Running recordings and files are kept.",
   [RecordingGroup.AI]: "Reset the AI query, scheduled AI recordings and exclusions? Running recordings and files are kept."
 });
 const clearingGroups = new Set();
-const ENTITIES = Object.freeze({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-});
 const service = new RecorderService();
 const $ = id => document.getElementById(id);
-const escape = text => String(text ?? "").replace(/[&<>"']/g, c => ENTITIES[c]);
 let state = null;
 let limit = GUIDE_PAGE_SIZE;
 let selectedProgramme = null;
@@ -37,6 +26,9 @@ let aiGuideBusy = false;
 let aiGuideResults = null;
 let deletingFiles = false;
 let refreshingSources = false;
+const view = createView(service, () => ({
+  state, limit, aiQueryDirty, aiQueryBusy, aiGuideResults, deletingFiles, clearingGroups
+}));
 
 // Toggle panels without resetting their filters or forms.
 function selectTab(name) {
@@ -71,264 +63,15 @@ function moveTab(event) {
   tabs[next].focus();
 }
 
-function format(seconds) {
-  if (seconds == null) {
-    return "Unknown";
-  }
-
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: state.timezone, dateStyle: "medium", timeStyle: "short"
-  }).format(new Date(seconds * MILLISECONDS_PER_SECOND));
-}
-
 function showError(error) {
   $("error").textContent = error.message;
   $("error").hidden = false;
 }
 
-function recordingHTML(row) {
-  const running = row.status === Status.RECORDING;
-  const scheduled = row.status === Status.SCHEDULED;
-  const channel = state.channels.find(channel => channel.url === row.url);
-  const progress = Math.max(0, Math.min(
-    PERCENT_MAX,
-    PERCENT_MAX * (Date.now() / MILLISECONDS_PER_SECOND - row.start) / (row.end - row.start)
-  ));
-
-  // Match guide rows for scheduled recordings; retain running status and progress.
-  return `<div class="item">${scheduled ? `<div class="channel-details">${channelIcon(channel)}` : ""}
-    <div class="details"><strong>${escape(row.name)}</strong>
-    <div class="meta">${scheduled ? `${escape(channel?.name || "Unknown channel")} · ` : ""}${escape(format(row.start))} → ${escape(format(row.end))}${scheduled ? "" : ` · ${escape(row.status)}`}</div>
-    ${row.file ? `<div class="meta">${escape(row.file)}</div>` : ""}
-    ${row.error ? `<div class="warning">${escape(row.error)}</div>` : ""}
-    ${running ? `<progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
-    </div>${scheduled ? "</div>" : ""}<div class="actions">
-    ${row.file && !running ? `<a href="/recordings/${row.id}/download">Download</a>` : ""}
-    ${service.isPending(row) ? `<button data-cancel="${row.id}">${running ? "Stop" : "Cancel"}</button>` : ""}
-    </div></div>`;
-}
-
-function programmeHTML(row, source = ProgrammeSource.GUIDE) {
-  const scheduled = service.isScheduled(row, state.recordings);
-  const channel = state.channels.find(channel => channel.url === row.url);
-  let label = "Record";
-
-  if (scheduled) {
-    label = "Scheduled";
-  } else if (!row.end) {
-    label = "End time unavailable";
-  }
-
-  return `<div class="item"><div class="channel-details">
-    ${channelIcon(channel)}
-    <div class="details"><strong>${escape(row.title)}</strong>
-    <div class="meta">${escape(row.channel)} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
-    <details><summary>Description</summary><p>${escape(row.description || "No description available.")}</p></details>
-    </div></div><button data-${source}="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
-}
-
-function renderGuide() {
-  if (!state) {
-    return;
-  }
-
-  const channel = $("channel").value;
-  const search = $("search").value.toLowerCase();
-  const genre = $("genre").value;
-  const now = Date.now() / MILLISECONDS_PER_SECOND;
-
-  // Filter unfinished programmes, then sort by start time before pagination.
-  const rows = state.programmes.filter(row =>
-    (row.end == null || row.end > now) &&
-    (!channel || row.channel === channel) &&
-    [row.title, row.channel].some(value => (value ?? "").toLowerCase().includes(search)) &&
-    service.matchesGenre(row, genre))
-    .sort((left, right) => left.start - right.start);
-
-  $("guide").innerHTML = rows.slice(0, limit).map(row => programmeHTML(row)).join("") ||
-    "<p>No matching programmes. Source data may still be loading.</p>";
-  $("more").hidden = rows.length <= limit;
-}
-
-function renderAiGuide() {
-  $("ai-guide-section").hidden = !state.ai_enabled;
-
-  if (aiGuideResults === null) {
-    return;
-  }
-
-  // Keep request-local results across polling, but drop programmes that have ended.
-  const now = Date.now() / MILLISECONDS_PER_SECOND;
-  const rows = aiGuideResults.filter(row => row.end == null || row.end > now);
-  $("ai-guide-results").innerHTML = rows
-    .map(row => programmeHTML(row, ProgrammeSource.AI)).join("") ||
-    "<p>No matching programmes.</p>";
-}
-
-function renderSources() {
-  const counts = SOURCES.map(({name, label}) => {
-    const count = name === "channels" ? state.channels.length : state.programmes.length;
-    return `<strong>${label} (${count})</strong>`;
-  }).join(" · ");
-
-  // Show the latest successful source refresh once, retaining source errors.
-  const refreshed = state.sources.map(row => row.last_success).filter(value => value != null);
-  const latest = refreshed.length ? Math.max(...refreshed) : null;
-  const errors = SOURCES.map(({name, label}) => {
-    const source = state.sources.find(row => row.name === name);
-    return source?.error ? `<br><span class="warning">${label}: ${escape(source.error)}</span>` : "";
-  }).join("");
-  $("sources").innerHTML = `<p>${counts} · Last successful refresh: ${escape(format(latest))}${errors}</p>`;
-}
-
-function renderConfig() {
-  // Preserve the original TOML without interpreting it as HTML.
-  $("configuration").textContent = state.configuration ?? "";
-}
-
-function renderRecordings() {
-  // Follow login changes without restarting or exposing credentials.
-  $("ai-section").hidden = !state.ai_enabled;
-  $("ai-login").hidden = state.ai_enabled;
-
-  // Polling must not overwrite unsaved query edits.
-  if (!aiQueryDirty) {
-    $("ai-query").value = state.ai_query ?? "";
-  }
-
-  // Recurring rules share the channel logos used by single recordings.
-  $("series").innerHTML = state.series.map(row => {
-    const channel = state.channels.find(channel => channel.name === row.channel);
-
-    return `<div class="item"><div class="channel-details">${channelIcon(channel)}
-      <div class="details"><strong>${escape(row.title)}</strong>
-      <div class="meta">${escape(row.channel)} · All episodes</div>
-      </div></div><button data-series-delete="${row.id}">Delete</button></div>`;
-  }).join("");
-
-  const groups = [
-    ["active", row => row.status === Status.RECORDING],
-    [RecordingGroup.MANUAL, row => service.isSingleScheduled(row)],
-    [RecordingGroup.AI, row => service.isAiScheduled(row)]
-  ];
-
-  for (const [id, predicate] of groups) {
-    const rows = state.recordings.filter(predicate);
-    const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
-
-    if (id !== "active") {
-      rows.sort((a, b) => a.start - b.start);
-      $(`clear-${id}`).disabled = (id !== RecordingGroup.AI && !rows.length && !hasRules) ||
-        clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
-    }
-
-    // The manual box is empty only when both single recordings and rules are absent.
-    $(id).innerHTML = rows.map(recordingHTML).join("") ||
-      (hasRules ? "" : "<p>No recordings.</p>");
-  }
-
-  // Use disk contents so every retained recording attempt is playable.
-  $("delete-files").disabled = deletingFiles || !state.files.length;
-  $("history").innerHTML = state.files.map(row =>
-    `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
-      <div class="meta">${escape(format(row.modified))} · ${row.size} bytes</div>
-      </div><div class="actions"><button data-play="${escape(row.name)}">Play</button>
-      <button data-file-delete="${escape(row.name)}">Delete</button></div></div>`
-  ).join("") || "<p>No recorded files.</p>";
-}
-
-function renderChannels() {
-  const selected = $("channel").value;
-  const names = [...new Set(state.programmes.map(row => row.channel))].sort();
-  $("channel").innerHTML = '<option value="">All channels</option>' +
-    names.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join("");
-  $("channel").value = names.includes(selected) ? selected : "";
-}
-
-// Share optional logos between channel and programme listings.
-function channelIcon(channel) {
-  if (!channel?.icon) {
-    return "";
-  }
-
-  return `<img class="channel-icon" src="${escape(channel.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
-}
-
-function renderLive() {
-  const rows = service.liveChannels(
-    state.channels.filter(row => row.state !== ChannelState.DISABLED),
-    state.programmes, Date.now() / MILLISECONDS_PER_SECOND
-  );
-  const selected = $("live-genre").value;
-  const genres = service.genres(rows.flatMap(row =>
-    [...(row.programme ? [row.programme] : []), ...row.upcoming]));
-  $("live-genre").innerHTML = '<option value="">All genres</option>' +
-    genres.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join("");
-  $("live-genre").value = genres.includes(selected) ? selected : "";
-
-  const filtered = service.filterChannels(
-    rows, $("live-title").value, $("live-genre").value, $("live-programme").value
-  );
-  $("live-channels").innerHTML = filtered.map(row =>
-    `<div class="item"><div class="channel-details">
-      ${channelIcon(row)}
-      <div class="details"><strong>${escape(row.name)}</strong>
-       <div class="meta">${row.programme
-         ? `${escape(row.programme.title)} · ${escape(format(row.programme.start))} → ${escape(format(row.programme.end))}`
-         : "Programme unavailable"}</div>
-       ${row.upcoming.map(programme => `<div class="meta">Up next: ${escape(programme.title)}
-         · ${escape(format(programme.start))} → ${escape(format(programme.end))}</div>`).join("")}
-      </div></div><div class="actions">
-      <button data-live="${escape(row.name)}" aria-label="Play ${escape(row.name)} live">Play</button>
-      <button data-channel="${escape(row.name)}" data-channel-state="${ChannelState.DISABLED}">Disable</button>
-      </div></div>`
-  ).join("") || "<p>No matching channels. Source data may still be loading.</p>";
-
-  // Keep disabled channels separate and independent of the live filters.
-  const disabled = state.channels.filter(row => row.state === ChannelState.DISABLED);
-  $("disabled-count").textContent = disabled.length;
-  $("disabled-channels").innerHTML = disabled.map(row =>
-    `<div class="item"><div class="channel-details">${channelIcon(row)}
-      <div class="details"><strong>${escape(row.name)}</strong></div></div>
-      <button data-channel="${escape(row.name)}" data-channel-state="${ChannelState.ENABLED}">Enable</button></div>`
-  ).join("") || "<p>No disabled channels.</p>";
-}
-
-function renderGenres() {
-  // Keep the selected genre across periodic guide refreshes.
-  const selected = $("genre").value;
-  const genres = service.genres(state.programmes);
-  $("genre").innerHTML = '<option value="">All genres</option>' +
-    genres.map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join("");
-  $("genre").value = genres.includes(selected) ? selected : "";
-}
-
 async function refresh() {
   try {
     state = await service.refresh();
-    // Keep both version labels aligned with the running application.
-    for (const id of ["version", "stats-version"]) {
-      $(id).textContent = state.version ?? "";
-    }
-
-    $("connection").hidden = true;
-    const {used, maximum} = state.storage;
-    const percent = PERCENT_MAX * used / maximum;
-    // Show actual usage, including values above the configured limit.
-    $("storage-usage").textContent =
-      `${(used / BYTES_PER_GB).toFixed(2)} / ${(maximum / BYTES_PER_GB).toFixed(2)} GB used (${percent.toFixed(1)}%)`;
-
-    // Keep the Stats status aligned with current login availability.
-    $("ai-status").textContent = state.ai_enabled ? "Enabled" : "Disabled";
-
-    renderSources();
-    renderConfig();
-    renderRecordings();
-    renderChannels();
-    renderLive();
-    renderGenres();
-    renderGuide();
-    renderAiGuide();
+    view.render();
   } catch (error) {
     $("connection").textContent = "Disconnected · retrying";
     $("connection").hidden = false;
@@ -394,10 +137,7 @@ function recordProgramme(row) {
 
   // Keep the selected episode stable while background refreshes replace the guide.
   selectedProgramme = row;
-  $("record-details").textContent =
-    `${row.title} · ${row.channel}\n${format(row.start)} → ${format(row.end)}`;
-  $("record-mode").value = RecordingMode.ONCE;
-  $("record-dialog").showModal();
+  view.showRecording(row);
 }
 
 async function submitRecording(event) {
@@ -454,7 +194,7 @@ async function clearRecordings(button) {
     await refresh();
   } finally {
     clearingGroups.delete(group);
-    renderRecordings();
+    view.renderRecordings();
   }
 }
 
@@ -473,7 +213,7 @@ async function deleteFiles() {
     // Refresh even after partial failure so removed files disappear.
     await refresh();
     deletingFiles = false;
-    renderRecordings();
+    view.renderRecordings();
   }
 }
 
@@ -505,7 +245,7 @@ async function submitAiQuery(event) {
   } finally {
     aiQueryBusy = false;
     $("ai-run").disabled = false;
-    renderRecordings();
+    view.renderRecordings();
   }
 }
 
@@ -536,7 +276,7 @@ async function submitAiDiscovery(event) {
   try {
     const result = await service.discoverAi($("ai-guide-query").value);
     aiGuideResults = result.programmes;
-    renderAiGuide();
+    view.renderAiGuide();
     $("ai-guide-status").textContent = "Search complete.";
     $("error").hidden = true;
   } catch (error) {
@@ -655,21 +395,21 @@ $("record-dismiss").addEventListener("click", () => $("record-dialog").close());
 for (const id of ["channel", "search", "genre"]) {
   $(id).addEventListener("input", () => {
     limit = GUIDE_PAGE_SIZE;
-    renderGuide();
+    view.renderGuide();
   });
 }
 
 for (const id of ["live-title", "live-genre", "live-programme"]) {
   $(id).addEventListener("input", () => {
     if (state) {
-      renderLive();
+      view.renderLive();
     }
   });
 }
 
 $("more").addEventListener("click", () => {
   limit += GUIDE_PAGE_SIZE;
-  renderGuide();
+  view.renderGuide();
 });
 
 initTheme();

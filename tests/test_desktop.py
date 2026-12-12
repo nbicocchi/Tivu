@@ -4,7 +4,8 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from tivu import desktop, recorder
+from tivu import desktop
+from tivu import runtime as recorder
 
 _SERVER = {"host": "127.0.0.1", "port": 8000}
 
@@ -114,7 +115,7 @@ class LauncherTests(unittest.TestCase):
 
         config.assert_called_once_with(None)
         self.assertIsNone(serve.call_args.args[1])
-        self.assertEqual(serve.call_args.args[2], recorder._RefreshMode.DELAYED)
+        self.assertEqual(serve.call_args.args[2], recorder.RefreshMode.DELAYED)
 
     def test_refresh_flag(self):
         config = {
@@ -132,7 +133,7 @@ class LauncherTests(unittest.TestCase):
         ):
             recorder.main()
 
-        serve.assert_called_once_with(config, None, recorder._RefreshMode.IMMEDIATE)
+        serve.assert_called_once_with(config, None, recorder.RefreshMode.IMMEDIATE)
 
     def test_default_tray(self):
         config = {
@@ -154,7 +155,7 @@ class LauncherTests(unittest.TestCase):
             recorder.main()
 
         tray.assert_called_once_with(_SERVER)
-        serve.assert_called_once_with(config, tray.return_value, recorder._RefreshMode.DELAYED)
+        serve.assert_called_once_with(config, tray.return_value, recorder.RefreshMode.DELAYED)
 
     def test_auto_headless(self):
         config = {
@@ -176,7 +177,7 @@ class LauncherTests(unittest.TestCase):
             recorder.main()
 
         tray.assert_not_called()
-        serve.assert_called_once_with(config, None, recorder._RefreshMode.DELAYED)
+        serve.assert_called_once_with(config, None, recorder.RefreshMode.DELAYED)
 
     def test_shutdown_modes(self):
         for mode in ("headless", "tray", "signal", "failure"):

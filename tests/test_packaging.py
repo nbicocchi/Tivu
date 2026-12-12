@@ -62,7 +62,12 @@ class PackagingTests(unittest.TestCase):
             )
             self.assertIn("Tivu", result.stdout)
 
-            for name in ("genres.py", "config.toml", "web/index.html", "web/icon.svg"):
+            for name in (
+                "genres.py", "guide.py", "scheduler.py", "runtime.py", "planning.py",
+                "credentials.py", "source_driver.py", "capture_driver.py",
+                "library_driver.py", "instance_lock.py", "auth.py",
+                "config.toml", "web/index.html", "web/icon.svg", "web/view.js",
+            ):
                 self.assertTrue((app / name).is_file(), name)
 
     def test_version_without_config(self):
@@ -144,7 +149,7 @@ class PackagingTests(unittest.TestCase):
 
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
-                    patch("tivu.recorder.main") as run,
+                    patch("tivu.runtime.main") as run,
                 ):
                     _LAUNCHER.main()
                     expected = arguments.copy()

@@ -10,6 +10,10 @@ from .chatgpt import ChatGPTSession
 
 _RESPONSES_URL = "https://api.openai.com/v1/responses"
 _JSON_TYPE = "application/json"
+_POST_METHOD = "POST"
+_SSE_DATA_PREFIX = "data:"
+_COMPLETED_EVENT = "response.completed"
+_FAILED_EVENTS = {"response.failed", "response.incomplete", "error"}
 _MAX_ERROR_BYTES = 8192
 _MAX_ERROR_DETAIL_CHARS = 600
 MAX_GENRES = 20
@@ -103,8 +107,8 @@ def _stream_response(response, token):
     for line in response:
         line = line.decode("utf-8").rstrip("\r\n")
 
-        if line.startswith("data:"):
-            parts.append(line[len("data:"):].lstrip())
+        if line.startswith(_SSE_DATA_PREFIX):
+            parts.append(line[len(_SSE_DATA_PREFIX):].lstrip())
             continue
 
         if line or not parts:
@@ -114,10 +118,10 @@ def _stream_response(response, token):
         parts.clear()
         kind = event.get("type")
 
-        if kind == "response.completed":
+        if kind == _COMPLETED_EVENT:
             return event["response"]
 
-        if kind in ("response.failed", "response.incomplete", "error"):
+        if kind in _FAILED_EVENTS:
             details = event.get("response", {}).get("error") or event
             code = details.get("code")
             hint = "ChatGPT inference did not complete"
@@ -204,7 +208,7 @@ class LlmDriver:
             _RESPONSES_URL,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": _JSON_TYPE},
-            method="POST",
+            method=_POST_METHOD,
         )
         # Do not forward credentials if the endpoint redirects.
         request.add_unredirected_header("Authorization", f"Bearer {key}")

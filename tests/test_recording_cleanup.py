@@ -88,8 +88,9 @@ class RecordingCleanupTests(unittest.TestCase):
 
     def test_scheduler_prunes_history(self):
         identifier = self._add(Status.COMPLETED)
-        self._recorder._attempts[identifier] = 1
-        self._recorder._retry_at[identifier] = self._now
+        scheduler = self._recorder._scheduler
+        scheduler._attempts[identifier] = 1
+        scheduler._retry_at[identifier] = self._now
 
         with patch.object(
             self._recorder._stop_event, "wait", side_effect=lambda _: self._recorder.stop(),
@@ -97,6 +98,6 @@ class RecordingCleanupTests(unittest.TestCase):
             self._recorder.scheduler_loop()
 
         self.assertEqual(self._store.recordings(), [])
-        self.assertNotIn(identifier, self._recorder._attempts)
-        self.assertNotIn(identifier, self._recorder._retry_at)
+        self.assertNotIn(identifier, scheduler._attempts)
+        self.assertNotIn(identifier, scheduler._retry_at)
         self.assertEqual(self._file.read_bytes(), b"recorded video")

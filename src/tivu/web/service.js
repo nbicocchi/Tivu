@@ -148,6 +148,18 @@ export class RecorderService {
     return [...new Set(programmes.flatMap(row => row.categories ?? []))].sort();
   }
 
+  guideProgrammes(programmes, filters, now) {
+    const search = filters.search.toLowerCase();
+
+    // Filter before sorting; callers paginate without changing source order.
+    return programmes.filter(row =>
+      (row.end == null || row.end > now) &&
+      (!filters.channel || row.channel === filters.channel) &&
+      [row.title, row.channel].some(value => (value ?? "").toLowerCase().includes(search)) &&
+      this.matchesGenre(row, filters.genre))
+      .sort((left, right) => left.start - right.start);
+  }
+
   filterChannels(channels, title, genre, availability = ProgrammeFilter.ALL) {
     const search = title.trim().toLowerCase();
 

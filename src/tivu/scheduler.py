@@ -1,0 +1,167 @@
+"""Capture lifecycle, retries, and retention coordination."""
+
+import logging
+import time
+
+from .domain import Status
+
+_LOG = logging.getLogger("tv-recorder")
+_SCHEDULER_POLL_SECONDS = 0.5
+_SHUTDOWN_POLL_SECONDS = 0.1
+_RETRY_DELAY_SECONDS = 5
+_FINISH_TOLERANCE_SECONDS = 2
+_CLEAN_EXIT = 0
+_STOPPED_ERROR = "Daemon stopped; partial file preserved"
+_CAPACITY_ERROR = "Recording start missed: parallel recording limit reached"
+_STORAGE_POLL_SECONDS = 10
+
+
+class Scheduler:
+    def __init__(self, settings, store, captures, storage, lock, stop_event):
+        self._settings = settings
+        self._store = store
+        self._captures = captures
+        self._storage = storage
+        self._lock = lock
+        self._stop_event = stop_event
+        self._storage_due = 0
+        self._active = {}
+        self._attempts = {}
+        self._retry_at = {}
+        now = time.time()
+        self._store.recover(now)
+        self._store.expire(now)
+        self._prune_recordings()
+
+    def reset(self):
+        # Serialize reset with capture startup; never orphan a running process.
+        with self._lock:
+            if self._active:
+                raise ValueError("Stop all recordings before resetting the guide")
+
+            self._store.reset()
+            self._attempts.clear()
+            self._retry_at.clear()
+
+    def _launch(self, row):
+        filename = self._captures.filename(row)
+
+        with self._lock, self._store.claim(row["id"], filename) as claimed:
+            if not claimed:
+                return
+
+            capture = self._captures.start(row, filename)
+            self._active[row["id"]] = (row["end"], capture)
+
+    def _stop_reason(self, recording_id, end, now):
+        row = self._store.recording(recording_id)
+
+        if row["status"] == Status.CANCELLED:
+            return Status.CANCELLED
+
+        if self._stop_event.is_set():
+            return Status.INTERRUPTED
+
+        if now >= end:
+            return Status.COMPLETED
+
+        return None
+
+    def _exit_status(self, recording_id, end, capture, code, now):
+        if capture.reason:
+            if code != _CLEAN_EXIT and capture.reason == Status.COMPLETED:
+                return Status.FAILED
+
+            return capture.reason
+
+        if now >= end - _FINISH_TOLERANCE_SECONDS and code == _CLEAN_EXIT:
+            return Status.COMPLETED
+
+        self._attempts[recording_id] = self._attempts.get(recording_id, 0) + 1
+        self._retry_at[recording_id] = now + _RETRY_DELAY_SECONDS
+
+        if self._attempts[recording_id] <= self._settings["reconnect_attempts"] and now < end:
+            return Status.SCHEDULED
+
+        return Status.FAILED
+
+    def _exit_error(self, status, code):
+        if status in (Status.COMPLETED, Status.CANCELLED):
+            return None
+
+        if status == Status.INTERRUPTED:
+            return _STOPPED_ERROR
+
+        return f"FFmpeg exited early (code {code}); see recording log"
+
+    def _poll_active(self, now):
+        for recording_id, (end, capture) in list(self._active.items()):
+            reason = self._stop_reason(recording_id, end, now)
+
+            if reason:
+                capture.stop(reason)
+
+            code = capture.poll()
+
+            if code is None:
+                continue
+
+            del self._active[recording_id]
+            status = self._exit_status(recording_id, end, capture, code, now)
+            self._store.finish(recording_id, status, self._exit_error(status, code))
+
+    def _launch_due(self, now):
+        self._store.expire(now)
+
+        for row in self._store.due(now):
+            if len(self._active) >= self._settings["max_parallel"]:
+                # Reject missed starts; reconnects already captured the beginning.
+                if row["id"] not in self._attempts:
+                    self._store.finish(row["id"], Status.MISSED, _CAPACITY_ERROR)
+
+                continue
+
+            if now < self._retry_at.get(row["id"], 0):
+                continue
+
+            try:
+                self._launch(row)
+            except OSError as error:
+                _LOG.exception("Could not start FFmpeg")
+                self._store.finish(row["id"], Status.FAILED, str(error))
+
+    def scheduler_loop(self):
+        # Drain active captures before the process exits.
+        while not self._stop_event.is_set() or self._active:
+            now = time.time()
+            self._poll_active(now)
+            self._prune_recordings()
+
+            if self._stop_event.is_set():
+                time.sleep(_SHUTDOWN_POLL_SECONDS)
+                continue
+
+            self._clean_storage()
+            self._launch_due(now)
+            self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
+
+    def _prune_recordings(self):
+        # Keep cancelled captures until their process exits.
+        for recording_id in self._store.prune_recordings(tuple(self._active)):
+            self._attempts.pop(recording_id, None)
+            self._retry_at.pop(recording_id, None)
+
+    def protected_files(self):
+        # Cancellation updates SQLite before FFmpeg stops writing.
+        return {
+            row["file"] for row in self._store.recordings()
+            if row["file"] and (row["status"] == Status.RECORDING or row["id"] in self._active)
+        }
+
+    def _clean_storage(self):
+        if time.monotonic() < self._storage_due:
+            return
+
+        # Cleanup shares the capture thread, so startup cannot race deletion.
+        self._storage.clean(self.protected_files())
+        self._storage_due = time.monotonic() + _STORAGE_POLL_SECONDS

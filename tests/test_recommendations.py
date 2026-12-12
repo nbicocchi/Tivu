@@ -9,7 +9,8 @@ from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tivu import llm, recorder
+from tivu import llm
+from tivu import runtime as recorder
 from tivu.domain import ChannelState, Source
 from tivu.recommendations import Recommender
 from tivu.sources import parse_epg

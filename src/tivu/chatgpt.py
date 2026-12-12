@@ -3,9 +3,10 @@
 import math
 import time
 
-from .oauth import CredentialStore, OAuthDriver, SessionExpired
+from .auth import PLAN_SCOPE
+from .credentials import CredentialStore
+from .oauth import OAuthDriver, SessionExpired
 
-_PLAN_SCOPE = "chatgpt.tokens.use.direct"
 _REFRESH_MARGIN = 60
 _TOKEN_FIELDS = ("access_token", "refresh_token", "id_token", "expires_at", "scopes")
 
@@ -54,7 +55,7 @@ class ChatGPTSession:
 
             if (
                 not isinstance(access, str) or not access
-                or _PLAN_SCOPE not in account.get("scopes", [])
+                or PLAN_SCOPE not in account.get("scopes", [])
                 or isinstance(expiry, bool) or not isinstance(expiry, (int, float))
                 or not math.isfinite(expiry)
             ):
@@ -103,7 +104,7 @@ class ChatGPTSession:
             data.pop("pending", None)
             self._store.save(data)
 
-            if _PLAN_SCOPE not in account["scopes"]:
+            if PLAN_SCOPE not in account["scopes"]:
                 raise RuntimeError(
                     "Signed in, but ChatGPT plan use was not granted; "
                     "run --chatgpt-login to enable it",
@@ -119,7 +120,7 @@ class ChatGPTSession:
             if not account.get("access_token"):
                 raise RuntimeError("Sign in first with --chatgpt-login")
 
-            if _PLAN_SCOPE not in account.get("scopes", []):
+            if PLAN_SCOPE not in account.get("scopes", []):
                 raise RuntimeError("ChatGPT plan use is not authorized; run --chatgpt-login")
 
             if account["expires_at"] > time.time() + _REFRESH_MARGIN:
@@ -144,7 +145,7 @@ class ChatGPTSession:
             data["accounts"][account["client_id"]] = refreshed
             self._store.save(data)
 
-            if _PLAN_SCOPE not in refreshed["scopes"]:
+            if PLAN_SCOPE not in refreshed["scopes"]:
                 raise RuntimeError("ChatGPT plan permission was removed; run --chatgpt-login")
 
             return refreshed["access_token"]

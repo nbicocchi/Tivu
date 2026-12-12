@@ -71,7 +71,7 @@ class SourceConfigTests(unittest.TestCase):
     def test_default_interval(self):
         self.assertEqual(self._load("")["refresh_minutes"], 720)
 
-    def test_default_disabled_channels(self):
+    def test_default_disabled(self):
         text = "\n".join(
             line for line in self._base.splitlines()
             if not line.startswith("disable_channels =")

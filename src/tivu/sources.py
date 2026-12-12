@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from .domain import HTTP_SCHEMES, ChannelState
 
 _GZIP_MAGIC = b"\x1f\x8b"
+_M3U_ENTRY_PREFIX = "#EXTINF:"
 _XMLTV_FORMAT = "%Y%m%d%H%M%S"
 _XMLTV_OFFSET_FORMAT = _XMLTV_FORMAT + " %z"
 _YEAR_DIGITS = 4
@@ -75,7 +76,7 @@ def parse_channels(text, disabled=()):
     for line in text.splitlines():
         line = line.strip()
 
-        if line.startswith("#EXTINF:"):
+        if line.startswith(_M3U_ENTRY_PREFIX):
             attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', line))
             name = line.rsplit(",", 1)[-1].strip()
             pending = {
