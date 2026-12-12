@@ -1,32 +1,19 @@
-"""OpenAI Responses API driver with ChatGPT authentication."""
+"""Structured LLM tasks with ordered endpoint fallback."""
 
 import json
-import re
-import urllib.error
-import urllib.request
-from http import HTTPStatus
+import logging
+from enum import Enum
 
-from .chatgpt import ChatGPTSession
+from .domain import LlmDriverType
+from .llm_errors import LlmUnavailable
+from .openai_compatible_driver import OpenAICompatibleDriver
+from .openai_driver import OpenAIDriver
 
-_RESPONSES_URL = "https://api.openai.com/v1/responses"
-_JSON_TYPE = "application/json"
-_POST_METHOD = "POST"
-_SSE_DATA_PREFIX = "data:"
-_COMPLETED_EVENT = "response.completed"
-_FAILED_EVENTS = {"response.failed", "response.incomplete", "error"}
-_MAX_ERROR_BYTES = 8192
-_MAX_ERROR_DETAIL_CHARS = 600
+_LOG = logging.getLogger(__name__)
+_BYTES_PER_TOKEN = 3
+_TOKEN_OVERHEAD = 128
+
 MAX_GENRES = 20
-_LIMIT_HINTS = {
-    "rate_limit_exceeded": "rate limit reached; retry later or reduce the guide size",
-    "subscription_sharing_usage_limit_exceeded": (
-        "ChatGPT usage limit reached; manage usage at https://chatgpt.com/settings/usage"
-    ),
-    "subscription_sharing_usage_unavailable": "ChatGPT usage is temporarily unavailable; retry later",
-    "subscription_sharing_user_not_eligible": "This ChatGPT account cannot authorize plan use",
-    "subscription_sharing_unsupported_capability": "This request uses an unsupported ChatGPT capability",
-    "subscription_sharing_invalid_user": "ChatGPT identity was rejected; check --chatgpt-status",
-}
 _RULES = (
     "Curate a personalized TV watchlist from candidate broadcasts for the coming days.\n"
     "Rank programmes by how closely their title, subtitle, year, genres and description "
@@ -59,98 +46,136 @@ _GENRE_RULES = (
 )
 
 
-def _safe_detail(value, key):
-    if not isinstance(value, str):
-        return ""
-
-    # Redact before truncating so partial keys cannot reach the terminal.
-    value = value.replace(key, "[redacted]")
-    value = re.sub(r"\bsk-[\w-]+", "[redacted]", value)
-    value = re.sub(r"\bBearer\s+\S+", "Bearer [redacted]", value, flags=re.IGNORECASE)
-    value = "".join(char if char.isprintable() else " " for char in value)
-    return " ".join(value.split())[:_MAX_ERROR_DETAIL_CHARS]
+class _SelectionStage(Enum):
+    SELECT = "select"
+    RANK = "rank"
 
 
-def _http_error(error, key):
-    message = f"LLM request failed (HTTP {error.code})"
-
-    # Parse only the error field; never dump the response body.
-    hint = (
-        "check ChatGPT plan/app limits at https://chatgpt.com/settings/usage"
-        if error.code == HTTPStatus.TOO_MANY_REQUESTS else "check ChatGPT sign-in and permissions"
-    )
-
-    try:
-        body = json.loads(error.read(_MAX_ERROR_BYTES))
-        details = body.get("error", body.get("detail", ""))
-    except (ValueError, KeyError, TypeError, AttributeError, OSError):
-        details = {}
-
-    code = None
-    detail = details
-
-    if isinstance(details, dict):
-        code = details.get("code") or details.get("type")
-        detail = details.get("message")
-
-    if isinstance(code, str):
-        hint = _LIMIT_HINTS.get(code, hint)
-
-    detail = _safe_detail(detail, key)
-    suffix = f": {detail}" if detail else ""
-    return f"{message}; {hint}{suffix}"
-
-
-def _stream_response(response, token):
-    parts = []
-
-    for line in response:
-        line = line.decode("utf-8").rstrip("\r\n")
-
-        if line.startswith(_SSE_DATA_PREFIX):
-            parts.append(line[len(_SSE_DATA_PREFIX):].lstrip())
-            continue
-
-        if line or not parts:
-            continue
-
-        event = json.loads("\n".join(parts))
-        parts.clear()
-        kind = event.get("type")
-
-        if kind == _COMPLETED_EVENT:
-            return event["response"]
-
-        if kind in _FAILED_EVENTS:
-            details = event.get("response", {}).get("error") or event
-            code = details.get("code")
-            hint = "ChatGPT inference did not complete"
-
-            if isinstance(code, str):
-                hint = _LIMIT_HINTS.get(code, hint)
-
-            detail = _safe_detail(details.get("message"), token)
-            raise RuntimeError(f"{hint}: {detail}" if detail else hint)
-
-    raise RuntimeError("ChatGPT stream ended without completed inference")
+def _input_tokens(payload):
+    # Estimate without a provider tokenizer; leave room for protocol overhead.
+    size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    return (size + _BYTES_PER_TOKEN - 1) // _BYTES_PER_TOKEN + _TOKEN_OVERHEAD
 
 
 class LlmDriver:
     def __init__(self, settings, session=None):
         self._settings = settings
-        self._session = session if session is not None else ChatGPTSession()
+        self._session = session
+        self._endpoints = settings["endpoints"]
 
     def available(self):
-        return self._session.available()
+        return any(self._available(endpoint) for endpoint in self._endpoints)
+
+    def _available(self, endpoint):
+        return self._driver(endpoint).available()
+
+    def _driver(self, settings):
+        if settings["driver"] == LlmDriverType.OPENAI:
+            return OpenAIDriver(settings, self._session)
+
+        return OpenAICompatibleDriver(settings)
 
     def select(self, guide, interests, limit):
-        payload = {
-            "model": self._settings["model"],
-            "reasoning": {"effort": self._settings["reasoning_effort"]},
-            "store": False,
-            "stream": True,
-            "input": [
-                {"role": "developer", "content": _RULES},
+        return self._run(lambda settings: self._select(guide, interests, limit, settings))
+
+    def _select(self, guide, interests, limit, settings, stage=_SelectionStage.SELECT):
+        payload = self._selection_payload(guide, interests, limit)
+        budget = settings.get("max_input_tokens")
+
+        if budget is None:
+            return self._selection(payload, settings)
+
+        header, *rows = guide.splitlines()
+
+        if _input_tokens(payload) <= budget:
+            return self._batch_ids(payload, rows, limit, settings, stage)
+
+        groups = self._split_guide(header, rows, interests, limit, budget)
+        _LOG.info("LLM driver=%s batches=%d programmes=%d", settings["driver"], len(groups), len(rows))
+        candidates = []
+
+        # Keep original IDs and metadata through every ranking round.
+        for index, group in enumerate(groups, start=1):
+            _LOG.info("LLM driver=%s batch=%d/%d", settings["driver"], index, len(groups))
+            payload = self._selection_payload("\n".join([header, *group]), interests, limit)
+            identifiers = self._batch_ids(payload, group, limit, settings, stage)
+            by_id = {json.loads(row)[0]: row for row in group}
+            candidates.extend(by_id[identifier] for identifier in identifiers)
+
+        if not candidates:
+            return []
+
+        if len(candidates) >= len(rows):
+            _LOG.warning("LLM ranking cannot reduce candidates; keeping the first %d", limit)
+            return [json.loads(row)[0] for row in candidates[:limit]]
+
+        # Rank across batches too, so ordering and series exclusions are global.
+        return self._select(
+            "\n".join([header, *candidates]), interests, limit, settings, _SelectionStage.RANK,
+        )
+
+    def _split_guide(self, header, rows, interests, limit, budget):
+        groups = []
+        current = []
+
+        for row in rows:
+            guide = "\n".join([header, *current, row])
+
+            if _input_tokens(self._selection_payload(guide, interests, limit)) <= budget:
+                current.append(row)
+                continue
+
+            if current:
+                groups.append(current)
+                current = []
+
+            guide = "\n".join([header, row])
+
+            if _input_tokens(self._selection_payload(guide, interests, limit)) > budget:
+                raise RuntimeError("LLM programme or preferences exceed max_input_tokens")
+
+            current.append(row)
+
+        if current:
+            groups.append(current)
+
+        if not groups:
+            raise RuntimeError("LLM instructions exceed max_input_tokens")
+
+        return groups
+
+    def _batch_ids(self, payload, rows, limit, settings, stage):
+        identifiers = self._selection(payload, settings)
+        allowed = {json.loads(row)[0] for row in rows}
+
+        # Salvage valid suggestions in model order before enforcing the limit.
+        valid = list(dict.fromkeys(
+            identifier for identifier in identifiers
+            if type(identifier) is int and identifier in allowed
+        ))[:limit]
+
+        if len(valid) != len(identifiers):
+            _LOG.warning("LLM discarded %d batch IDs", len(identifiers) - len(valid))
+
+        # Bad reranking must not erase validated candidates; an explicit [] still does.
+        if identifiers and not valid and stage == _SelectionStage.RANK:
+            _LOG.warning("LLM ranking returned no valid IDs; keeping existing candidates")
+            return [json.loads(row)[0] for row in rows[:limit]]
+
+        return valid
+
+    def _selection(self, payload, settings):
+        result = self._send(payload, settings)
+
+        if not isinstance(result, dict) or not isinstance(result.get("ids"), list):
+            raise RuntimeError("LLM returned no valid selection")
+
+        return result["ids"]
+
+    def _selection_payload(self, guide, interests, limit):
+        return {
+            "messages": [
+                {"role": "system", "content": _RULES},
                 {
                     "role": "user",
                     "content": (
@@ -160,7 +185,7 @@ class LlmDriver:
                     ),
                 },
             ],
-            "text": {"format": {
+            "output": {
                 "type": "json_schema", "name": "programme_selection", "strict": True,
                 "schema": {
                     "type": "object",
@@ -169,9 +194,8 @@ class LlmDriver:
                     }},
                     "required": ["ids"], "additionalProperties": False,
                 },
-            }},
+            },
         }
-        return self._ids(self._request(payload))
 
     def normalize(self, categories):
         # Explicit keys require coverage of every source label in structured output.
@@ -187,69 +211,43 @@ class LlmDriver:
             "additionalProperties": False,
         }
         payload = {
-            "model": self._settings["model"],
-            "reasoning": {"effort": self._settings["reasoning_effort"]},
-            "store": False,
-            "stream": True,
-            "input": [
-                {"role": "developer", "content": _GENRE_RULES},
+            "messages": [
+                {"role": "system", "content": _GENRE_RULES},
                 {"role": "user", "content": json.dumps(categories, ensure_ascii=False)},
             ],
-            "text": {"format": {
+            "output": {
                 "type": "json_schema", "name": "category_mapping", "strict": True,
                 "schema": schema,
-            }},
+            },
         }
-        return self._result(self._request(payload))
+        return self._run(lambda settings: self._send(payload, settings))
 
-    def _request(self, payload):
-        key = self._session.token()
-        request = urllib.request.Request(
-            _RESPONSES_URL,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": _JSON_TYPE},
-            method=_POST_METHOD,
-        )
-        # Do not forward credentials if the endpoint redirects.
-        request.add_unredirected_header("Authorization", f"Bearer {key}")
+    def _run(self, operation):
+        failure = "No configured LLM is available; configure an endpoint or use --chatgpt-login"
 
-        try:
-            with urllib.request.urlopen(
-                request, timeout=self._settings["timeout_seconds"],
-            ) as response:
-                data = _stream_response(response, key)
-        except urllib.error.HTTPError as error:
-            with error:
-                message = _http_error(error, key)
+        # Try actual inference, not a health probe that may miss model failures.
+        for index, endpoint in enumerate(self._endpoints, start=1):
+            label = f"{index}:{endpoint['driver']}"
 
-            raise RuntimeError(message) from None
-        except (OSError, urllib.error.URLError):
-            raise RuntimeError("LLM connection failed or timed out") from None
-        except (ValueError, UnicodeError, KeyError, TypeError, AttributeError):
-            raise RuntimeError("LLM returned invalid JSON") from None
+            if not self._available(endpoint):
+                _LOG.warning("LLM endpoint unavailable: %s; check credentials", label)
+                continue
 
-        return data
+            settings = {**self._settings, **endpoint}
+            _LOG.info("LLM endpoint=%s model=%s", label, settings["model"])
 
-    def _ids(self, data):
-        result = self._result(data)
+            try:
+                return operation(settings)
+            except LlmUnavailable as error:
+                failure = str(error)
+                _LOG.warning("LLM endpoint unavailable: %s; %s", label, failure)
 
-        if not isinstance(result, dict) or not isinstance(result.get("ids"), list):
-            raise RuntimeError("LLM returned no valid selection")
+        raise RuntimeError(failure)
 
-        return result["ids"]
+    def _send(self, payload, settings):
+        budget = settings.get("max_input_tokens")
 
-    def _result(self, data):
-        if not isinstance(data, dict) or data.get("status") != "completed":
-            raise RuntimeError("LLM response did not complete")
+        if budget is not None and _input_tokens(payload) > budget:
+            raise RuntimeError("LLM request exceeds max_input_tokens")
 
-        try:
-            text = "".join(
-                part["text"]
-                for item in data["output"] if item.get("type") == "message"
-                for part in item["content"] if part.get("type") == "output_text"
-            )
-            result = json.loads(text)
-        except (KeyError, TypeError, AttributeError, ValueError):
-            raise RuntimeError("LLM returned no valid selection") from None
-
-        return result
+        return self._driver(settings).generate(payload["messages"], payload["output"])

@@ -9,49 +9,41 @@ const PROGRAMME = Object.freeze({
   id: 1, title: "Test", url: "https://example.com/live", start: 1000, end: 2000
 });
 
-test("guide refresh ends the Stats box", () => {
-  const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
-  const stats = html.slice(html.indexOf('id="panel-stats"'), html.indexOf('id="panel-channels"'));
+test("service sends API commands with their payloads", async context => {
+  const result = {ok: true, programmes: [PROGRAMME]};
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    requests.push([path, options.method, options.headers["Content-Type"], JSON.parse(options.body)]);
+    return {ok: true, json: async () => result};
+  });
+  const service = new RecorderService();
+  const name = "Recorded programme.ts";
+  const channel = "Channel One";
+  const query = "Classic films\nDocumentaries";
+  const commands = [
+    ["resetGuide", [], "/api/reset", {}],
+    ["refreshSources", [], "/api/refresh", {}],
+    ["schedule", [PROGRAMME], "/api/recordings", PROGRAMME],
+    ["deleteSeries", [1], "/api/series/1/delete", {}],
+    ["cancel", [1], "/api/recordings/1/cancel", {}],
+    ["saveAiQuery", [query], "/api/ai/query", {query}],
+    ["runAi", [], "/api/ai/run", {}],
+    ["discoverAi", [query], "/api/ai/discover", {query}],
+    ["play", [name], "/api/play", {name}],
+    ["playLive", [channel], "/api/live", {channel}],
+    ["setChannelState", [channel, ChannelState.DISABLED], "/api/channels/state",
+      {channel, state: ChannelState.DISABLED}],
+    ["deleteFile", [name], "/api/files/delete", {name}],
+    ...Object.values(RecordingGroup).map(group =>
+      ["clearRecordings", [group], "/api/recordings/clear", {group}])
+  ];
 
-  assert.match(stats, /id="storage-usage"[\s\S]*<p><strong>Version<\/strong> · <span id="stats-version"><\/span><\/p>\s*<button id="refresh-guide"[^>]*>Refresh guide<\/button>\s*<button id="reset-guide"[^>]*>Reset guide<\/button>\s*<\/section>/);
-  assert.equal((html.match(/id="refresh-guide"/g) || []).length, 1);
-});
-
-test("result boxes scroll independently of forms and headings", () => {
-  const html = readFileSync(new URL("../src/tivu/web/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../src/tivu/web/style.css", import.meta.url), "utf8");
-
-  for (const id of ["ai-scheduled", "ai-guide-results", "active", "sources",
-    "live-channels", "disabled-channels", "history"]) {
-    assert.match(html, new RegExp(
-      `<div id="${id}" class="results-scroll" role="region" tabindex="0"\\s+aria-label="[^"]+"></div>`
-    ));
+  // Check routing once per command; workflow tests below cover side effects.
+  for (const [method, args, path, payload] of commands) {
+    requests.length = 0;
+    assert.deepEqual(await service[method](...args), result, method);
+    assert.deepEqual(requests, [[path, "POST", JSON_TYPE, payload]], method);
   }
-
-  assert.match(html, /<pre id="configuration" class="results-scroll" role="region" tabindex="0"\s+aria-label="[^"]+"><\/pre>/);
-  assert.match(html, /<div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">\s*<div id="scheduled"><\/div>\s*<div id="series"><\/div>\s*<\/div>/);
-  assert.match(html, /<div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"><\/div>/);
-  assert.match(css, /--results-height:\s*80vh;/);
-  assert.match(css, /\.results-scroll\s*\{[^}]*max-height:\s*var\(--results-height\);[^}]*overflow-y:\s*auto;/);
-});
-
-test("Stats source text does not add nested paragraph spacing", () => {
-  const css = readFileSync(new URL("../src/tivu/web/style.css", import.meta.url), "utf8");
-
-  assert.match(css, /#sources p\s*\{\s*margin:\s*0;\s*\}/);
-});
-
-test("service resets the database through the API", async context => {
-  const fetch = context.mock.method(globalThis, "fetch", async () => ({
-    ok: true, json: async () => ({ok: true})
-  }));
-
-  await new RecorderService().resetGuide();
-
-  const [path, options] = fetch.mock.calls[0].arguments;
-  assert.equal(path, "/api/reset");
-  assert.equal(options.method, "POST");
-  assert.equal(options.body, "{}");
 });
 
 test("API reads state", async context => {
@@ -64,16 +56,6 @@ test("API reads state", async context => {
 
   assert.deepEqual(await new RecorderAPI().state(), state);
   assert.equal(fetch.mock.callCount(), 1);
-});
-
-test("service refreshes sources through the API", async context => {
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/refresh");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body), {});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  assert.deepEqual(await new RecorderService().refreshSources(), {ok: true});
 });
 
 test("API sends JSON and reports errors", async context => {
@@ -117,31 +99,6 @@ test("service schedules all episodes on the selected channel", async () => {
   });
 });
 
-test("service deletes a recurring rule through the API", async context => {
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/series/1/delete");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body), {});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  assert.deepEqual(await new RecorderService().deleteSeries(1), {ok: true});
-});
-
-test("service clears each recording group through the API", async context => {
-  let selected;
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/recordings/clear");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body), {group: selected});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-
-  for (const group of Object.values(RecordingGroup)) {
-    selected = group;
-    assert.deepEqual(await new RecorderService().clearRecordings(group), {ok: true});
-  }
-});
-
 test("service recognizes pending programmes", () => {
   const service = new RecorderService({});
   const scheduled = {...PROGRAMME, status: Status.SCHEDULED};
@@ -161,32 +118,6 @@ test("scheduled list includes only one-off recordings", () => {
   assert.equal(service.isSingleScheduled({...scheduled, status: "completed"}), false);
 });
 
-test("service delegates cancellation", async () => {
-  let cancelled;
-  const service = new RecorderService({
-    cancel: async id => {
-      cancelled = id;
-    }
-  });
-  await service.cancel(PROGRAMME.id);
-  assert.equal(cancelled, PROGRAMME.id);
-});
-
-test("service saves the AI query and runs scheduling through the API", async context => {
-  const requests = [];
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    requests.push([path, options.method, JSON.parse(options.body)]);
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  const service = new RecorderService();
-  await service.saveAiQuery("Classic films\nDocumentaries");
-  await service.runAi();
-  assert.deepEqual(requests, [
-    ["/api/ai/query", "POST", {query: "Classic films\nDocumentaries"}],
-    ["/api/ai/run", "POST", {}]
-  ]);
-});
-
 test("AI schedules appear only in their own scheduled group", () => {
   const service = new RecorderService({});
   const row = {...PROGRAMME, status: Status.SCHEDULED, origin: RecordingOrigin.AI};
@@ -195,53 +126,6 @@ test("AI schedules appear only in their own scheduled group", () => {
   assert.equal(service.isAiScheduled({...row, origin: RecordingOrigin.MANUAL}), false);
   assert.equal(service.isAiScheduled({...row, status: Status.RECORDING}), false);
   assert.equal(service.isAiScheduled({...row, status: "cancelled"}), false);
-});
-
-test("service discovers programmes without saving or scheduling", async context => {
-  const requests = [];
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    requests.push([path, options.method, JSON.parse(options.body)]);
-    return {ok: true, json: async () => ({programmes: [PROGRAMME]})};
-  });
-  assert.deepEqual(await new RecorderService().discoverAi("Space"), {programmes: [PROGRAMME]});
-  assert.deepEqual(requests, [["/api/ai/discover", "POST", {query: "Space"}]]);
-});
-
-test("service plays a file through the API", async context => {
-  const name = "Recorded programme.ts";
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/play");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body), {name});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-
-  assert.deepEqual(await new RecorderService().play(name), {ok: true});
-});
-
-test("service plays a live channel through the API", async context => {
-  const channel = "Channel One";
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/live");
-    assert.equal(options.method, "POST");
-    assert.equal(options.headers["Content-Type"], JSON_TYPE);
-    assert.deepEqual(JSON.parse(options.body), {channel});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  assert.deepEqual(await new RecorderService().playLive(channel), {ok: true});
-});
-
-test("service changes channel state through the API", async context => {
-  const channel = "Channel One";
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/channels/state");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body), {channel, state: ChannelState.DISABLED});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  assert.deepEqual(
-    await new RecorderService().setChannelState(channel, ChannelState.DISABLED), {ok: true}
-  );
 });
 
 test("live channels show current and upcoming programmes and keep every channel", () => {
@@ -281,18 +165,6 @@ test("upcoming programmes include the one-hour boundary and sort by start", () =
   assert.deepEqual(rows[0].upcoming, [next, boundary]);
   assert.deepEqual(service.filterChannels(rows, "", "Film"), rows);
   assert.deepEqual(service.filterChannels(rows, "", "Sport"), []);
-});
-
-test("service deletes a file through the API", async context => {
-  const name = "Recorded programme.ts";
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/files/delete");
-    assert.equal(options.method, "POST");
-    assert.equal(options.headers["Content-Type"], JSON_TYPE);
-    assert.deepEqual(JSON.parse(options.body), {name});
-    return {ok: true, json: async () => ({ok: true})};
-  });
-  assert.deepEqual(await new RecorderService().deleteFile(name), {ok: true});
 });
 
 test("service deletes all files except active recordings", async () => {
@@ -403,7 +275,7 @@ async function dashboard(context) {
   context.mock.method(Date, "now", () => now * millisecondsPerSecond);
   let poll;
   const configText = '# Keep comments\n[storage]\nrecordings_directory = "recordings"\n' +
-    '[llm-openai]\nmodel = "<test>&"\n';
+    '[llm]\n[[llm.endpoints]]\ndriver = "openai"\nmodel = "<test>&"\n';
   const state = {
     channels: [
       {name: "Logo channel", url: PROGRAMME.url, icon: 'https://example.com/logo.png?a=1&b="2"'},

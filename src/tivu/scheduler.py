@@ -5,7 +5,7 @@ import time
 
 from .domain import Status
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 _SCHEDULER_POLL_SECONDS = 0.5
 _SHUTDOWN_POLL_SECONDS = 0.1
 _RETRY_DELAY_SECONDS = 5

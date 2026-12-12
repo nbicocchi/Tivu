@@ -24,7 +24,7 @@ from .scheduler import Scheduler
 from .source_driver import SourceReader
 from .storage import Store
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 
 
 class Recorder:
@@ -225,14 +225,3 @@ class Recorder:
                 "end": self._config["recording"]["end_padding_seconds"],
             },
         }
-
-
-def main():
-    # Preserve the module entry point without importing transport into the service.
-    from .runtime import main as run
-
-    run()
-
-
-if __name__ == "__main__":
-    main()

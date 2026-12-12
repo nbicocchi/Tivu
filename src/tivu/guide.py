@@ -8,7 +8,7 @@ from .genres import GenreNormalizer
 from .recommendations import Recommender
 from .sources import parse_channels, parse_epg
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 _SOURCE_POLL_SECONDS = 1
 
 

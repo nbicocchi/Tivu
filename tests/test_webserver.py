@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from tivu.webserver import handler_for, make_server
 
@@ -16,7 +16,7 @@ _REQUEST_TIMEOUT = 5
 _JSON_TYPE = "application/json"
 
 
-class HealthTests(unittest.TestCase):
+class WebserverTests(unittest.TestCase):
     @unittest.skipUnless(socket.has_ipv6, "IPv6 unavailable")
     def test_ipv6_server(self):
         with make_server({"host": "::1", "port": 0}, Mock()) as server:
@@ -51,18 +51,20 @@ class HealthTests(unittest.TestCase):
 
         self.assertEqual(self._recorder.mock_calls, [])
 
-    def test_view_resource(self):
-        with urllib.request.urlopen(
-            self._base + "/view.js", timeout=_REQUEST_TIMEOUT,
-        ) as response:
-            self.assertEqual(response.status, HTTPStatus.OK)
-            self.assertIn(b"export function createView", response.read())
+    def test_static_resources(self):
+        for path in ("/", "/app.js", "/api.js", "/service.js", "/view.js", "/theme.js",
+                     "/style.css", "/icon.svg"):
+            with self.subTest(path=path), urllib.request.urlopen(
+                self._base + path, timeout=_REQUEST_TIMEOUT,
+            ) as response:
+                self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertTrue(response.read())
 
         self.assertEqual(self._recorder.mock_calls, [])
 
     def test_access_log_is_debug(self):
         with (
-            self.assertLogs("tv-recorder", level="DEBUG") as logs,
+            self.assertLogs("tivu", level="DEBUG") as logs,
             urllib.request.urlopen(self._base + "/health", timeout=_REQUEST_TIMEOUT) as response,
         ):
             response.read()
@@ -70,7 +72,7 @@ class HealthTests(unittest.TestCase):
         self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
 
     def test_missing_route_is_debug(self):
-        with self.assertLogs("tv-recorder", level="DEBUG") as logs:
+        with self.assertLogs("tivu", level="DEBUG") as logs:
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(self._base + "/missing", timeout=_REQUEST_TIMEOUT)
 
@@ -82,7 +84,7 @@ class HealthTests(unittest.TestCase):
     def test_http_error_is_warning(self):
         request = urllib.request.Request(self._base + "/health", method="DELETE")
 
-        with self.assertLogs("tv-recorder", level="WARNING") as logs:
+        with self.assertLogs("tivu", level="WARNING") as logs:
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
 
@@ -115,52 +117,76 @@ class HealthTests(unittest.TestCase):
         self._recorder.save_ai_query.assert_not_called()
         self._recorder.run_ai.assert_not_called()
 
-    def test_refresh_sources(self):
+    def test_command_routes(self):
+        channel = {"channel": "Cinema", "state": "disabled"}
+        video = {"name": "video.ts"}
+        query = {"query": "Films"}
+        group = {"group": "ai-scheduled"}
+        commands = (
+            ("/api/refresh", "refresh_sources", {}, ()),
+            ("/api/refresh?source=dashboard", "refresh_sources", {}, ()),
+            ("/api/reset", "reset_guide", {}, ()),
+            ("/api/ai/query", "save_ai_query", query, (query,)),
+            ("/api/ai/run", "run_ai", {}, ()),
+            ("/api/play", "play", video, (video,)),
+            ("/api/live", "play_live", channel, (channel,)),
+            ("/api/channels/state", "set_channel_state", channel, (channel,)),
+            ("/api/files/delete", "delete_file", video, (video,)),
+            ("/api/series/7/delete", "delete_series", {}, (7,)),
+            ("/api/recordings/7/cancel", "cancel", {}, (7,)),
+            ("/api/recordings/clear", "clear_recordings", group, (group,)),
+        )
+
+        # Test route contracts here; recorder tests cover their domain effects.
+        for path, method, payload, args in commands:
+            self._recorder.reset_mock()
+            request = urllib.request.Request(
+                self._base + path, data=json.dumps(payload).encode(),
+                headers={"Content-Type": _JSON_TYPE}, method="POST",
+            )
+
+            with self.subTest(path=path), urllib.request.urlopen(
+                request, timeout=_REQUEST_TIMEOUT,
+            ) as response:
+                self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertEqual(json.load(response), {"ok": True})
+                self.assertEqual(self._recorder.mock_calls, [getattr(call, method)(*args)])
+
+    def test_application_errors(self):
+        cases = (
+            (ValueError, HTTPStatus.BAD_REQUEST),
+            (TypeError, HTTPStatus.BAD_REQUEST),
+            (FileNotFoundError, HTTPStatus.BAD_REQUEST),
+            (PermissionError, HTTPStatus.FORBIDDEN),
+            (RuntimeError, HTTPStatus.SERVICE_UNAVAILABLE),
+        )
         request = urllib.request.Request(
-            self._base + "/api/refresh", data=b"{}",
+            self._base + "/api/play", data=b'{"name":"video.ts"}',
             headers={"Content-Type": _JSON_TYPE}, method="POST",
         )
 
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
-            self.assertEqual(response.status, HTTPStatus.OK)
-            self.assertEqual(json.load(response), {"ok": True})
+        for failure, status in cases:
+            self._recorder.play.side_effect = failure("Unavailable")
 
-        self._recorder.refresh_sources.assert_called_once_with()
+            with self.subTest(failure=failure), self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
 
-    def test_reset_guide(self):
-        request = urllib.request.Request(
-            self._base + "/api/reset", data=b"{}",
-            headers={"Content-Type": _JSON_TYPE}, method="POST",
-        )
-
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
-            self.assertEqual(response.status, HTTPStatus.OK)
-            self.assertEqual(json.load(response), {"ok": True})
-
-        self._recorder.reset_guide.assert_called_once_with()
-
-    def test_refresh_query_string(self):
-        request = urllib.request.Request(
-            self._base + "/api/refresh?source=dashboard", data=b"{}",
-            headers={"Content-Type": _JSON_TYPE}, method="POST",
-        )
-
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
-            self.assertEqual(response.status, HTTPStatus.OK)
-
-        self._recorder.refresh_sources.assert_called_once_with()
+            with error.exception as response:
+                self.assertEqual(response.status, status)
+                self.assertEqual(json.load(response), {"error": "Unavailable"})
 
     def test_invalid_origin(self):
-        request = urllib.request.Request(
-            self._base + "/api/refresh", data=b"{}",
-            headers={"Content-Type": _JSON_TYPE, "Origin": "http://["},
-        )
+        for origin in ("http://[", "https://untrusted.example"):
+            request = urllib.request.Request(
+                self._base + "/api/refresh", data=b"{}",
+                headers={"Content-Type": _JSON_TYPE, "Origin": origin},
+            )
 
-        with self.assertRaises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+            with self.subTest(origin=origin), self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
 
-        with error.exception as response:
-            self.assertEqual(response.status, HTTPStatus.FORBIDDEN)
+            with error.exception as response:
+                self.assertEqual(response.status, HTTPStatus.FORBIDDEN)
 
         self._recorder.refresh_sources.assert_not_called()
 

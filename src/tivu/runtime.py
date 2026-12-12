@@ -14,7 +14,7 @@ from .instance_lock import InstanceLock
 from .recorder import Recorder
 from .webserver import make_server
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 
 
 def _serve(config, desktop=None, refresh=RefreshMode.DELAYED):

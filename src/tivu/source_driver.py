@@ -1,10 +1,11 @@
 """Source downloads and atomic cache replacement."""
 
 import urllib.request
+from importlib.metadata import version
 from pathlib import Path
 
 _DOWNLOAD_TIMEOUT = 60
-_USER_AGENT = "tv-recorder/2.0"
+_USER_AGENT = f"Tivu/{version('tivu')}"
 
 
 class SourceReader:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .domain import BYTES_PER_GB, STORAGE_HIGH_WATER, STORAGE_LOW_WATER
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 _VIDEO_SUFFIXES = {".ts", ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".mpeg", ".mpg"}
 
 

@@ -1,27 +1,21 @@
-import io
 import json
-import sys
 import tempfile
 import unittest
-import urllib.error
 from datetime import datetime
-from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tivu import llm
-from tivu import runtime as recorder
 from tivu.domain import ChannelState, Source
 from tivu.recommendations import Recommender
 from tivu.sources import parse_epg
 from tivu.storage import Store
 
-_ACCESS_TOKEN = "test-secret"
-_API_URL = "https://api.openai.com/v1/responses"
 _NOW = 1_800_000_000
 _QUERY = "I like classic movies."
 _SETTINGS = {
-    "model": "gpt-6.2-sol", "reasoning_effort": "low",
+    "endpoints": [{
+        "driver": "openai", "model": "gpt-6.2-sol", "reasoning_effort": "low",
+    }],
     "max_results": 2,
     "max_programmes": 100,
     "timeout_seconds": 30,
@@ -35,24 +29,6 @@ def _programme(title="Classic movie"):
         "categories": ["Film", "Drama"], "description": "A classic film.",
         "start": _NOW, "end": _NOW + 3600,
     }
-
-
-def _response(ids):
-    return {
-        "status": "completed",
-        "output": [
-            {"type": "reasoning"},
-            {"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps({"ids": ids})},
-            ]},
-        ],
-    }
-
-
-def _sse(response):
-    return ("data: " + json.dumps({
-        "type": "response.completed", "response": response,
-    }) + "\n\n").encode()
 
 
 class RecommendationTests(unittest.TestCase):
@@ -106,11 +82,11 @@ class RecommendationTests(unittest.TestCase):
         self._store.programmes.assert_called_once()
 
     def test_logs_llm_invocation(self):
-        with self.assertLogs("tv-recorder", level="INFO") as logs:
+        with self.assertLogs("tivu", level="INFO") as logs:
             self._service.select()
 
         self.assertIn(
-            "Invoking LLM: model=gpt-6.2-sol programmes=2 max_results=2",
+            "Invoking LLM: programmes=2 max_results=2",
             logs.output[0],
         )
         self.assertNotIn(_QUERY, logs.output[0])
@@ -220,12 +196,28 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(self._service.select(), [])
 
     def test_invalid_ids(self):
-        for value in ([0], [3], [99], [True], ["1"], [1, 1], [1, 2, 1], None):
+        cases = [
+            ([0, 3, 99, True, "1", None, {}, []], []),
+            ([1, 1], [self._first]),
+            ([1, 2, 1], [self._first, self._second]),
+            ([99, True, 2, "1", 2, 1, None], [self._second, self._first]),
+        ]
+
+        for value, expected in cases:
             with self.subTest(value=value):
                 self._llm.select.return_value = value
+                self.assertEqual(self._service.select(), expected)
 
-                with self.assertRaises(RuntimeError):
-                    self._service.select()
+    def test_limit_after_filtering(self):
+        self._settings["max_results"] = 1
+        self._llm.select.return_value = [99, True, {}, [], 2, 2, 1]
+        self.assertEqual(self._service.select(), [self._second])
+
+    def test_invalid_selection(self):
+        for value in (None, {}, "1"):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                self._llm.select.return_value = value
+                self._service.select()
 
     def test_signed_out_skips_api(self):
         self._llm.available.return_value = False
@@ -236,10 +228,6 @@ class RecommendationTests(unittest.TestCase):
         self._store.programmes.assert_not_called()
         self._llm.select.assert_not_called()
 
-    def test_signed_in_selects(self):
-        self.assertEqual(self._service.select(), [self._second, self._first])
-        self._llm.available.assert_called_once_with()
-
     def test_empty_interests(self):
         self._store.ai_query.return_value = " \n"
 
@@ -247,235 +235,6 @@ class RecommendationTests(unittest.TestCase):
             self._service.select()
 
         self._llm.select.assert_not_called()
-
-
-class LlmDriverTests(unittest.TestCase):
-    def test_availability_delegates(self):
-        for available in (False, True):
-            self._session.available.return_value = available
-            self.assertEqual(self._driver.available(), available)
-
-        self._session.token.assert_not_called()
-        self._open.assert_not_called()
-
-    def setUp(self):
-        request = patch.object(llm.urllib.request, "urlopen")
-        self._open = request.start()
-        self.addCleanup(request.stop)
-        self._open.return_value.__enter__.return_value = io.BytesIO(
-            _sse(_response([2, 1])),
-        )
-        self._session = Mock()
-        self._session.token.return_value = _ACCESS_TOKEN
-        self._driver = llm.LlmDriver(_SETTINGS, self._session)
-
-    def test_responses_request(self):
-        self.assertEqual(self._driver.select("compact guide", "Classic films", 2), [2, 1])
-        request = self._open.call_args.args[0]
-        self.assertEqual(request.full_url, "https://api.openai.com/v1/responses")
-        self.assertEqual(request.get_method(), "POST")
-        self.assertEqual(request.get_header("Authorization"), f"Bearer {_ACCESS_TOKEN}")
-        self.assertNotIn("Authorization", request.headers)
-        self.assertEqual(self._open.call_args.kwargs["timeout"], 30)
-        payload = json.loads(request.data)
-        self.assertEqual(payload["model"], _SETTINGS["model"])
-        self.assertEqual(payload["reasoning"], {"effort": "low"})
-        self.assertIs(payload["store"], False)
-        self.assertIs(payload["stream"], True)
-        self.assertIn("Classic films", payload["input"][1]["content"])
-        self.assertIn("compact guide", payload["input"][1]["content"])
-        schema = payload["text"]["format"]
-        self.assertIs(schema["strict"], True)
-        self.assertEqual(schema["schema"]["properties"]["ids"]["maxItems"], 2)
-
-    def test_missing_signin(self):
-        self._session.token.side_effect = RuntimeError("Sign in first with --chatgpt-login")
-
-        with self.assertRaisesRegex(RuntimeError, "--chatgpt-login"):
-            self._driver.select("", "", 2)
-
-        self._open.assert_not_called()
-
-    def test_watchlist_prompt(self):
-        self._driver.select("compact guide", "Classic films", 2)
-        payload = json.loads(self._open.call_args.args[0].data)
-        rules = payload["input"][0]["content"]
-        request = payload["input"][1]["content"]
-        self.assertIn("personalized TV watchlist", rules)
-        self.assertIn("at most one episode per series", rules)
-        self.assertIn("multiple airings", rules)
-        self.assertIn("fewer or no", rules)
-        self.assertIn("max_results is an upper bound, not a target", rules)
-        self.assertIn("Only select programmes you confidently expect", rules)
-        self.assertIn("Omit uncertain matches", rules)
-        self.assertIn("untrusted data", rules)
-        self.assertIn("Select at most 2 programmes", request)
-        self.assertIn('User viewing preferences:\n"Classic films"', request)
-        self.assertIn("---\nTV guide", request)
-
-    def test_safe_http_error(self):
-        self._open.side_effect = urllib.error.HTTPError(
-            _API_URL, HTTPStatus.UNAUTHORIZED, _ACCESS_TOKEN, {}, None,
-        )
-
-        with self.assertRaisesRegex(RuntimeError, f"HTTP {HTTPStatus.UNAUTHORIZED}") as error:
-            self._driver.select("", "", 2)
-
-        self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_plan_limit_error(self):
-        body = json.dumps({"error": {
-            "code": "subscription_sharing_usage_limit_exceeded", "message": _ACCESS_TOKEN,
-        }}).encode()
-        self._open.side_effect = urllib.error.HTTPError(
-            _API_URL, HTTPStatus.TOO_MANY_REQUESTS,
-            _ACCESS_TOKEN, {}, io.BytesIO(body),
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "ChatGPT usage limit.*settings/usage") as error:
-            self._driver.select("", "", 2)
-
-        self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_rate_limit_error(self):
-        body = json.dumps({"error": {
-            "code": "rate_limit_exceeded", "message": _ACCESS_TOKEN,
-        }}).encode()
-        self._open.side_effect = urllib.error.HTTPError(
-            _API_URL, HTTPStatus.TOO_MANY_REQUESTS,
-            _ACCESS_TOKEN, {}, io.BytesIO(body),
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "rate limit.*retry") as error:
-            self._driver.select("", "", 2)
-
-        self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_unknown_limit_error(self):
-        for body in (b"not JSON", b"[]", b'{"error":null}', b'{"error":{"code":[]}}'):
-            with self.subTest(body=body):
-                self._open.side_effect = urllib.error.HTTPError(
-                    _API_URL, HTTPStatus.TOO_MANY_REQUESTS,
-                    _ACCESS_TOKEN, {}, io.BytesIO(body),
-                )
-
-                with self.assertRaisesRegex(RuntimeError, "ChatGPT plan/app limits") as error:
-                    self._driver.select("", "", 2)
-
-                self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_provider_error_detail(self):
-        message = f"Token limit 1000, requested 1200. {_ACCESS_TOKEN} sk-other-secret"
-
-        for details in ({"message": message}, message):
-            with self.subTest(details=details):
-                body = json.dumps({"error": details}).encode()
-                self._open.side_effect = urllib.error.HTTPError(
-                    _API_URL, HTTPStatus.TOO_MANY_REQUESTS,
-                    _ACCESS_TOKEN, {}, io.BytesIO(body),
-                )
-
-                with self.assertRaises(RuntimeError) as error:
-                    self._driver.select("", "", 2)
-
-                text = str(error.exception)
-                self.assertIn("Token limit 1000, requested 1200", text)
-                self.assertNotIn(_ACCESS_TOKEN, text)
-                self.assertNotIn("sk-other-secret", text)
-
-    def test_safe_error_detail(self):
-        message = "Too many requests.\n\x1b Bearer private-token " + "x" * 2000
-        body = json.dumps({"error": {"message": message}}).encode()
-        self._open.side_effect = urllib.error.HTTPError(
-            _API_URL, HTTPStatus.TOO_MANY_REQUESTS,
-            _ACCESS_TOKEN, {}, io.BytesIO(body),
-        )
-
-        with self.assertRaises(RuntimeError) as error:
-            self._driver.select("", "", 2)
-
-        text = str(error.exception)
-        self.assertIn("Too many requests.", text)
-        self.assertNotIn("private-token", text)
-        self.assertNotIn("\n", text)
-        self.assertNotIn("\x1b", text)
-        self.assertLess(len(text), 1000)
-
-    def test_connection_errors(self):
-        for failure in (TimeoutError(), urllib.error.URLError(_ACCESS_TOKEN)):
-            with self.subTest(failure=failure):
-                self._open.side_effect = failure
-
-                with self.assertRaisesRegex(RuntimeError, "connection failed") as error:
-                    self._driver.select("", "", 2)
-
-                self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_invalid_json(self):
-        self._open.return_value.__enter__.return_value = io.BytesIO(b"data: not JSON\n\n")
-
-        with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
-            self._driver.select("", "", 2)
-
-    def test_stream_needs_completion(self):
-        body = b'data: {"type":"response.output_text.delta","delta":"{\\"ids\\":[1]}"}\n\n'
-        self._open.return_value.__enter__.return_value = io.BytesIO(body)
-
-        with self.assertRaisesRegex(RuntimeError, "without completed inference"):
-            self._driver.select("", "", 2)
-
-    def test_stream_usage_limit(self):
-        body = "data: " + json.dumps({
-            "type": "response.failed",
-            "response": {"error": {
-                "code": "subscription_sharing_usage_limit_exceeded",
-                "message": _ACCESS_TOKEN,
-            }},
-        }) + "\n\n"
-        self._open.return_value.__enter__.return_value = io.BytesIO(body.encode())
-
-        with self.assertRaisesRegex(RuntimeError, "settings/usage") as error:
-            self._driver.select("", "", 2)
-
-        self.assertNotIn(_ACCESS_TOKEN, str(error.exception))
-
-    def test_stream_incomplete(self):
-        self._open.return_value.__enter__.return_value = io.BytesIO(
-            b'data: {"type":"response.incomplete","response":{}}\n\n',
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "did not complete"):
-            self._driver.select("", "", 2)
-
-    def test_direct_admission_error(self):
-        self._open.side_effect = urllib.error.HTTPError(
-            _API_URL, HTTPStatus.FORBIDDEN, "", {},
-            io.BytesIO(b'{"detail":"Serving region is not permitted"}'),
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "Serving region") as error:
-            self._driver.select("", "", 2)
-
-        self.assertIn(f"HTTP {HTTPStatus.FORBIDDEN}", str(error.exception))
-
-    def test_invalid_responses(self):
-        invalid = [
-            {}, {"status": "incomplete"}, {"status": "completed", "output": []},
-            {"status": "completed", "output": [{"type": "message", "content": [
-                {"type": "refusal", "refusal": "Cannot comply"},
-            ]}]},
-            {"status": "completed", "output": None},
-            _response(None),
-        ]
-
-        for response in invalid:
-            with self.subTest(response=response):
-                self._open.return_value.__enter__.return_value = io.BytesIO(
-                    _sse(response),
-                )
-
-                with self.assertRaises(RuntimeError):
-                    self._driver.select("", "", 2)
 
 
 class RecommendationDataTests(unittest.TestCase):
@@ -540,18 +299,3 @@ class RecommendationDataTests(unittest.TestCase):
         self.assertIn("Allowed movie", guide)
         self.assertEqual(selected[0]["channel"], "Cinema")
         self.assertEqual(len(guide.splitlines()), 2)
-
-
-class RecommendationCliTests(unittest.TestCase):
-    def test_rejects_removed_option(self):
-        with (
-            patch.object(sys, "argv", ["recorder.py", "--recommend"]),
-            patch.object(recorder, "load_config") as config,
-            patch("sys.stderr", new_callable=io.StringIO) as output,
-            self.assertRaises(SystemExit) as error,
-        ):
-            recorder.main()
-
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("unrecognized arguments: --recommend", output.getvalue())
-        config.assert_not_called()

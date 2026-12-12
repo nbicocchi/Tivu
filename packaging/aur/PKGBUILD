@@ -36,7 +36,8 @@ pkgver() {
 
 build() {
   cd "$srcdir/tivu"
-  python -m build --wheel --no-isolation
+  # Build the wheel from the source archive, excluding stale build modules.
+  python -m build --no-isolation
 }
 
 check() {

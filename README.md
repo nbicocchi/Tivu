@@ -27,7 +27,7 @@ schedule a programme or follow a series, and save recordings on your own machine
   systemd startup.
 
 AI is optional. Your library stays local; AI features send queries and programme
-metadata or guide categories to OpenAI.
+metadata or guide categories to your configured model, local or remote.
 
 ## Install
 
@@ -105,11 +105,79 @@ After restarting, use **Refresh guide** in **Stats** or launch with `--refresh`.
 
 ### Enable AI
 
-Sign in using the same Linux account that runs Tivu:
+Use an OpenAI-compatible server, such as LM Studio, by replacing the AI section:
+
+```toml
+[llm]
+max_programmes = 100
+max_results = 10
+timeout_seconds = 120
+
+[[llm.endpoints]]
+driver = "openai-compatible"
+base_url = "http://localhost:1234/v1"
+model = "your-loaded-model"
+max_input_tokens = 20000
+```
+
+The model must support JSON Schema structured output. `max_input_tokens` is an
+optional per-endpoint input budget, for local or remote models. Tivu estimates
+tokens from UTF-8 bytes; leave a margin for tokenizer differences and output.
+For a loaded 32k context, start with a 20k input budget.
+
+Oversized guides are split without dropping programmes. Each batch produces
+candidates, then further requests rank them together under `max_results`.
+Additional ranking rounds may be needed. Unknown IDs, wrong types, duplicates,
+and excess suggestions are discarded in model order, for every driver.
+Blocks with no valid IDs contribute no candidates. Invalid final ranking keeps
+previous candidates; an explicit empty selection remains empty. If ranking
+cannot reduce candidates within budget, Tivu keeps the first `max_results`.
+An oversized single programme, preferences, or category mapping fails explicitly.
+Without a budget, Tivu sends one request.
+
+For a remote service, set its `base_url` and `model`, and add
+`api_key_env = "YOUR_API_KEY_VARIABLE"`. Set that variable in Tivu's environment,
+including its systemd service when applicable. Never put API keys in the TOML:
+the dashboard displays it.
+
+For example, OpenRouter's free-model router (requires a key; quotas apply):
+
+```toml
+[[llm.endpoints]]
+driver = "openai-compatible"
+base_url = "https://openrouter.ai/api/v1"
+model = "openrouter/free"
+api_key_env = "OPENROUTER_API_KEY"
+```
+
+Multiple endpoints can use the same driver. `openai-compatible` handles local
+or remote Chat Completions; `openai` uses ChatGPT authentication and Responses.
+
+Add more `[[llm.endpoints]]` tables in preference order. Tivu falls back after
+connection failures, timeouts, rate limits, or temporary server errors.
+Authentication, configuration, malformed JSON, and missing selection lists
+stop the request.
+Missing credentials skip an endpoint. Only configure remote/paid fallbacks you
+consent to use; they receive the same input. Logs identify each attempted endpoint.
+If a batch fails temporarily, fallback restarts the full task on the next endpoint.
+“Enabled” means credentials/configuration are present, not that inference was probed.
+
+For ChatGPT, add an endpoint:
+
+```toml
+[[llm.endpoints]]
+driver = "openai"
+model = "gpt-6.2-sol"
+reasoning_effort = "low"
+```
+
+Then sign in using the same Linux account that runs Tivu:
 
 ```bash
 tivu --chatgpt-login
 ```
+
+An empty or omitted `llm.endpoints` list disables AI.
 
 ### Start automatically
 

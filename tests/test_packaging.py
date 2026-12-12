@@ -2,6 +2,7 @@ import io
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,9 +67,24 @@ class PackagingTests(unittest.TestCase):
                 "genres.py", "guide.py", "scheduler.py", "runtime.py", "planning.py",
                 "credentials.py", "source_driver.py", "capture_driver.py",
                 "library_driver.py", "instance_lock.py", "auth.py",
+                "llm_errors.py", "openai_driver.py", "openai_compatible_driver.py",
                 "config.toml", "web/index.html", "web/icon.svg", "web/view.js",
             ):
                 self.assertTrue((app / name).is_file(), name)
+
+            self.assertEqual(
+                {path.name for path in app.glob("*.py")},
+                {path.name for path in (_ROOT / "src/tivu").glob("*.py")},
+            )
+
+            archive = max((_ROOT / "dist").glob("tivu-*.tar.gz"), key=lambda path: path.stat().st_mtime)
+
+            with tarfile.open(archive) as stream:
+                names = stream.getnames()
+                paths = {Path(name).relative_to(names[0]) for name in names}
+
+            for name in ("AGENTS.md", "docs/architecture.md", "tests/guide_data.py"):
+                self.assertIn(Path(name), paths)
 
     def test_version_without_config(self):
         output = io.StringIO()

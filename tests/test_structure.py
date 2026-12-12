@@ -54,6 +54,21 @@ class StructureTests(unittest.TestCase):
     def test_service_has_no_transport(self):
         tree = ast.parse((_SOURCE / "recorder.py").read_text())
         imports = {
-            node.module for node in tree.body if isinstance(node, ast.ImportFrom)
+            node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
         }
         self.assertFalse(imports & {"webserver", "desktop", "runtime"})
+
+    def test_transport_boundary(self):
+        services = set(_SERVICE_MODULES) - {"recorder"}
+        drivers = {path.stem for path in _SOURCE.glob("*_driver.py")}
+        forbidden = services | drivers | {"storage", "llm", "oauth", "credentials"}
+
+        for module in ("webserver", "desktop"):
+            tree = ast.parse((_SOURCE / f"{module}.py").read_text())
+            imports = {
+                node.module for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.level
+            }
+
+            with self.subTest(module=module):
+                self.assertFalse(imports & forbidden)

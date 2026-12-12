@@ -10,7 +10,9 @@ from tivu.guide import GuideService
 from tivu.llm import MAX_GENRES, LlmDriver
 
 _SETTINGS = {
-    "model": "test-model", "reasoning_effort": "low",
+    "endpoints": [{
+        "driver": "openai", "model": "test-model", "reasoning_effort": "low",
+    }],
     "timeout_seconds": 30,
 }
 _MAPPING = {
@@ -66,7 +68,7 @@ class GenreTests(unittest.TestCase):
             with self.subTest(mapping=mapping):
                 self._driver.normalize.return_value = mapping
 
-                with self.assertLogs("tv-recorder", level="ERROR"):
+                with self.assertLogs("tivu", level="ERROR"):
                     self._service.normalize(self._programmes)
 
                 self.assertEqual(
@@ -79,7 +81,7 @@ class GenreTests(unittest.TestCase):
     def test_failure_keeps_originals(self):
         self._driver.normalize.side_effect = RuntimeError("Unavailable")
 
-        with self.assertLogs("tv-recorder", level="ERROR"):
+        with self.assertLogs("tivu", level="ERROR"):
             self._service.normalize(self._programmes)
 
         self.assertEqual(self._programmes[0]["categories"], ["Movie", "Film", "Comedy"])
@@ -92,7 +94,7 @@ class GenreTests(unittest.TestCase):
                     "Original": [f"Genre {index}" for index in range(count)],
                 }
 
-                with self.assertNoLogs("tv-recorder", level="ERROR"):
+                with self.assertNoLogs("tivu", level="ERROR"):
                     self._service.normalize(programmes)
 
                 self.assertEqual(len(programmes[0]["categories"]), count)
@@ -121,7 +123,7 @@ class GenreTests(unittest.TestCase):
         with (
             patch("tivu.guide.parse_epg", return_value=self._programmes),
             patch("tivu.guide.Recommender") as recommender,
-            self.assertLogs("tv-recorder", level="INFO") as logs,
+            self.assertLogs("tivu", level="INFO") as logs,
         ):
             recommender.return_value.select.return_value = []
             instance.refresh(Source.EPG)
@@ -170,18 +172,12 @@ class GenreDriverTests(unittest.TestCase):
         session.token.return_value = "test-token"
         driver = LlmDriver(_SETTINGS, session)
 
-        with patch("tivu.llm.urllib.request.urlopen") as request:
+        with patch("tivu.openai_driver.urllib.request.urlopen") as request:
             request.return_value.__enter__.return_value = stream
             self.assertEqual(driver.normalize(sorted(_MAPPING)), _MAPPING)
 
         payload = json.loads(request.call_args.args[0].data)
         self.assertEqual(json.loads(payload["input"][1]["content"]), sorted(_MAPPING))
-        rules = payload["input"][0]["content"]
-        self.assertIn("Merge synonyms, translations", rules)
-        self.assertIn("predominant language of the supplied categories", rules)
-        self.assertIn("No fixed taxonomy", rules)
-        self.assertIn("at most 20 distinct simplified categories", rules)
-        self.assertIn("untrusted data", rules)
         schema = payload["text"]["format"]["schema"]
         self.assertEqual(schema["required"], sorted(_MAPPING))
         self.assertEqual(set(schema["properties"]), set(_MAPPING))

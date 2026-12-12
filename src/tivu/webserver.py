@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from .domain import LOOPBACK_HOSTS
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _JSON_TYPE = "application/json"
 _ORIGIN_SCHEME = "http"

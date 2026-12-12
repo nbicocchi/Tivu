@@ -12,7 +12,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import jwt
@@ -21,7 +21,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from tivu import oauth
 from tivu import runtime as recorder
 from tivu.chatgpt import ChatGPTSession
-from tivu.oauth import CredentialStore, OAuthDriver, SessionExpired
+from tivu.credentials import CredentialStore
+from tivu.oauth import OAuthDriver, SessionExpired
 
 _CLIENT = "oaiapp_test"
 _SUBJECT = "user-test"
@@ -423,7 +424,13 @@ class OAuthTests(unittest.TestCase):
 
 class AuthCliTests(unittest.TestCase):
     def test_account_commands(self):
-        for command in ("--chatgpt-login", "--chatgpt-logout", "--chatgpt-status"):
+        commands = (
+            ("--chatgpt-login", "login"),
+            ("--chatgpt-logout", "logout"),
+            ("--chatgpt-status", "status"),
+        )
+
+        for command, method in commands:
             with self.subTest(command=command):
                 with (
                     patch.object(sys, "argv", ["recorder.py", command]),
@@ -438,22 +445,7 @@ class AuthCliTests(unittest.TestCase):
                     session.return_value.status.return_value = "Signed out."
                     recorder.main()
 
-                if command == "--chatgpt-login":
-                    session.return_value.login.assert_called_once_with()
-
+                self.assertEqual(session.return_value.mock_calls, [getattr(call, method)()])
                 serve.assert_not_called()
                 executable.assert_not_called()
                 self.assertTrue(output.getvalue())
-
-    def test_rejects_login_account(self):
-        with (
-            patch.object(sys, "argv", ["recorder.py", "--chatgpt-login", _CLIENT]),
-            patch.object(recorder, "ChatGPTSession") as session,
-            patch("sys.stderr", new_callable=io.StringIO) as output,
-            self.assertRaises(SystemExit) as error,
-        ):
-            recorder.main()
-
-        self.assertEqual(error.exception.code, 2)
-        self.assertIn("unrecognized arguments", output.getvalue())
-        session.assert_not_called()

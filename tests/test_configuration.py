@@ -142,58 +142,131 @@ class LlmConfigTests(unittest.TestCase):
         return load_config(self._path)["llm"]
 
     def test_default_settings(self):
-        llm = self._load()
-        self.assertNotIn("enabled", llm)
-        self.assertEqual(llm["model"], "gpt-6.2-sol")
-        self.assertEqual(llm["reasoning_effort"], "low")
-        self.assertNotIn("interests", llm)
-        self.assertEqual(llm["max_results"], 10)
-        self.assertEqual(llm["max_programmes"], 100)
-        self.assertNotIn("api_key_env", llm)
-        self.assertNotIn("base_url", llm)
-        self.assertEqual(llm["timeout_seconds"], 30)
+        self.assertEqual(self._load(), {
+            "endpoints": [], "max_results": 10, "max_programmes": 100, "timeout_seconds": 30,
+        })
 
     def test_template_loads(self):
         actual = load_config(_ROOT / "config.toml")["llm"]
-        self.assertNotIn("enabled", actual)
-        self.assertNotIn("interests", actual)
-        self.assertTrue(self._load().keys() <= actual.keys())
+        self.assertGreater(actual["max_results"], 0)
+        self.assertGreater(actual["max_programmes"], 0)
+        self.assertIsInstance(actual["endpoints"], list)
 
     def test_custom_connection(self):
         llm = self._load(
-            '\n[llm-openai]\n'
-            'model = "local-model"\nreasoning_effort = "medium"\n'
+            '\n[llm]\n'
             'timeout_seconds = 12.5\n'
-            'max_results = 3\nmax_programmes = 50\n',
+            'max_results = 3\nmax_programmes = 50\n'
+            '[[llm.endpoints]]\ndriver = "openai"\n'
+            'model = "test-model"\nreasoning_effort = "medium"\n',
         )
-        self.assertNotIn("enabled", llm)
-        self.assertEqual(llm["model"], "local-model")
-        self.assertEqual(llm["reasoning_effort"], "medium")
+        self.assertEqual(llm["endpoints"][0]["model"], "test-model")
+        self.assertEqual(llm["endpoints"][0]["reasoning_effort"], "medium")
         self.assertEqual(llm["timeout_seconds"], 12.5)
         self.assertEqual(llm["max_results"], 3)
         self.assertEqual(llm["max_programmes"], 50)
-        self.assertNotIn("api_key", llm)
 
-    def test_old_section(self):
-        with self.assertRaisesRegex(ValueError, "Unknown configuration sections: llm"):
-            self._load('\n[llm]\nmodel = "legacy-model"\n')
+    def test_common_rejects_model(self):
+        with self.assertRaisesRegex(ValueError, "Unknown llm settings: model"):
+            self._load('\n[llm]\nmodel = "test-model"\n')
+
+    def test_ordered_endpoints(self):
+        settings = self._load(
+            '\n[llm]\nmax_results = 3\n'
+            '[[llm.endpoints]]\ndriver = "openai-compatible"\n'
+            'base_url = "http://192.168.1.157:1234/v1"\nmodel = "local-model"\n'
+            'timeout_seconds = 120\nmax_input_tokens = 20000\n'
+            '[[llm.endpoints]]\ndriver = "openai-compatible"\n'
+            'base_url = "https://example.com/v1"\nmodel = "remote-model"\n'
+            'api_key_env = "TEST_LLM_KEY"\n',
+        )
+        self.assertEqual(settings["max_results"], 3)
+        self.assertEqual(
+            [row["driver"] for row in settings["endpoints"]],
+            ["openai-compatible", "openai-compatible"],
+        )
+        self.assertNotIn("api_key_env", settings["endpoints"][0])
+        self.assertEqual(settings["endpoints"][0]["max_input_tokens"], 20000)
+        self.assertEqual(settings["endpoints"][1]["api_key_env"], "TEST_LLM_KEY")
+        self.assertNotIn("max_input_tokens", settings["endpoints"][1])
+        self.assertNotIn("model", settings)
+
+    def test_empty_endpoints(self):
+        self.assertEqual(self._load("\n[llm]\n")["endpoints"], [])
+
+    def test_reject_unknown_keys(self):
+        base = self._base + "\n[llm]\n"
+
+        for section in ("server", "storage", "sources", "recording", "playback", "time", "llm"):
+            self._path.write_text(base.replace(f"[{section}]", f"[{section}]\ntypo = 1"))
+
+            with self.subTest(section=section), self.assertRaisesRegex(
+                ValueError, f"Unknown {section} settings: typo",
+            ):
+                load_config(self._path)
+
+    def test_invalid_endpoints(self):
+        base = '\n[llm]\n[[llm.endpoints]]\ndriver = "openai-compatible"\nmodel = "test"\n'
+        invalid = [
+            'base_url = "file:///tmp/model"',
+            'base_url = "http://user:secret@example.com/v1"',
+            'base_url = "http://example.com/v1?key=secret"',
+            'base_url = "http://example.com:bad/v1"',
+            'base_url = "http://example.com:0/v1"',
+            'base_url = "http://example.com/v1#fragment"',
+            'base_url = "http://example.com/v1"\nauth = "api-key"',
+            'base_url = "http://example.com/v1"\nauth = "none"\napi_key_env = "KEY"',
+            'base_url = "http://example.com/v1"\ntimeout_seconds = nan',
+            'base_url = "http://example.com/v1"\nmax_input_tokens = 0',
+            'base_url = "http://example.com/v1"\nmax_input_tokens = -1',
+            'base_url = "http://example.com/v1"\nmax_input_tokens = true',
+            'base_url = "http://example.com/v1"\nmax_input_tokens = 1.5',
+            'base_url = "http://example.com/v1"\nmax_input_tokens = "20000"',
+            'base_url = "http://example.com/v1"\napi_key_env = ""',
+            'base_url = "http://example.com/v1"\nreasoning_effort = ""',
+            'base_url = "http://example.com/v1"\napi = "unknown"',
+            'base_url = "http://example.com/v1"\napi = []',
+            'base_url = "http://example.com/v1"\nauth = []',
+            'base_url = "http://example.com/v1"\napi_key = "secret"',
+            "",
+        ]
+
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self._load(base + value + "\n")
+
+        for section in (
+            '\n[llm]\nendpoints = "invalid"\n',
+            '\n[llm]\nendpoints = ["invalid"]\n',
+            base.replace('driver = "openai-compatible"\n', "") + 'base_url = "http://localhost/v1"\n',
+            base.replace('model = "test"\n', "") + 'base_url = "http://localhost/v1"\n',
+        ):
+            with self.subTest(section=section), self.assertRaises(ValueError):
+                self._load(section)
+
+    def test_driver_settings(self):
+        base = '\n[llm]\n[[llm.endpoints]]\nmodel = "test"\n'
+
+        for driver in ('""', '"unknown"', '"chatgpt"', '[]', '{}', 'true', '42'):
+            with self.subTest(driver=driver), self.assertRaisesRegex(ValueError, "driver"):
+                self._load(base + f'driver = {driver}\nbase_url = "http://localhost/v1"\n')
+
+        for extra in ('base_url = "https://example.com"', 'api_key_env = "KEY"'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "ChatGPT"):
+                self._load(base + f'driver = "openai"\n{extra}\n')
+
+        for extra in ('name = "local"', 'api = "responses"', 'auth = "none"'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "Unknown"):
+                self._load(
+                    base + f'driver = "openai-compatible"\nbase_url = "http://localhost/v1"\n{extra}\n',
+                )
 
     def test_unknown_section(self):
         with self.assertRaisesRegex(ValueError, "Unknown configuration sections: typo"):
             self._load('\n[typo]\nmodel = "test-model"\n')
 
-    def test_unknown_setting(self):
-        for value in ("true", "false"):
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(ValueError, "Unknown llm-openai settings: enabled"),
-            ):
-                self._load(f"\n[llm-openai]\nenabled = {value}\n")
-
     def test_invalid_settings(self):
         invalid = {
-            "model": ('""', '" "', "42"),
-            "reasoning_effort": ('""', '" "', "42"),
             "max_results": ("0", "-1", "true", "1.5", '"3"'),
             "max_programmes": ("0", "-1", "true", "1.5", '"100"'),
             "timeout_seconds": ("0", "-1", "inf", "nan", "true", '"30"'),
@@ -203,12 +276,25 @@ class LlmConfigTests(unittest.TestCase):
             for value in values:
                 with (
                     self.subTest(key=key, value=value),
-                    self.assertRaisesRegex(ValueError, f"llm-openai.{key}"),
+                    self.assertRaisesRegex(ValueError, f"llm.{key}"),
                 ):
-                    self._load(f"\n[llm-openai]\n{key} = {value}\n")
+                    self._load(f"\n[llm]\n{key} = {value}\n")
 
     def test_invalid_table(self):
-        self._path.write_text('llm-openai = "invalid"\n' + self._base)
+        self._path.write_text('llm = "invalid"\n' + self._base)
 
-        with self.assertRaisesRegex(ValueError, "llm-openai must be a table"):
+        with self.assertRaisesRegex(ValueError, "llm must be a table"):
             load_config(self._path)
+
+    def test_endpoint_text_settings(self):
+        base = '\n[llm]\n[[llm.endpoints]]\ndriver = "openai"\n'
+
+        for key in ("model", "reasoning_effort"):
+            for value in ('""', '" "', "42"):
+                settings = f'{key} = {value}\n'
+
+                if key != "model":
+                    settings = 'model = "test-model"\n' + settings
+
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    self._load(base + settings)

@@ -3,9 +3,10 @@
 import math
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from .domain import DEFAULT_MAX_GB, LOOPBACK_HOSTS
+from .domain import DEFAULT_MAX_GB, HTTP_SCHEMES, LOOPBACK_HOSTS, LlmDriverType
 
 CONTAINERS = ("ts", "mkv")
 CONFIG_TEXT_KEY = "_source_text"
@@ -13,16 +14,26 @@ _DEFAULT_PLAYER = ["mpv"]
 _DEFAULT_REFRESH_MINUTES = 720
 _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
-_OPENAI_SECTION = "llm-openai"
-_CONFIG_SECTIONS = {
-    "server", "storage", "sources", "recording", "playback", "time", _OPENAI_SECTION,
+_SECTION_KEYS = {
+    "server": {"host", "port"},
+    "storage": {"database", "recordings_directory", "cache_directory", "max_recordings_gb"},
+    "sources": {"channels_url", "epg_url", "refresh_minutes", "disable_channels"},
+    "recording": {
+        "ffmpeg", "container", "max_parallel", "reconnect_attempts",
+        "start_padding_seconds", "end_padding_seconds",
+    },
+    "playback": {"command"},
+    "time": {"timezone"},
+    "llm": {"max_results", "max_programmes", "timeout_seconds", "endpoints"},
 }
 _DEFAULT_LLM = {
-    "model": "gpt-6.2-sol",
-    "reasoning_effort": "low",
     "max_results": 10,
     "max_programmes": 100,
     "timeout_seconds": 30,
+}
+_ENDPOINT_KEYS = {
+    "driver", "base_url", "model", "api_key_env",
+    "reasoning_effort", "timeout_seconds", "max_input_tokens",
 }
 
 
@@ -35,34 +46,87 @@ def _finite(value):
 
 
 def _load_llm(config):
-    # Keep provider naming at the configuration boundary.
-    section = _OPENAI_SECTION
-    llm = config.pop(section, {})
-    config["llm"] = llm
-
-    if not isinstance(llm, dict):
-        raise ValueError(f"{section} must be a table")
-
-    unknown = llm.keys() - _DEFAULT_LLM.keys()
-
-    if unknown:
-        raise ValueError(f"Unknown {section} settings: {', '.join(sorted(unknown))}")
+    llm = config.setdefault("llm", {})
 
     for key, default in _DEFAULT_LLM.items():
         llm.setdefault(key, default)
 
     for key in ("max_results", "max_programmes"):
         if type(llm[key]) is not int or llm[key] <= 0:
-            raise ValueError(f"{section}.{key} must be a positive integer")
-
-    for key in ("model", "reasoning_effort"):
-        if not isinstance(llm[key], str) or not llm[key].strip():
-            raise ValueError(f"{section}.{key} must be a non-empty string")
+            raise ValueError(f"llm.{key} must be a positive integer")
 
     timeout = llm["timeout_seconds"]
 
     if not _finite(timeout) or timeout <= 0:
-        raise ValueError(f"{section}.timeout_seconds must be a positive finite number")
+        raise ValueError("llm.timeout_seconds must be a positive finite number")
+
+    endpoints = llm.setdefault("endpoints", [])
+
+    if not isinstance(endpoints, list):
+        raise ValueError("llm.endpoints must be an array of tables")
+
+    for endpoint in endpoints:
+        _check_endpoint(endpoint)
+
+
+def _check_endpoint(endpoint):
+    if not isinstance(endpoint, dict):
+        raise ValueError("Each llm.endpoints entry must be a table")
+
+    unknown = endpoint.keys() - _ENDPOINT_KEYS
+
+    if unknown:
+        raise ValueError(f"Unknown LLM endpoint settings: {', '.join(sorted(unknown))}")
+
+    for key in ("driver", "model"):
+        if not isinstance(endpoint.get(key), str) or not endpoint[key].strip():
+            raise ValueError(f"LLM endpoint.{key} must be a non-empty string")
+
+    if endpoint["driver"] not in {LlmDriverType.OPENAI, LlmDriverType.COMPATIBLE}:
+        raise ValueError("LLM endpoint.driver must be openai or openai-compatible")
+
+    for key in ("reasoning_effort", "api_key_env"):
+        if key in endpoint and (
+            not isinstance(endpoint[key], str) or not endpoint[key].strip()
+        ):
+            raise ValueError(f"LLM endpoint.{key} must be a non-empty string")
+
+    if "timeout_seconds" in endpoint:
+        timeout = endpoint["timeout_seconds"]
+
+        if not _finite(timeout) or timeout <= 0:
+            raise ValueError("LLM endpoint.timeout_seconds must be a positive finite number")
+
+    if "max_input_tokens" in endpoint:
+        budget = endpoint["max_input_tokens"]
+
+        if type(budget) is not int or budget <= 0:
+            raise ValueError("LLM endpoint.max_input_tokens must be a positive integer")
+
+    if endpoint["driver"] == LlmDriverType.OPENAI:
+        if "base_url" in endpoint or "api_key_env" in endpoint:
+            raise ValueError("ChatGPT uses its fixed endpoint and session authentication")
+
+        return
+
+    url = endpoint.get("base_url")
+
+    if not isinstance(url, str):
+        raise ValueError("LLM endpoint.base_url is required")
+
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise ValueError("Invalid LLM endpoint.base_url") from None
+
+    if (
+        parts.scheme not in HTTP_SCHEMES or not parts.hostname
+        or parts.username is not None or parts.password is not None
+        or parts.query or parts.fragment or any(char.isspace() for char in url)
+        or port == 0
+    ):
+        raise ValueError("Invalid LLM endpoint.base_url")
 
 
 def _local_config():
@@ -91,10 +155,20 @@ def load_config(path=None):
     # Retain the loaded file verbatim for the read-only dashboard.
     text = path.read_bytes().decode("utf-8")
     config = tomllib.loads(text)
-    unknown = config.keys() - _CONFIG_SECTIONS
+    unknown = config.keys() - _SECTION_KEYS.keys()
 
     if unknown:
         raise ValueError(f"Unknown configuration sections: {', '.join(sorted(unknown))}")
+
+    # Reject misspellings and removed settings rather than silently ignoring them.
+    for section, settings in config.items():
+        if not isinstance(settings, dict):
+            raise ValueError(f"{section} must be a table")
+
+        unknown = settings.keys() - _SECTION_KEYS[section]
+
+        if unknown:
+            raise ValueError(f"Unknown {section} settings: {', '.join(sorted(unknown))}")
 
     config[CONFIG_TEXT_KEY] = text
 

@@ -14,7 +14,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from .auth import PLAN_SCOPE
-from .credentials import CredentialStore as CredentialStore
 
 _ISSUER = "https://auth.openai.com"
 _AUTHORIZE_URL = _ISSUER + "/api/accounts/authorize"

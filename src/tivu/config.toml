@@ -29,10 +29,29 @@ command = ["mpv"]
 [time]
 timezone = "Europe/Rome"
 
-[llm-openai]
-# Signing in enables AI, including automatic guide updates.
-model = "gpt-6.2-sol"
-reasoning_effort = "low"
+[llm]
 max_programmes = 5000
 max_results = 50
 timeout_seconds = 30
+
+# Endpoints are tried in order. Only add remote/paid fallbacks you want to use.
+
+# LMStudio
+# [[llm.endpoints]]
+# driver = "openai-compatible"
+# base_url = "http://192.168.1.157:1234/v1"
+# model = "google/gemma-4-12b"
+# timeout_seconds = 120
+# max_input_tokens = 20000
+
+# OpenRouter
+# [[llm.endpoints]]
+# driver = "openai-compatible"
+# base_url = "https://openrouter.ai/api/v1"
+# model = "openrouter/free"
+# api_key_env = "OPENROUTER_API_KEY"
+
+[[llm.endpoints]]
+driver = "openai"
+model = "gpt-6.2-sol"
+reasoning_effort = "low"

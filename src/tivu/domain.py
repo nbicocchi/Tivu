@@ -44,6 +44,11 @@ class RecordingGroup(str, Enum):
     AI = "ai-scheduled"
 
 
+class LlmDriverType(str, Enum):
+    OPENAI = "openai"
+    COMPATIBLE = "openai-compatible"
+
+
 MAX_NAME_LENGTH = 250
 SECONDS_PER_MINUTE = 60
 HTTP_SCHEMES = ("http", "https")

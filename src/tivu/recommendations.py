@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from .llm import LlmDriver
 from .storage import Store
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 _MAX_DESCRIPTION_CHARS = 500
 _COLUMNS = [
     "id", "title", "subtitle", "year", "start_hour", "end_hour", "genres", "description",
@@ -58,7 +58,7 @@ class Recommender:
         llm = self._llm if self._llm is not None else LlmDriver(settings)
 
         if not llm.available():
-            raise RuntimeError("Sign in with --chatgpt-login to request recommendations")
+            raise RuntimeError("Configure an LLM endpoint or sign in with --chatgpt-login")
 
         store = self._store if self._store is not None else Store(
             self._config["storage"]["database"],
@@ -97,26 +97,31 @@ class Recommender:
         zone = ZoneInfo(self._config["time"]["timezone"])
         # Report each invocation without exposing preferences or programme contents.
         _LOG.info(
-            "Invoking LLM: model=%s programmes=%d max_results=%d",
-            settings["model"], len(snapshot), limit,
+            "Invoking LLM: programmes=%d max_results=%d", len(snapshot), limit,
         )
         identifiers = llm.select(_guide(snapshot, zone), query, limit)
 
-        if not isinstance(identifiers, list) or len(identifiers) > limit:
-            raise RuntimeError("LLM selection exceeds the configured limit or is invalid")
+        if not isinstance(identifiers, list):
+            raise RuntimeError("LLM selection is invalid")
 
         selected = []
         seen = set()
 
-        # Resolve against this request's snapshot, never IDs in a refreshed database.
+        # Ignore invalid suggestions; resolve only against this request's snapshot.
         for identifier in identifiers:
             if (
                 type(identifier) is not int or identifier not in snapshot
                 or identifier in seen
             ):
-                raise RuntimeError("LLM selected an unknown or duplicate programme ID")
+                continue
 
             seen.add(identifier)
             selected.append(snapshot[identifier])
+
+            if len(selected) >= limit:
+                break
+
+        if len(selected) != len(identifiers):
+            _LOG.warning("LLM discarded %d selection IDs", len(identifiers) - len(selected))
 
         return selected

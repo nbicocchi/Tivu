@@ -1,13 +1,11 @@
 import io
 import json
-import os
 import signal
 import sqlite3
 import tempfile
 import threading
 import time
 import unittest
-import urllib.error
 import urllib.request
 from contextlib import closing
 from http import HTTPStatus
@@ -15,19 +13,20 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from guide_data import _EPG, _PLAYLIST
+
 from tivu import recorder
 from tivu.configuration import load_config
 from tivu.domain import (
     BYTES_PER_GB,
     DEFAULT_MAX_GB,
     ChannelState,
-    RefreshMode,
     Source,
     Status,
 )
-from tivu.drivers import SourceReader, StorageDriver
-from tivu.guide import GuideService
+from tivu.library_driver import StorageDriver
 from tivu.recorder import Recorder
+from tivu.source_driver import SourceReader
 from tivu.sources import parse_channels, parse_epg
 from tivu.storage import Store
 from tivu.webserver import handler_for
@@ -40,19 +39,6 @@ _WAIT_POLL_SECONDS = 0.02
 _JOIN_TIMEOUT_SECONDS = 15
 _STREAM_URL = "https://example.com/live"
 _JSON_TYPE = "application/json"
-_PLAYLIST = """#EXTM3U
-#EXTINF:-1 tvg-id="one",Channel One HD
-https://example.com/one
-#EXTINF:-1 tvg-id="sky",Sky Cinema
-https://example.com/sky
-"""
-_EPG = b"""<tv>
-<channel id="one"><display-name>Channel One</display-name></channel>
-<channel id="two"><display-name>Channel Two</display-name></channel>
-<programme channel="one" start="20991210200000 +0000" stop="20991210210000 +0000">
-<title>Available programme</title></programme>
-<programme channel="two" start="20991210200000 +0000" stop="20991210210000 +0000">
-<title>Unavailable programme</title></programme></tv>"""
 
 
 class _FakeProcess:
@@ -68,122 +54,6 @@ class _FakeProcess:
 
     def kill(self):
         self._code = -signal.SIGKILL
-
-
-class RefreshLoopTests(unittest.TestCase):
-    def test_manual_refresh(self):
-        reader = Mock()
-        reader.fetch.side_effect = [_PLAYLIST.encode(), _EPG]
-        reader.cached.return_value = None
-        store = Mock()
-        store.channels.return_value = parse_channels(_PLAYLIST)
-        llm = Mock()
-        llm.available.return_value = False
-        instance = GuideService(
-            {"sources": {"disable_channels": []}, "llm": {}},
-            store, reader, llm, threading.Lock(), threading.Event(),
-        )
-        instance.refresh_sources()
-        self.assertEqual(
-            [call.args for call in reader.fetch.call_args_list],
-            [(Source.CHANNELS,), (Source.EPG,)],
-        )
-
-    def _run_loop(self, *args):
-        clock = [0]
-        stop = Mock()
-        stop.is_set.side_effect = lambda: clock[0] > 60
-
-        def advance(seconds):
-            clock[0] += seconds
-
-        stop.wait.side_effect = advance
-        instance = GuideService(
-            {"sources": {"refresh_minutes": 1}, "llm": {}},
-            Mock(), Mock(), Mock(), threading.Lock(), stop,
-        )
-        downloads = []
-        instance.refresh = lambda source: downloads.append((source, clock[0]))
-
-        with patch("tivu.guide.time.monotonic", side_effect=lambda: clock[0]):
-            instance.refresh_loop(*args)
-
-        return downloads
-
-    def test_delayed_first_refresh(self):
-        self.assertEqual(self._run_loop(), [(source, 60) for source in Source])
-
-    def test_forced_then_periodic(self):
-        self.assertEqual(
-            self._run_loop(RefreshMode.IMMEDIATE),
-            [(source, tick) for tick in (0, 60) for source in Source],
-        )
-
-
-class SourceTests(unittest.TestCase):
-    def test_invalid_programme_window(self):
-        channels = parse_channels(_PLAYLIST)
-
-        for stop in (b"20991210190000", b"20991210200000"):
-            epg = _EPG.replace(b"20991210210000", stop)
-
-            with self.subTest(stop=stop):
-                self.assertEqual(parse_epg(epg, channels, 0), [])
-
-    def test_playlist_icons(self):
-        icon = "https://example.com/logo.png"
-        playlist = _PLAYLIST.replace('tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"')
-        channels = parse_channels(playlist)
-        self.assertEqual(channels[0]["icon"], icon)
-        self.assertEqual(channels[1]["icon"], "")
-
-    def test_invalid_icons(self):
-        for icon in ("", "file:///logo.png", "javascript:alert(1)", "/logo.png", "http://["):
-            with self.subTest(icon=icon):
-                playlist = _PLAYLIST.replace(
-                    'tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"',
-                )
-                self.assertEqual(parse_channels(playlist)[0]["icon"], "")
-
-    def test_programme_categories(self):
-        epg = _EPG.replace(
-            b"<title>Available programme</title>",
-            b"<title>Available programme</title>"
-            b"<category> Film </category><category>Commedia</category>"
-            b"<category>Film</category><category> </category><category/>",
-        )
-        programmes = parse_epg(epg, parse_channels(_PLAYLIST, ["*Sky*"]), 0)
-        self.assertEqual(programmes[0]["categories"], ["Film", "Commedia"])
-
-    def test_missing_categories(self):
-        programmes = parse_epg(_EPG, parse_channels(_PLAYLIST, ["*Sky*"]), 0)
-        self.assertEqual(programmes[0]["categories"], [])
-
-    def test_available_channels(self):
-        channels = parse_channels(_PLAYLIST, ["*Sky*"])
-        self.assertEqual(len(channels), 2)
-        self.assertEqual(channels[1]["state"], ChannelState.DISABLED)
-        programmes = parse_epg(_EPG, channels, time.time())
-        self.assertEqual([row["title"] for row in programmes], ["Available programme"])
-
-    def test_bad_sources(self):
-        with self.assertRaises(ValueError):
-            parse_channels("<html>Error</html>")
-
-        with self.assertRaises(ValueError):
-            parse_epg(b"<html/>", [], 0)
-
-    def test_quality_selection(self):
-        channels = parse_channels(
-            _PLAYLIST + '#EXTINF:-1 tvg-id="one",Channel One (1080p)\nhttps://example.com/better\n'
-        )
-        self.assertEqual(channels[0]["url"], "https://example.com/better")
-
-    def test_ambiguous_names(self):
-        epg = _EPG.replace(b"Channel Two", b"Channel One")
-        channels = parse_channels(_PLAYLIST, ["*Sky*"])
-        channels[0]["epg_id"] = ""
-        self.assertEqual(parse_epg(epg, channels, 0), [])
 
 
 class RecorderTests(unittest.TestCase):
@@ -222,10 +92,10 @@ class RecorderTests(unittest.TestCase):
             with self.subTest(status=status), patch("tivu.recorder.LlmDriver") as driver:
                 driver.return_value.available.return_value = available
 
-                with self.assertLogs("tv-recorder", level="INFO") as logs:
+                with self.assertLogs("tivu", level="INFO") as logs:
                     Recorder(self._config, store=self._store)
 
-                self.assertEqual(logs.output, [f"INFO:tv-recorder:AI service: {status}"])
+                self.assertEqual(logs.output, [f"INFO:tivu.recorder:AI service: {status}"])
 
     def test_channel_disable_enable(self):
         channels = parse_channels(_PLAYLIST)
@@ -738,7 +608,7 @@ class RecorderTests(unittest.TestCase):
 
         with (
             patch.object(self._reader, "fetch", side_effect=OSError("Offline")),
-            self.assertLogs("tv-recorder", level="ERROR"),
+            self.assertLogs("tivu", level="ERROR"),
         ):
             self._recorder.refresh(Source.EPG)
 
@@ -754,20 +624,13 @@ class RecorderTests(unittest.TestCase):
 
         self.assertEqual(Recorder(self._config).state()["recordings"][0]["status"], Status.SCHEDULED)
 
-    def test_http_dashboard(self):
+    def test_http_recording_roundtrip(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self._recorder))
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
 
         try:
-            with urllib.request.urlopen(base) as response:
-                self.assertIn(b"<title>Tivu</title>", response.read())
-
-            for path in ("/app.js", "/api.js", "/service.js"):
-                with urllib.request.urlopen(base + path) as response:
-                    self.assertEqual(response.status, HTTPStatus.OK)
-
             request = urllib.request.Request(
                 base + "/api/recordings", method="POST",
                 headers={"Content-Type": _JSON_TYPE},
@@ -785,98 +648,15 @@ class RecorderTests(unittest.TestCase):
             with urllib.request.urlopen(base + "/api/state") as response:
                 self.assertEqual(json.load(response)["recordings"][0]["id"], recording_id)
 
-            episode = self._episode()
-            self._guide([episode])
-            series_request = urllib.request.Request(
-                base + "/api/recordings", method="POST",
-                headers={"Content-Type": _JSON_TYPE},
-                data=json.dumps({
-                    "mode": "series", "name": episode["title"],
-                    "channel": episode["channel"], "url": episode["url"],
-                    "start": episode["start"], "end": episode["end"],
-                }).encode(),
-            )
-
-            with urllib.request.urlopen(series_request) as response:
-                self.assertEqual(response.status, HTTPStatus.CREATED)
-                series_id = json.load(response)["id"]
-
-            delete_request = urllib.request.Request(
-                base + f"/api/series/{series_id}/delete", method="POST",
+            cancel = urllib.request.Request(
+                base + f"/api/recordings/{recording_id}/cancel", method="POST",
                 headers={"Content-Type": _JSON_TYPE}, data=b"{}",
             )
 
-            with urllib.request.urlopen(delete_request) as response:
+            with urllib.request.urlopen(cancel) as response:
                 self.assertEqual(response.status, HTTPStatus.OK)
 
-            self.assertEqual(self._recorder.state()["series"], [])
-
-            channels = parse_channels(_PLAYLIST, ["*Sky*"])
-            self._store.save_source(Source.CHANNELS, channels, [], time.time())
-            live_request = urllib.request.Request(
-                base + "/api/live", method="POST",
-                headers={"Content-Type": _JSON_TYPE},
-                data=json.dumps({"channel": channels[0]["name"]}).encode(),
-            )
-
-            with patch("tivu.library_driver.subprocess.Popen") as launch:
-                with urllib.request.urlopen(live_request) as response:
-                    self.assertEqual(response.status, HTTPStatus.OK)
-
-                self.assertEqual(launch.call_args.args[0], ["mpv", channels[0]["url"]])
-
-            for state in (ChannelState.DISABLED, ChannelState.ENABLED):
-                request = urllib.request.Request(
-                    base + "/api/channels/state", method="POST",
-                    headers={"Content-Type": _JSON_TYPE},
-                    data=json.dumps({"channel": channels[0]["name"], "state": state}).encode(),
-                )
-
-                with urllib.request.urlopen(request) as response:
-                    self.assertEqual(response.status, HTTPStatus.OK)
-
-                with urllib.request.urlopen(base + "/api/state") as response:
-                    self.assertEqual(json.load(response)["channels"][0]["state"], state)
-
-            video = Path(self._config["storage"]["recordings_directory"]) / "HTTP video.ts"
-            video.touch()
-            play_request = urllib.request.Request(
-                base + "/api/play", method="POST",
-                headers={"Content-Type": _JSON_TYPE},
-                data=json.dumps({"name": video.name}).encode(),
-            )
-
-            with patch("tivu.library_driver.subprocess.Popen") as launch:
-                with urllib.request.urlopen(play_request) as response:
-                    self.assertEqual(response.status, HTTPStatus.OK)
-
-                self.assertEqual(launch.call_args.args[0], ["mpv", str(video)])
-
-            with patch("tivu.library_driver.subprocess.Popen", side_effect=FileNotFoundError("No player")):
-                with self.assertRaises(urllib.error.HTTPError) as error:
-                    urllib.request.urlopen(play_request)
-
-                with error.exception:
-                    self.assertEqual(error.exception.code, HTTPStatus.BAD_REQUEST)
-
-            delete_file = urllib.request.Request(
-                base + "/api/files/delete", method="POST",
-                headers={"Content-Type": _JSON_TYPE},
-                data=json.dumps({"name": video.name}).encode(),
-            )
-
-            with urllib.request.urlopen(delete_file) as response:
-                self.assertEqual(response.status, HTTPStatus.OK)
-
-            self.assertFalse(video.exists())
-
-            request.add_header("Origin", "https://untrusted.example")
-
-            with self.assertRaises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(request)
-
-            with error.exception:
-                self.assertEqual(error.exception.code, HTTPStatus.FORBIDDEN)
+            self.assertEqual(self._store.recording(recording_id)["status"], Status.CANCELLED)
         finally:
             server.shutdown()
             server.server_close()
@@ -960,82 +740,6 @@ class RecorderTests(unittest.TestCase):
             time.sleep(_WAIT_POLL_SECONDS)
 
         self.fail("Timed out waiting for scheduler")
-
-
-class StorageTests(unittest.TestCase):
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory()
-        self._directory = Path(self._temp.name)
-        self._driver = StorageDriver(self._directory, 100 / BYTES_PER_GB)
-
-    def tearDown(self):
-        self._temp.cleanup()
-
-    def _file(self, name, size, modified):
-        path = self._directory / name
-        path.write_bytes(b"x" * size)
-        os.utime(path, (modified, modified))
-        return path
-
-    def test_below_trigger(self):
-        video = self._file("old.ts", 89, 1)
-        self._driver.clean(set())
-        self.assertTrue(video.exists())
-        self.assertEqual(self._driver.usage(), {"used": 89, "maximum": 100})
-
-    def test_cleanup_oldest_first(self):
-        oldest = self._file("z.ts", 10, 1)
-        next_oldest = self._file("a.ts", 1, 2)
-        newest = self._file("b.ts", 79, 3)
-        self._driver.clean(set())
-        self.assertFalse(oldest.exists())
-        self.assertFalse(next_oldest.exists())
-        self.assertTrue(newest.exists())
-        self.assertEqual(self._driver.usage()["used"], 79)
-
-    def test_logs_count_and_cleanup(self):
-        video = self._file("old.ts", 5, 1)
-        log = self._file("old.ts.log", 10, 2)
-        self._file("new.ts", 75, 3)
-        self._driver.clean(set())
-        self.assertFalse(video.exists())
-        self.assertFalse(log.exists())
-        self.assertEqual(self._driver.usage()["used"], 75)
-
-    def test_preserve_nonrecordings(self):
-        other = self._file("keep.txt", 90, 1)
-        external = self._directory.parent / (self._directory.name + "-outside.ts")
-        external.write_bytes(b"outside")
-        self.addCleanup(external.unlink)
-        (self._directory / "link.ts").symlink_to(external)
-        folder = self._directory / "subfolder"
-        folder.mkdir()
-        (folder / "keep.ts").write_bytes(b"x")
-
-        with self.assertLogs("tv-recorder", level="WARNING"):
-            self._driver.clean(set())
-
-        self.assertTrue(other.exists())
-        self.assertTrue(external.exists())
-        self.assertTrue((folder / "keep.ts").exists())
-        self.assertEqual(self._driver.usage()["used"], 91)
-
-    def test_delete_error_continues(self):
-        self._file("old.ts", 10, 1)
-        self._file("next.ts", 20, 2)
-        self._file("new.ts", 60, 3)
-        unlink = Path.unlink
-
-        def fail_old(path, *args, **kwargs):
-            if path.name == "old.ts":
-                raise PermissionError("locked")
-
-            return unlink(path, *args, **kwargs)
-
-        with patch.object(Path, "unlink", fail_old), self.assertLogs("tv-recorder", level="ERROR"):
-            self._driver.clean(set())
-
-        self.assertEqual(self._driver.usage()["used"], 70)
 
 
 if __name__ == "__main__":

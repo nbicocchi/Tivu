@@ -441,12 +441,12 @@ class AiRecordingTests(unittest.TestCase):
             recommender.return_value.select.side_effect = RuntimeError("Unavailable")
             self._recorder.refresh(Source.CHANNELS)
 
-            with self.assertLogs("tv-recorder", level="ERROR") as logs:
+            with self.assertLogs("tivu", level="ERROR") as logs:
                 self._recorder.refresh(Source.EPG)
 
         self.assertEqual(
             logs.output,
-            ["ERROR:tv-recorder:Could not refresh AI recordings: Unavailable"],
+            ["ERROR:tivu.guide:Could not refresh AI recordings: Unavailable"],
         )
         self.assertIsNone(logs.records[0].exc_info)
         self.assertEqual(self._store.recordings(), before)
@@ -460,7 +460,7 @@ class AiRecordingTests(unittest.TestCase):
         with (
             patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=OSError("Offline")),
-            self.assertLogs("tv-recorder", level="ERROR"),
+            self.assertLogs("tivu", level="ERROR"),
         ):
             self._recorder.refresh(Source.EPG)
             recommender.assert_not_called()

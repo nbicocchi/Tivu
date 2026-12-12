@@ -4,7 +4,7 @@ import logging
 
 from .llm import LlmDriver
 
-_LOG = logging.getLogger("tv-recorder")
+_LOG = logging.getLogger(__name__)
 
 
 class GenreNormalizer:
@@ -28,10 +28,7 @@ class GenreNormalizer:
             if not driver.available():
                 return
 
-            _LOG.info(
-                "Invoking LLM: model=%s categories=%d",
-                self._settings["model"], len(categories),
-            )
+            _LOG.info("Invoking LLM: categories=%d", len(categories))
             mapping = self._validate(driver.normalize(categories), categories)
         except Exception:
             _LOG.exception("Could not normalize EPG categories; keeping originals")
