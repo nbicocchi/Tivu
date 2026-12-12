@@ -163,7 +163,7 @@ export class RecorderService {
   filterChannels(channels, title, genre, availability = ProgrammeFilter.ALL) {
     const search = title.trim().toLowerCase();
 
-    // Apply availability and genre to the programmes displayed on each channel.
+    // Search names and displayed titles, retaining availability and genre filters.
     return channels.filter(row => {
       const programmes = [row.programme, ...(row.upcoming ?? [])].filter(Boolean);
 
@@ -175,7 +175,8 @@ export class RecorderService {
         return false;
       }
 
-      return row.name.toLowerCase().includes(search) &&
+      return [row.name, ...programmes.map(programme => programme.title)]
+        .some(value => (value ?? "").toLowerCase().includes(search)) &&
         (!genre || programmes.some(programme => this.matchesGenre(programme, genre)));
     });
   }

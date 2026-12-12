@@ -312,19 +312,27 @@ test("service deletes all files except active recordings", async () => {
   assert.equal(deleted.length, 2);
 });
 
-test("channel filters combine channel title and current programme genre", () => {
+test("channel filters search names and displayed programme titles", () => {
   const service = new RecorderService({});
   const channels = [
     {name: "Cinema One", programme: {title: "Evening news", categories: ["Film", "Drama"]}},
     {name: "News", programme: {title: "Cinema show", categories: ["News"]}},
-    {name: "No guide"}
+    {name: "No guide"},
+    {name: "Documentaries", upcoming: [{title: "Cinema history", categories: ["Film"]}, {}]}
   ];
 
-  assert.deepEqual(service.filterChannels(channels, " CINEMA ", ""), [channels[0]]);
+  assert.deepEqual(service.filterChannels(channels, " CINEMA ", ""), [
+    channels[0], channels[1], channels[3]
+  ]);
+  assert.deepEqual(service.filterChannels(channels, " EVENING ", ""), [channels[0]]);
+  assert.deepEqual(service.filterChannels(channels, " HISTORY ", ""), [channels[3]]);
+  assert.deepEqual(service.filterChannels(channels, "missing", ""), []);
   assert.deepEqual(service.filterChannels(channels, "", "Drama"), [channels[0]]);
-  assert.deepEqual(service.filterChannels(channels, "Cinema", "News"), []);
+  assert.deepEqual(service.filterChannels(channels, "Cinema", "News"), [channels[1]]);
   assert.deepEqual(service.filterChannels(channels, "No guide", ""), [channels[2]]);
-  assert.deepEqual(service.filterChannels(channels, "", "Film"), [channels[0]]);
+  assert.deepEqual(service.filterChannels(channels, "", "Film"), [channels[0], channels[3]]);
+  assert.deepEqual(service.filterChannels(channels, "history", "", ProgrammeFilter.WITH), [channels[3]]);
+  assert.deepEqual(service.filterChannels(channels, "history", "", ProgrammeFilter.WITHOUT), []);
   assert.deepEqual(service.filterChannels(channels, "", ""), channels);
 });
 
@@ -525,6 +533,23 @@ test("dashboard renders logos, programme filters and expired guide rows", async 
   const image = {matches: selector => selector === ".channel-icon", hidden: false};
   listeners.get("error")({target: image});
   assert.equal(image.hidden, true);
+});
+
+test("channel search retains channels matching live or upcoming titles", async context => {
+  const {element, listeners, poll} = await dashboard(context);
+
+  // Keep the whole channel card when either displayed programme matches.
+  for (const search of [" NO LOGO PROGRAMME ", " FUTURE PROGRAMME "]) {
+    element("live-title").value = search;
+    listeners.get("live-title:input")();
+    await poll();
+
+    const html = element("live-channels").innerHTML;
+    assert.match(html, /<strong>No logo<\/strong>/);
+    assert.match(html, /No logo programme/);
+    assert.match(html, /Up next: Future programme/);
+    assert.doesNotMatch(html, /<strong>Logo channel<\/strong>/);
+  }
 });
 
 test("recording groups render rules, schedules and channel fallbacks", async context => {
