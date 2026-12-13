@@ -48,7 +48,7 @@ check() {
   local site_packages
   site_packages="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
   python -m installer --destdir="$testdir" dist/*.whl
-  PYTHONPATH="$testdir$site_packages" python -m unittest discover -s tests
+  PYTHONPATH="$testdir$site_packages" python -m unittest discover --buffer -s tests
   node --test tests/*.mjs
 }
 

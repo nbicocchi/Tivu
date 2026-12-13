@@ -15,6 +15,54 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
+    def test_check_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tivu/tests"
+            tests.mkdir(parents=True)
+            (tests / "test_output.py").write_text(
+                "import logging, os, unittest\n"
+                "class OutputTests(unittest.TestCase):\n"
+                "    def test_output(self):\n"
+                "        logging.warning('expected test warning')\n"
+                "        self.assertNotIn('FAIL_CHECK', os.environ)\n"
+            )
+
+            # Exercise check() without rebuilding the wheel or running Node tests.
+            script = '''
+source "$1"
+python() {
+  if [[ "$1 $2" == "-m installer" ]]; then
+    return
+  fi
+  "$TEST_PYTHON" "$@"
+}
+node() { :; }
+check
+'''
+            for fail in (False, True):
+                with self.subTest(fail=fail):
+                    env = {
+                        **os.environ, "srcdir": str(root),
+                        "TEST_PYTHON": sys.executable,
+                    }
+                    if fail:
+                        env["FAIL_CHECK"] = "1"
+
+                    result = subprocess.run(
+                        ["bash", "-ec", script, "bash",
+                         str(_ROOT / "packaging/aur/PKGBUILD")],
+                        env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, int(fail), result.stderr)
+                    output = result.stdout + result.stderr
+                    if fail:
+                        self.assertIn("expected test warning", output)
+                        self.assertIn("FAIL:", output)
+                    else:
+                        self.assertNotIn("expected test warning", output)
+                        self.assertIn("OK", output)
+
     def test_installed_package(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -186,6 +234,8 @@ class PackagingTests(unittest.TestCase):
 
         with (
             patch.object(sys, "argv", ["python -m tivu"]),
+            # Simulate a checkout even when check() imports the installed wheel.
+            patch.object(_LAUNCHER, "_source_checkout", return_value=True),
             patch.object(Path, "cwd", return_value=self._home),
             patch("tivu.runtime.main", side_effect=lambda: load_config(
                 sys.argv[sys.argv.index("--config") + 1] if "--config" in sys.argv else None,
