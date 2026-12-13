@@ -83,7 +83,7 @@ class PackagingTests(unittest.TestCase):
                 names = stream.getnames()
                 paths = {Path(name).relative_to(names[0]) for name in names}
 
-            for name in ("AGENTS.md", "docs/architecture.md", "tests/guide_data.py"):
+            for name in ("AGENTS.md", "README.md", "tests/guide_data.py"):
                 self.assertIn(Path(name), paths)
 
     def test_version_without_config(self):
