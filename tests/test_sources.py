@@ -17,12 +17,12 @@ class SourceTests(unittest.TestCase):
             with self.subTest(stop=stop):
                 self.assertEqual(parse_epg(epg, channels, 0), [])
 
-    def test_playlist_icons(self):
-        icon = "https://example.com/logo.png"
-        playlist = _PLAYLIST.replace('tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"')
-        channels = parse_channels(playlist)
-        self.assertEqual(channels[0]["icon"], icon)
-        self.assertEqual(channels[1]["icon"], "")
+    def test_playlist_metadata(self):
+        playlist = '#EXTINF:-1 tvg-name="Rai, HD" tvg-logo="https://example.com/logo.png",Radio, Italia'
+        channel, = parse_channels(playlist + "\nhttps://example.com/radio")
+        self.assertEqual(channel["name"], "Radio, Italia")
+        self.assertEqual(channel["alias"], "Rai, HD")
+        self.assertEqual(channel["icon"], "https://example.com/logo.png")
 
     def test_invalid_icons(self):
         for icon in ("", "file:///logo.png", "javascript:alert(1)", "/logo.png", "http://["):
@@ -42,16 +42,13 @@ class SourceTests(unittest.TestCase):
         programmes = parse_epg(epg, parse_channels(_PLAYLIST, ["*Sky*"]), 0)
         self.assertEqual(programmes[0]["categories"], ["Film", "Commedia"])
 
-    def test_missing_categories(self):
-        programmes = parse_epg(_EPG, parse_channels(_PLAYLIST, ["*Sky*"]), 0)
-        self.assertEqual(programmes[0]["categories"], [])
-
     def test_available_channels(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         self.assertEqual(len(channels), 2)
         self.assertEqual(channels[1]["state"], ChannelState.DISABLED)
         programmes = parse_epg(_EPG, channels, time.time())
         self.assertEqual([row["title"] for row in programmes], ["Available programme"])
+        self.assertEqual(programmes[0]["categories"], [])
 
     def test_bad_sources(self):
         with self.assertRaises(ValueError):

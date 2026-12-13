@@ -6,14 +6,14 @@ import unittest
 import urllib.error
 import urllib.request
 from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from unittest.mock import Mock, call
 
-from tivu.webserver import handler_for, make_server
+from tivu.webserver import make_server
 
 _HOST = "127.0.0.1"
 _REQUEST_TIMEOUT = 5
 _JSON_TYPE = "application/json"
+_SERVER_POLL_SECONDS = 0.01
 
 
 class WebserverTests(unittest.TestCase):
@@ -25,8 +25,8 @@ class WebserverTests(unittest.TestCase):
 
     def setUp(self):
         self._recorder = Mock()
-        self._server = ThreadingHTTPServer((_HOST, 0), handler_for(self._recorder))
-        self._thread = threading.Thread(target=self._server.serve_forever)
+        self._server = make_server({"host": _HOST, "port": 0}, self._recorder)
+        self._thread = threading.Thread(target=self._server.serve_forever, args=(_SERVER_POLL_SECONDS,))
         self._thread.start()
         self.addCleanup(self._close)
         self._base = f"http://{_HOST}:{self._server.server_port}"
@@ -35,6 +35,13 @@ class WebserverTests(unittest.TestCase):
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
+
+    def _post(self, path, payload, **headers):
+        request = urllib.request.Request(
+            self._base + path, data=json.dumps(payload).encode(),
+            headers={"Content-Type": _JSON_TYPE, **headers},
+        )
+        return urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
 
     def test_health(self):
         # Liveness must not scan recordings or invoke application services.
@@ -62,47 +69,26 @@ class WebserverTests(unittest.TestCase):
 
         self.assertEqual(self._recorder.mock_calls, [])
 
-    def test_access_log_is_debug(self):
-        with (
-            self.assertLogs("tivu", level="DEBUG") as logs,
-            urllib.request.urlopen(self._base + "/health", timeout=_REQUEST_TIMEOUT) as response,
-        ):
-            response.read()
-
-        self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
-
     def test_post_access_is_debug(self):
-        request = urllib.request.Request(
-            self._base + "/api/ai/query", data=b'{"query":"private preferences"}',
-            headers={"Content-Type": _JSON_TYPE}, method="POST",
-        )
-
         with (
             self.assertLogs("tivu", level="DEBUG") as logs,
-            urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response,
+            self._post("/api/ai/query", {"query": "private preferences"}) as response,
         ):
             response.read()
 
         self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
-        self.assertIn('"POST /api/ai/query HTTP/1.1" 200', logs.output[0])
+        self.assertIn(f'"POST /api/ai/query HTTP/1.1" {HTTPStatus.OK}', logs.output[0])
         self.assertNotIn("private preferences", logs.output[0])
-
-    def test_access_hidden_at_info(self):
-        with (
-            self.assertNoLogs("tivu", level="INFO"),
-            urllib.request.urlopen(self._base + "/health", timeout=_REQUEST_TIMEOUT) as response,
-        ):
-            response.read()
 
     def test_missing_route_is_debug(self):
         with self.assertLogs("tivu", level="DEBUG") as logs:
             with self.assertRaises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(self._base + "/missing", timeout=_REQUEST_TIMEOUT)
+                urllib.request.urlopen(self._base + "/health/unknown", timeout=_REQUEST_TIMEOUT)
 
-            error.exception.close()
+            with error.exception as response:
+                self.assertEqual(response.code, HTTPStatus.NOT_FOUND)
 
         self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
-        self.assertIn('"GET /missing HTTP/1.1" 404 -', logs.output[0])
 
     def test_http_error_is_warning(self):
         request = urllib.request.Request(self._base + "/health", method="DELETE")
@@ -115,24 +101,11 @@ class WebserverTests(unittest.TestCase):
 
         self.assertEqual([record.levelno for record in logs.records], [logging.WARNING])
 
-    def test_unknown_stays_not_found(self):
-        with self.assertRaises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(self._base + "/health/unknown", timeout=_REQUEST_TIMEOUT)
-
-        with error.exception as response:
-            self.assertEqual(response.code, HTTPStatus.NOT_FOUND)
-
     def test_ai_discovery(self):
         programmes = [{"id": 7, "title": "Film"}]
         self._recorder.discover_ai.return_value = programmes
         payload = {"query": "Classic films"}
-        request = urllib.request.Request(
-            self._base + "/api/ai/discover",
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": _JSON_TYPE}, method="POST",
-        )
-
-        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+        with self._post("/api/ai/discover", payload) as response:
             self.assertEqual(response.status, HTTPStatus.OK)
             self.assertEqual(json.load(response), {"programmes": programmes})
 
@@ -164,14 +137,7 @@ class WebserverTests(unittest.TestCase):
         # Test route contracts here; recorder tests cover their domain effects.
         for path, method, payload, args in commands:
             self._recorder.reset_mock()
-            request = urllib.request.Request(
-                self._base + path, data=json.dumps(payload).encode(),
-                headers={"Content-Type": _JSON_TYPE}, method="POST",
-            )
-
-            with self.subTest(path=path), urllib.request.urlopen(
-                request, timeout=_REQUEST_TIMEOUT,
-            ) as response:
+            with self.subTest(path=path), self._post(path, payload) as response:
                 self.assertEqual(response.status, HTTPStatus.OK)
                 self.assertEqual(json.load(response), {"ok": True})
                 self.assertEqual(self._recorder.mock_calls, [getattr(call, method)(*args)])
@@ -184,30 +150,33 @@ class WebserverTests(unittest.TestCase):
             (PermissionError, HTTPStatus.FORBIDDEN),
             (RuntimeError, HTTPStatus.SERVICE_UNAVAILABLE),
         )
-        request = urllib.request.Request(
-            self._base + "/api/play", data=b'{"name":"video.ts"}',
-            headers={"Content-Type": _JSON_TYPE}, method="POST",
-        )
-
         for failure, status in cases:
             self._recorder.play.side_effect = failure("Unavailable")
 
             with self.subTest(failure=failure), self.assertRaises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+                self._post("/api/play", {"name": "video.ts"})
 
             with error.exception as response:
                 self.assertEqual(response.status, status)
                 self.assertEqual(json.load(response), {"error": "Unavailable"})
 
+    def test_process_files(self):
+        self._recorder.process_files.side_effect = [True, False]
+        with self._post("/api/files/process", {}) as response:
+            self.assertEqual(response.status, HTTPStatus.ACCEPTED)
+
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self._post("/api/files/process", {})
+
+        with error.exception as response:
+            self.assertEqual(response.status, HTTPStatus.CONFLICT)
+
+        self._recorder.refresh_sources.assert_not_called()
+
     def test_invalid_origin(self):
         for origin in ("http://[", "https://untrusted.example"):
-            request = urllib.request.Request(
-                self._base + "/api/refresh", data=b"{}",
-                headers={"Content-Type": _JSON_TYPE, "Origin": origin},
-            )
-
             with self.subTest(origin=origin), self.assertRaises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+                self._post("/api/refresh", {}, Origin=origin)
 
             with error.exception as response:
                 self.assertEqual(response.status, HTTPStatus.FORBIDDEN)

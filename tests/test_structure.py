@@ -4,8 +4,24 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SOURCE = _ROOT / "src/tivu"
-_SERVICE_MODULES = ("recorder", "guide", "scheduler", "encoding", "planning", "recommendations", "genres")
+_SERVICE_MODULES = {
+    "archive", "chatgpt", "encoding", "genres", "guide", "llm", "planning",
+    "recommendations", "recorder", "scheduler", "sources",
+}
 _IO_MODULES = {"sqlite3", "subprocess", "socket", "urllib.request", "fcntl"}
+
+
+def _imports(module):
+    tree = ast.parse((_SOURCE / f"{module}.py").read_text())
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                yield node.module
+            else:
+                yield from (alias.name for alias in node.names)
 
 
 class StructureTests(unittest.TestCase):
@@ -34,41 +50,24 @@ class StructureTests(unittest.TestCase):
                     ))
 
     def test_services_hide_raw_io(self):
-        for module in _SERVICE_MODULES:
-            tree = ast.parse((_SOURCE / f"{module}.py").read_text())
-
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    imports = {alias.name for alias in node.names}
-                elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                    imports = {node.module or ""}
-                else:
-                    continue
-
-                with self.subTest(module=module):
-                    self.assertFalse(any(
-                        name == driver or name.startswith(driver + ".")
-                        for name in imports for driver in _IO_MODULES
-                    ))
-
-    def test_service_has_no_transport(self):
-        tree = ast.parse((_SOURCE / "recorder.py").read_text())
-        imports = {
-            node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-        }
-        self.assertFalse(imports & {"webserver", "desktop", "runtime"})
-
-    def test_transport_boundary(self):
-        services = set(_SERVICE_MODULES) - {"recorder"}
-        drivers = {path.stem for path in _SOURCE.glob("*_driver.py")}
-        forbidden = services | drivers | {"storage", "llm", "oauth", "credentials"}
-
-        for module in ("webserver", "desktop"):
-            tree = ast.parse((_SOURCE / f"{module}.py").read_text())
-            imports = {
-                node.module for node in ast.walk(tree)
-                if isinstance(node, ast.ImportFrom) and node.level
-            }
-
+        for module in sorted(_SERVICE_MODULES):
             with self.subTest(module=module):
-                self.assertFalse(imports & forbidden)
+                blocked = {
+                    name for name in _imports(module)
+                    if any(name == raw or name.startswith(raw + ".") for raw in _IO_MODULES)
+                }
+                self.assertEqual(blocked, set())
+
+    def test_layer_boundaries(self):
+        transport = {"webserver", "desktop"}
+        drivers = {path.stem for path in _SOURCE.glob("*_driver.py")}
+        transport_blocked = (_SERVICE_MODULES - {"recorder"}) | drivers | {"storage", "oauth", "credentials"}
+        boundaries = {
+            **dict.fromkeys(transport, transport_blocked),
+            **dict.fromkeys(_SERVICE_MODULES, transport | {"runtime"}),
+            "storage": _SERVICE_MODULES | transport,
+        }
+
+        for module, blocked in sorted(boundaries.items()):
+            with self.subTest(module=module):
+                self.assertEqual(set(_imports(module)) & blocked, set())

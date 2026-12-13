@@ -39,6 +39,7 @@ _PLAY_PATH = "/api/play"
 _LIVE_PATH = "/api/live"
 _CHANNEL_STATE_PATH = "/api/channels/state"
 _DELETE_FILE_PATH = "/api/files/delete"
+_PROCESS_FILES_PATH = "/api/files/process"
 _CANCEL_ROUTE = re.compile(r"/api/recordings/(\d+)/cancel")
 _DELETE_SERIES_ROUTE = re.compile(r"/api/series/(\d+)/delete")
 
@@ -47,7 +48,7 @@ class _IPv6Server(ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
-def handler_for(recorder):
+def _handler_for(recorder):
     class _Handler(BaseHTTPRequestHandler):
         # Keep access logs and missing routes quiet; retain warnings for other errors.
         def log_message(self, message, *args):
@@ -74,7 +75,7 @@ def handler_for(recorder):
             self.end_headers()
             self.wfile.write(data)
 
-        def _file(self, path, headers):
+        def _file(self, path):
             if not path.is_file():
                 return self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -82,9 +83,6 @@ def handler_for(recorder):
             self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or _BINARY_TYPE)
             self.send_header("Content-Length", str(path.stat().st_size))
             self.send_header("X-Content-Type-Options", "nosniff")
-
-            for name, value in headers.items():
-                self.send_header(name, value)
 
             self.end_headers()
 
@@ -133,7 +131,7 @@ def handler_for(recorder):
                 return self._json(HTTPStatus.OK, recorder.state())
 
             if path in _STATIC_FILES:
-                return self._file(_WEB_ROOT / _STATIC_FILES[path], {})
+                return self._file(_WEB_ROOT / _STATIC_FILES[path])
 
             return self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -205,6 +203,12 @@ def handler_for(recorder):
                     recorder.delete_file(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
+                if path == _PROCESS_FILES_PATH:
+                    if recorder.process_files():
+                        return self._json(HTTPStatus.ACCEPTED, {"ok": True})
+
+                    return self._json(HTTPStatus.CONFLICT, {"error": "Archive processing already scheduled or running"})
+
                 if path == _RECORDINGS_PATH:
                     recording_id = recorder.schedule(payload)
                     return self._json(HTTPStatus.CREATED, {"id": recording_id})
@@ -246,5 +250,5 @@ def make_server(settings, recorder):
     # Match the socket family to the validated loopback configuration.
     server = _IPv6Server if settings["host"] == "::1" else ThreadingHTTPServer
     return server(
-        (settings["host"], settings["port"]), handler_for(recorder),
+        (settings["host"], settings["port"]), _handler_for(recorder),
     )

@@ -13,7 +13,7 @@ def main():
     commands = [
         [sys.executable, "-m", "unittest", "discover", "--buffer", "-s", "tests"],
         ["node", "--test", *sorted(str(path) for path in (_ROOT / "tests").glob("*.mjs"))],
-        [sys.executable, "-m", "ruff", "check", "."],
+        ["ruff", "check", "."],
     ]
 
     for command in commands:

@@ -1,23 +1,16 @@
-import json
 import tempfile
-import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
-from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
 from tivu.configuration import load_config
 from tivu.domain import RecordingGroup, Source, Status
+from tivu.planning import schedule_ai
 from tivu.recorder import Recorder
 from tivu.storage import Store
-from tivu.webserver import handler_for
 
 _ROOT = files("tivu")
-_JSON_TYPE = "application/json"
 
 
 class ClearRecordingTests(unittest.TestCase):
@@ -60,7 +53,8 @@ class ClearRecordingTests(unittest.TestCase):
             )
             for index in range(3)
         ]
-        self._store.schedule_ai(
+        schedule_ai(
+            self._store,
             [{**programme, "title": f"AI {index}"} for index, programme in enumerate(programmes)],
             {"start": 0, "end": 0}, self._now,
         )
@@ -123,34 +117,3 @@ class ClearRecordingTests(unittest.TestCase):
                 self._recorder.clear_recordings(payload)
 
         self.assertEqual(self._store.recordings(), before)
-
-    def test_http_clear(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self._recorder))
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-
-        try:
-            url = f"http://127.0.0.1:{server.server_port}/api/recordings/clear"
-            request = urllib.request.Request(
-                url, data=json.dumps({"group": RecordingGroup.AI}).encode(),
-                headers={"Content-Type": _JSON_TYPE}, method="POST",
-            )
-
-            with urllib.request.urlopen(request) as response:
-                self.assertEqual(response.status, HTTPStatus.OK)
-                self.assertEqual(json.load(response), {"ok": True})
-
-            self.assertEqual(
-                self._store.recording(self._ids[RecordingGroup.AI][2])["status"], Status.CANCELLED,
-            )
-            request.data = b'{"group":"unknown"}'
-
-            with self.assertRaises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(request)
-
-            self.assertEqual(error.exception.code, HTTPStatus.BAD_REQUEST)
-            error.exception.close()
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join()

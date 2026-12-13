@@ -1,39 +1,36 @@
 """FFmpeg capture processes and recording paths."""
 
 import logging
-import math
 import re
 import subprocess
 import time
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from .domain import FFMPEG_COMMAND, Status
-from .probe_driver import MediaProbe
+from .domain import (
+    CAPTURE_SUFFIXES,
+    COMPLETE_MARK,
+    FFMPEG_COMMAND,
+    PART_MARK,
+    Status,
+    capture_stamp,
+)
 
 _STREAM_TIMEOUT_US = 15_000_000
 _STOP_TIMEOUT = 10
 _MIN_DURATION = 1
 _SLUG_LENGTH = 100
-_STAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
 _MUXERS = {"ts": "mpegts", "mkv": "matroska"}
 _CLEAN_EXIT = 0
-_FAILED_EXIT = 1
-_PROBE_ENTRIES = "stream=codec_type,width,height,duration:format=duration"
-_DURATION_TOLERANCE = 2
-_DURATION_RATIO = 0.05
+_ERROR_TAIL_BYTES = 4096
 _LOG = logging.getLogger(__name__)
 
 
 class Capture:
-    def __init__(self, process, output, duration):
+    def __init__(self, process, output):
         self._process = process
         self._output = output
-        self._duration = duration
         self._reason = None
         self._stop_time = None
-        self._probe = None
         self._result = None
 
     @property
@@ -41,7 +38,7 @@ class Capture:
         return self._reason
 
     def stop(self, reason):
-        # Cancellation overrides a completed capture while metadata is still pending.
+        # Cancellation overrides an in-progress graceful stop.
         if self._reason and (
             reason == Status.COMPLETED or self._reason in (Status.CANCELLED, Status.INTERRUPTED)
         ):
@@ -49,10 +46,6 @@ class Capture:
 
         self._reason = reason
         self._stop_time = time.monotonic()
-
-        if self._probe is not None and reason != Status.COMPLETED:
-            self._probe.stop()
-            self._probe = None
 
         try:
             self._process.stdin.write(b"q\n")
@@ -77,55 +70,49 @@ class Capture:
         except OSError:
             pass
 
-        if code != _CLEAN_EXIT or self._reason in (Status.CANCELLED, Status.INTERRUPTED):
-            return code
-
-        # Probe asynchronously; other captures must still start and stop on time.
-        try:
-            if self._probe is None:
-                if self._output.stat().st_size == 0:
-                    raise ValueError("FFmpeg produced no recording data")
-
-                self._probe = MediaProbe(self._output, _PROBE_ENTRIES)
-
-            info = self._probe.poll()
-
-            if info is None:
-                return None
-
-            self._check_output(info)
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
-            _LOG.error("Invalid recording %s: %s", self._output.name, error)
-            self._result = _FAILED_EXIT
-            return self._result
+        if code != _CLEAN_EXIT and self._reason not in (Status.CANCELLED, Status.INTERRUPTED):
+            self._log_failure(code)
 
         self._result = code
         return self._result
 
-    def _check_output(self, info):
-        videos = [stream for stream in info["streams"] if stream.get("codec_type") == "video"]
+    def complete(self):
+        # Expose the finished capture only after FFmpeg closes the file.
+        if self._output.stat().st_size == 0:
+            raise ValueError("FFmpeg produced no recording data")
 
-        if not videos or any(not stream.get("width") or not stream.get("height") for stream in videos):
-            raise ValueError("Recording contains no readable video")
-
-        # Some containers omit stream durations; always check the container too.
-        durations = [float(info["format"]["duration"])]
-        durations.extend(
-            float(stream["duration"]) for stream in videos
-            if stream.get("duration") not in (None, "N/A")
+        completed = self._output.with_stem(
+            self._output.stem.removesuffix(PART_MARK) + COMPLETE_MARK,
         )
-        tolerance = min(_DURATION_TOLERANCE, self._duration * _DURATION_RATIO)
+        self._output.replace(completed)
 
-        for duration in durations:
-            if not math.isfinite(duration) or duration <= 0 or abs(duration - self._duration) > tolerance:
-                raise ValueError(f"Recorded duration {duration}s; expected {self._duration:.2f}s")
+        # Diagnostics are auxiliary; a failed move cannot undo publication.
+        log = self._output.with_suffix(self._output.suffix + ".log")
+        try:
+            log.replace(completed.with_suffix(completed.suffix + ".log"))
+        except OSError:
+            _LOG.warning("Could not move capture log: %s", log.name)
+
+    def _log_failure(self, code):
+        # Preserve the last diagnostic before the scheduler removes the attempt.
+        path = self._output.with_suffix(self._output.suffix + ".log")
+        try:
+            with path.open("rb") as log:
+                log.seek(max(0, path.stat().st_size - _ERROR_TAIL_BYTES))
+                lines = log.read(_ERROR_TAIL_BYTES).decode(errors="replace").strip().splitlines()
+        except OSError:
+            lines = []
+
+        _LOG.error(
+            "FFmpeg failed for %s (code %s): %s", self._output.name, code,
+            lines[-1] if lines else "no diagnostic available",
+        )
 
 
 class CaptureDriver:
-    def __init__(self, settings, directory, timezone):
+    def __init__(self, settings, directory):
         self._settings = settings
         self._directory = Path(directory)
-        self._timezone = ZoneInfo(timezone)
         self._directory.mkdir(parents=True, exist_ok=True)
 
     @property
@@ -133,10 +120,20 @@ class CaptureDriver:
         return str(self._directory)
 
     def filename(self, recording):
-        stamp = datetime.now(self._timezone).strftime(_STAMP_FORMAT)
         slug = re.sub(r"[^\w.-]+", "_", recording["name"])[:_SLUG_LENGTH]
+        # Leave room for timestamp, state and sidecars on byte-limited filesystems.
+        slug = slug.encode()[:_SLUG_LENGTH].decode(errors="ignore")
         slug = slug.strip("._") or "recording"
-        return f"{stamp}_{slug}_{recording['id']}_{time.time_ns()}.{self._settings['container']}"
+        return f"{slug}_{time.time_ns()}{PART_MARK}.{self._settings['container']}"
+
+    def discard_parts(self):
+        # Remove unfinished captures left by a previous process.
+        for path in self._directory.iterdir():
+            if (
+                path.suffix in CAPTURE_SUFFIXES and not path.is_symlink() and path.is_file()
+                and capture_stamp(path.stem, PART_MARK) is not None
+            ):
+                self.discard(path.name)
 
     def start(self, recording, filename):
         output = self._directory / filename
@@ -155,7 +152,7 @@ class CaptureDriver:
                 command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
             )
 
-        return Capture(process, output, duration)
+        return Capture(process, output)
 
     def discard(self, filename):
         # Remove failed attempts and their logs without following external links.

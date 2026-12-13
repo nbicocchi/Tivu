@@ -48,10 +48,10 @@ class FFmpegTests(unittest.TestCase):
             settings = {"container": container, "max_parallel": 1, "reconnect_attempts": 3}
             store = Store(root / "queue.sqlite")
             directory = root / "recordings"
-            captures = CaptureDriver(settings, directory, "UTC")
+            captures = CaptureDriver(settings, directory)
             scheduler = Scheduler(
                 settings, store, captures, Mock(), threading.Lock(), threading.Event(),
-                {"enabled": False}, Mock(),
+                Mock(),
             )
             now = time.time()
             identifier = store.add_recording(
@@ -69,7 +69,7 @@ class FFmpegTests(unittest.TestCase):
 
             self.assertFalse(scheduler._active)
             self.assertEqual(store.recording(identifier)["status"], Status.COMPLETED)
-            self.assertEqual(len(list(directory.glob(f"*.{container}"))), 1)
+            self.assertEqual(len(list(directory.glob(f"*_complete.{container}"))), 1)
             self.assertEqual(scheduler._attempts, {})
 
     def test_parallel_files(self):

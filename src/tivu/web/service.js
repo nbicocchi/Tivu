@@ -12,8 +12,7 @@ export const RecordingGroup = Object.freeze({
 });
 export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
 export const EncodingPhase = Object.freeze({
-  PENDING: "pending", ENCODING: "encoding", VERIFYING: "verifying", READY: "ready",
-  PAUSED: "paused", CANCELLING: "cancelling"
+  ENCODING: "encoding"
 });
 export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
 const UPCOMING_WINDOW_SECONDS = 60 * 60;
@@ -140,7 +139,8 @@ export class RecorderService {
   protectedFiles(recordings, encoding) {
     return new Set([...recordings
       .filter(row => row.status === Status.RECORDING)
-      .map(row => row.file), ...encoding.flatMap(row => [row.source, row.output])]);
+      .map(row => row.file), ...encoding.filter(row => row.output)
+        .flatMap(row => [row.source, row.output])]);
   }
 
   async deleteFiles(files, recordings, encoding) {
@@ -168,7 +168,7 @@ export class RecorderService {
       (row.end == null || row.end > now) &&
       (!filters.channel || row.channel === filters.channel) &&
       [row.title, row.channel].some(value => (value ?? "").toLowerCase().includes(search)) &&
-      this.matchesGenre(row, filters.genre))
+      this.#matchesGenre(row, filters.genre))
       .sort((left, right) => left.start - right.start);
   }
 
@@ -189,16 +189,12 @@ export class RecorderService {
 
       return [row.name, ...programmes.map(programme => programme.title)]
         .some(value => (value ?? "").toLowerCase().includes(search)) &&
-        (!genre || programmes.some(programme => this.matchesGenre(programme, genre)));
+        (!genre || programmes.some(programme => this.#matchesGenre(programme, genre)));
     });
   }
 
-  matchesGenre(programme, genre) {
+  #matchesGenre(programme, genre) {
     return !genre || (programme.categories ?? []).includes(genre);
-  }
-
-  isPending(row) {
-    return [Status.SCHEDULED, Status.RECORDING].includes(row.status);
   }
 
   isSingleScheduled(row) {
@@ -213,7 +209,8 @@ export class RecorderService {
 
   isScheduled(programme, recordings) {
     return recordings.some(row =>
-      this.isPending(row) && row.url === programme.url &&
+      [Status.SCHEDULED, Status.RECORDING].includes(row.status) &&
+      row.url === programme.url &&
       row.start <= programme.start && row.end >= programme.end);
   }
 }

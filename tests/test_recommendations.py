@@ -33,6 +33,8 @@ def _programme(title="Classic movie"):
 
 class RecommendationTests(unittest.TestCase):
     def setUp(self):
+        # Keep the sample guide in the future regardless of the test date.
+        self.enterContext(patch("tivu.recommendations.time.time", return_value=_NOW - 1))
         self._settings = _SETTINGS.copy()
         self._store = Mock()
         self._store.ai_query.return_value = _QUERY
@@ -133,12 +135,13 @@ class RecommendationTests(unittest.TestCase):
         rows = [json.loads(row) for row in guide.splitlines()]
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[1][1], 'A "film" with spaces')
-        self.assertLess(len(rows[1][-1]), len(self._first["description"]))
+        self.assertLessEqual(len(rows[1][-1]), 500)
         self.assertTrue(rows[1][-1].endswith("…"))
 
     def test_unique_titles(self):
         repeat = {
-            **self._first, "channel": "Other channel", "subtitle": "Another episode",
+            **self._first, "title": "  CLASSIC \n movie  ",
+            "channel": "Other channel", "subtitle": "Another episode",
             "start": self._first["start"] + 3600,
         }
         self._store.programmes.return_value = [self._first, repeat, self._second]
@@ -149,13 +152,6 @@ class RecommendationTests(unittest.TestCase):
         rows = [json.loads(row) for row in guide.splitlines()]
         self.assertEqual([row[1] for row in rows[1:]], ["Classic movie", "Another movie"])
         self.assertEqual([row[0] for row in rows[1:]], [1, 2])
-
-    def test_normalized_title_dedup(self):
-        repeat = {**self._first, "title": "  CLASSIC \n movie  "}
-        self._store.programmes.return_value = [self._first, repeat, self._second]
-
-        self.assertEqual(self._service.select(), [self._second, self._first])
-        self.assertEqual(len(self._llm.select.call_args.args[0].splitlines()), 3)
 
     def test_empty_guide_skips_api(self):
         self._store.programmes.return_value = []
@@ -184,19 +180,9 @@ class RecommendationTests(unittest.TestCase):
 
         self._llm.select.assert_not_called()
 
-    def test_description_limit(self):
-        self._first["description"] = "x" * 1000
-        self._service.select()
-        guide = self._llm.select.call_args.args[0]
-        row = json.loads(guide.splitlines()[1])
-        self.assertLessEqual(len(row[-1]), 500)
-
-    def test_no_matches(self):
-        self._llm.select.return_value = []
-        self.assertEqual(self._service.select(), [])
-
     def test_invalid_ids(self):
         cases = [
+            ([], []),
             ([0, 3, 99, True, "1", None, {}, []], []),
             ([1, 1], [self._first]),
             ([1, 2, 1], [self._first, self._second]),

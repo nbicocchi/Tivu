@@ -1,6 +1,7 @@
 """Shared recording states and limits."""
 
 from enum import Enum
+from pathlib import Path
 
 
 class Status(str, Enum):
@@ -40,16 +41,31 @@ DEFAULT_ENCODING = {"enabled": False, "encoder": "libx264", "quality": 26}
 FFMPEG_COMMAND = "ffmpeg"
 FFPROBE_COMMAND = "ffprobe"
 ENCODED_SUFFIX = ".encoded.mkv"
+PART_MARK = "_part"
+COMPLETE_MARK = "_complete"
+ENCODED_MARK = "_complete_encoded"
+CAPTURE_SUFFIXES = (".ts", ".mkv")
+
+
+def capture_stamp(stem, mark):
+    if not stem.endswith(mark):
+        return None
+
+    _, separator, stamp = stem.removesuffix(mark).rpartition("_")
+    return int(stamp) if separator and stamp.isascii() and stamp.isdecimal() else None
+
+
+def encoded_name(source):
+    stem = Path(source).stem
+    if stem.endswith(COMPLETE_MARK):
+        return stem.removesuffix(COMPLETE_MARK) + ENCODED_MARK + ".mkv"
+
+    return source + ENCODED_SUFFIX
 
 
 class Source(str, Enum):
     CHANNELS = "channels"
     EPG = "epg"
-
-
-class RefreshMode(Enum):
-    DELAYED = "delayed"
-    IMMEDIATE = "immediate"
 
 
 class ChannelState(str, Enum):

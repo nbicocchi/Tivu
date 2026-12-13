@@ -14,9 +14,10 @@ _ROOT = files("tivu")
 
 
 class RecordingCleanupTests(unittest.TestCase):
-    def test_ids_survive_cleanup(self):
+    def test_ids_survive_reopen(self):
         previous = self._add(Status.COMPLETED)
         self._store.prune_recordings()
+        self._store = Store(self._config["storage"]["database"])
         current = self._add(Status.SCHEDULED)
 
         self.assertGreater(current, previous)
@@ -25,16 +26,6 @@ class RecordingCleanupTests(unittest.TestCase):
             self._recorder.cancel(previous)
 
         self.assertEqual(self._store.recording(current)["status"], Status.SCHEDULED)
-
-    def test_ids_survive_reopen(self):
-        previous = self._add(Status.COMPLETED)
-        self._store.prune_recordings()
-        reopened = Store(self._config["storage"]["database"])
-        current = reopened.add_recording(
-            "New", "https://example.com/live", self._now, self._now + 60, self._now,
-        )
-
-        self.assertGreater(current, previous)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

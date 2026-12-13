@@ -5,7 +5,12 @@ from .domain import SECONDS_PER_MINUTE
 _AI_SHIFT_TOLERANCE = 15 * SECONDS_PER_MINUTE
 
 
-def schedule_ai(queue, programmes, padding, now):
+def schedule_ai(store, programmes, padding, now):
+    with store.ai_queue() as queue:
+        _reconcile(queue, programmes, padding, now)
+
+
+def _reconcile(queue, programmes, padding, now):
     # Retain active/manual recordings and reconcile only eligible future picks.
     for programme in programmes:
         start, end = programme["start"], programme["end"]

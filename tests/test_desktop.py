@@ -110,87 +110,32 @@ class LauncherTests(unittest.TestCase):
 
         self.assertNotEqual(error.exception.code, 0)
 
-    def test_headless_needs_no_qt(self):
-        with (
-            patch.object(sys, "argv", ["recorder.py", "--daemon"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.dict(sys.modules, {"desktop": None, "PySide6": None}),
-            patch.object(recorder, "load_config", return_value={
-                "server": _SERVER,
-                "encoding": {"enabled": False},
-                "storage": {"database": "/unused"},
-            }) as config,
-            patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
-            patch.object(recorder, "InstanceLock"),
-            patch.object(recorder, "_serve") as serve,
-        ):
-            recorder.main()
-
-        config.assert_called_once_with(None)
-        self.assertIsNone(serve.call_args.args[1])
-        self.assertEqual(serve.call_args.args[2], recorder.RefreshMode.DELAYED)
-
-    def test_refresh_flag(self):
-        config = {
-            "encoding": {"enabled": False},
-            "storage": {"database": "/unused"},
-        }
-
-        with (
-            patch.object(sys, "argv", ["recorder.py", "--daemon", "--refresh"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.object(recorder, "load_config", return_value=config),
-            patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
-            patch.object(recorder, "InstanceLock"),
-            patch.object(recorder, "_serve") as serve,
-        ):
-            recorder.main()
-
-        serve.assert_called_once_with(config, None, recorder.RefreshMode.IMMEDIATE)
-
-    def test_default_tray(self):
-        config = {
-            "server": _SERVER,
-            "encoding": {"enabled": False},
-            "storage": {"database": "/unused"},
-        }
-
-        with (
-            patch.object(sys, "argv", ["recorder.py"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.object(recorder, "load_config", return_value=config),
-            patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
-            patch.object(recorder, "InstanceLock"),
-            patch.object(desktop, "has_display", return_value=True),
-            patch.object(desktop, "TrayDriver") as tray,
-            patch.object(recorder, "_serve") as serve,
-        ):
-            recorder.main()
-
-        tray.assert_called_once_with(_SERVER)
-        serve.assert_called_once_with(config, tray.return_value, recorder.RefreshMode.DELAYED)
-
-    def test_auto_headless(self):
-        config = {
-            "encoding": {"enabled": False},
-            "storage": {"database": "/unused"},
-        }
-
-        with (
-            patch.object(sys, "argv", ["recorder.py"]),
-            patch.object(recorder.logging, "basicConfig"),
-            patch.object(recorder, "load_config", return_value=config),
-            patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
-            patch.object(recorder, "InstanceLock"),
-            patch.dict(desktop.os.environ, {}, clear=True),
-            patch.dict(sys.modules, {"PySide6": None}),
-            patch.object(desktop, "TrayDriver") as tray,
-            patch.object(recorder, "_serve") as serve,
-        ):
-            recorder.main()
-
-        tray.assert_not_called()
-        serve.assert_called_once_with(config, None, recorder.RefreshMode.DELAYED)
+    def test_launch_modes(self):
+        config = {"server": _SERVER, "storage": {"database": "/unused"}}
+        cases = (
+            ([], {}, None),
+            ([], {"DISPLAY": ":0"}, "tray"),
+            (["--daemon"], {"DISPLAY": ":0"}, None),
+        )
+        for args, env, expected_tray in cases:
+            with (
+                self.subTest(args=args, env=env),
+                patch.object(sys, "argv", ["tivu", *args]),
+                patch.dict(os.environ, env, clear=True),
+                patch.dict(sys.modules, {"PySide6": None}),
+                patch.object(recorder.logging, "basicConfig"),
+                patch.object(recorder, "load_config", return_value=config),
+                patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
+                patch.object(recorder, "InstanceLock"),
+                patch.object(desktop, "TrayDriver", return_value="tray") as tray,
+                patch.object(recorder, "_serve") as serve,
+            ):
+                recorder.main()
+                serve.assert_called_once_with(config, expected_tray)
+                if expected_tray:
+                    tray.assert_called_once_with(_SERVER)
+                else:
+                    tray.assert_not_called()
 
     def test_shutdown_modes(self):
         for mode in ("headless", "tray", "signal", "failure"):
@@ -217,13 +162,17 @@ class LauncherTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(RuntimeError, "Tray failed"):
                     recorder._serve({"server": _SERVER}, tray)
+            elif mode == "headless":
+                with self.assertLogs("tivu.runtime", level="INFO") as logs:
+                    recorder._serve({"server": {**_SERVER, "host": "::1"}})
+                self.assertIn(f"Dashboard: http://[::1]:{_SERVER['port']}", "\n".join(logs.output))
             else:
                 recorder._serve({"server": _SERVER}, tray)
 
             service.return_value.stop.assert_called()
             server.return_value.shutdown.assert_called_once()
             server.return_value.server_close.assert_called_once()
-            thread.return_value.join.assert_called_once()
+            self.assertEqual(thread.return_value.join.call_count, 2)
 
             if mode == "headless":
                 service.return_value.wait.assert_called_once()

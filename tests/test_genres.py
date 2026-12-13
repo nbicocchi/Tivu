@@ -122,6 +122,7 @@ class GenreTests(unittest.TestCase):
 
         with (
             patch("tivu.guide.parse_epg", return_value=self._programmes),
+            patch("tivu.guide.schedule_ai") as schedule,
             patch("tivu.guide.Recommender") as recommender,
             self.assertLogs("tivu", level="DEBUG") as logs,
         ):
@@ -137,7 +138,7 @@ class GenreTests(unittest.TestCase):
         self.assertLess(downloaded, invoked)
         saved = store.save_source.call_args.args[2]
         self.assertEqual(saved[0]["categories"], ["Film", "Commedia"])
-        store.schedule_ai.assert_called_once()
+        schedule.assert_called_once()
 
     def test_skip_playlist_genres(self):
         reader = Mock()
@@ -154,7 +155,7 @@ class GenreTests(unittest.TestCase):
         saved = store.save_source.call_args.args[2]
         self.assertEqual(saved[0]["categories"], ["Movie", "Film", "Comedy"])
         self._driver.normalize.assert_not_called()
-        store.schedule_ai.assert_not_called()
+        store.ai_queue.assert_not_called()
 
 
 class GenreDriverTests(unittest.TestCase):

@@ -77,8 +77,14 @@ def parse_channels(text, disabled=()):
         line = line.strip()
 
         if line.startswith(_M3U_ENTRY_PREFIX):
-            attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', line))
-            name = line.rsplit(",", 1)[-1].strip()
+            # Only unquoted commas separate metadata from the display name.
+            entry = re.match(r'^((?:[^",]|"[^"]*")*),(.*)$', line)
+            if entry is None:
+                pending = None
+                continue
+
+            attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', entry[1]))
+            name = entry[2].strip()
             pending = {
                 "name": name, "epg_id": attrs.get("tvg-id", ""),
                 "alias": attrs.get("tvg-name", ""), "url": "",

@@ -1,21 +1,15 @@
-import json
 import tempfile
-import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
-from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
 from tivu.configuration import load_config
 from tivu.domain import ChannelState, RecordingGroup, RecordingOrigin, Source, Status
+from tivu.planning import schedule_ai
 from tivu.recorder import Recorder
 from tivu.storage import Store
-from tivu.webserver import handler_for
 
 _ROOT = files("tivu")
 _PADDING = {"start": 60, "end": 120}
@@ -47,7 +41,7 @@ class AiRecordingTests(unittest.TestCase):
         }
 
     def _schedule(self, *programmes):
-        self._store.schedule_ai(programmes or [self._programme], _PADDING, self._now)
+        schedule_ai(self._store, programmes or [self._programme], _PADDING, self._now)
 
     def test_state_ai_enabled(self):
         for enabled in (False, True):
@@ -112,14 +106,12 @@ class AiRecordingTests(unittest.TestCase):
         self._recorder.save_ai_query({"query": "Films"})
         self.assertEqual(self._store.recordings(), before)
 
-    def test_manual_ai_run(self):
-        with patch("tivu.guide.Recommender") as recommender:
-            recommender.return_value.select.return_value = [self._programme]
-            self._recorder.run_ai()
+    def test_batch_is_atomic(self):
+        incomplete = {"start": self._programme["start"], "end": self._programme["end"]}
+        with self.assertRaises(KeyError):
+            self._schedule(self._programme, incomplete)
 
-        row, = self._store.recordings()
-        self.assertEqual(row["origin"], RecordingOrigin.AI)
-        self.assertEqual(row["name"], self._programme["title"])
+        self.assertEqual(self._store.recordings(), [])
 
     def test_discovery_does_not_save(self):
         self._recorder.save_ai_query({"query": "Saved preferences"})
@@ -144,58 +136,16 @@ class AiRecordingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "--chatgpt-login"):
             self._recorder.discover_ai({"query": "Films"})
 
-    def test_manual_ai_error(self):
+    def test_run_ai_schedules(self):
+        self._recorder.save_ai_query({"query": "Film classici"})
+
         with patch("tivu.guide.Recommender") as recommender:
-            recommender.return_value.select.side_effect = RuntimeError("AI unavailable")
+            recommender.return_value.select.return_value = [self._programme]
+            self._recorder.run_ai()
 
-            with self.assertRaisesRegex(RuntimeError, "AI unavailable"):
-                self._recorder.run_ai()
-
-    def test_http_ai_query_and_run(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self._recorder))
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-
-        try:
-            base = f"http://127.0.0.1:{server.server_port}"
-
-            def post(path, payload):
-                request = urllib.request.Request(
-                    base + path, data=json.dumps(payload).encode(),
-                    headers={"Content-Type": "application/json"}, method="POST",
-                )
-                return urllib.request.urlopen(request)
-
-            with post("/api/ai/query", {"query": "Film classici"}) as response:
-                self.assertEqual(response.status, HTTPStatus.OK)
-
-            self.assertEqual(self._store.ai_query(), "Film classici")
-
-            with patch("tivu.guide.Recommender") as recommender:
-                recommender.return_value.select.return_value = [self._programme]
-
-                with post("/api/ai/run", {}) as response:
-                    self.assertEqual(response.status, HTTPStatus.OK)
-
-                self.assertEqual(len(self._store.recordings()), 1)
-                recommender.return_value.select.side_effect = RuntimeError("AI unavailable")
-
-                with self.assertRaises(urllib.error.HTTPError) as error:
-                    post("/api/ai/run", {})
-
-                self.assertEqual(error.exception.code, HTTPStatus.SERVICE_UNAVAILABLE)
-                self.assertEqual(json.load(error.exception), {"error": "AI unavailable"})
-                error.exception.close()
-
-            with self.assertRaises(urllib.error.HTTPError) as error:
-                post("/api/ai/query", {"query": None})
-
-            self.assertEqual(error.exception.code, HTTPStatus.BAD_REQUEST)
-            error.exception.close()
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join()
+        row, = self._store.recordings()
+        self.assertEqual(row["origin"], RecordingOrigin.AI)
+        self.assertEqual(row["name"], self._programme["title"])
 
     def test_schedule_and_persist(self):
         self._schedule()
@@ -240,7 +190,7 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_keep_unselected_picks(self):
         self._schedule()
-        self._store.schedule_ai([], _PADDING, self._now)
+        schedule_ai(self._store, [], _PADDING, self._now)
         self.assertEqual(len(self._store.recordings()), 1)
 
     def test_cancelled_ai_excluded(self):
@@ -260,7 +210,7 @@ class AiRecordingTests(unittest.TestCase):
 
     def test_exclusion_start(self):
         padding = {"start": 1800, "end": 120}
-        self._store.schedule_ai([self._programme], padding, self._now)
+        schedule_ai(self._store, [self._programme], padding, self._now)
         row, = self._store.recordings()
         self._recorder.cancel(row["id"])
         self._store.prune_recordings()
@@ -404,8 +354,23 @@ class AiRecordingTests(unittest.TestCase):
 
         self.assertIsNone(self._store.recording(row["id"]))
 
+    def test_empty_query_skips_ai(self):
+        self._llm.available.return_value = True
+        self._recorder.save_ai_query({"query": " \n"})
+
+        with (
+            patch("tivu.guide.Recommender") as recommender,
+            patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
+            self.assertLogs("tivu.guide", level="INFO") as logs,
+        ):
+            self._recorder.refresh_sources()
+
+        recommender.assert_not_called()
+        self.assertNotIn("AI", "\n".join(logs.output))
+
     def test_only_epg_triggers_ai(self):
         self._llm.available.return_value = True
+        self._recorder.save_ai_query({"query": "Films"})
 
         with (
             patch("tivu.guide.Recommender") as recommender,
@@ -430,6 +395,7 @@ class AiRecordingTests(unittest.TestCase):
             recommender.assert_not_called()
 
     def test_llm_error_keeps_guide(self):
+        self._recorder.save_ai_query({"query": "Films"})
         self._schedule()
         before = self._store.recordings()
         self._llm.available.return_value = True

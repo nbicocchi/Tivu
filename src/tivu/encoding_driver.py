@@ -1,6 +1,6 @@
 """FFmpeg encoding and verified, crash-safe output publication."""
 
-import math
+import logging
 import subprocess
 from fractions import Fraction
 from os import SEEK_END, read, set_blocking
@@ -8,17 +8,15 @@ from pathlib import Path
 from signal import Signals
 
 from .domain import (
-    ENCODED_SUFFIX,
     FFMPEG_COMMAND,
     PERCENT_MAX,
     EncodingPhase,
+    encoded_name,
 )
-from .probe_driver import MediaProbe
+from .probe_driver import MediaProbe, check_video, media_duration
 
 _CLEAN_EXIT = 0
 _STOP_TIMEOUT = 5
-_DURATION_TOLERANCE = 2
-_DURATION_RATIO = 0.01
 _TEMP_SUFFIX = ".encoding"
 _LOG_SUFFIX = ".encoding.log"
 _PROGRESSIVE_FIELDS = {"progressive", "unknown"}
@@ -26,6 +24,7 @@ _ERROR_TAIL_BYTES = 4096
 _PROGRESS_READ_BYTES = 65_536
 _MICROSECONDS_PER_SECOND = 1_000_000
 _PROGRESS_TARGET = "pipe:1"
+_LOG = logging.getLogger(__name__)
 
 
 def _process_error(command, code, detail):
@@ -43,7 +42,6 @@ class EncodingDriver:
         self._directory = Path(directory).resolve()
         self._process = None
         self._source_info = None
-        self._verifying = False
         self._pipe = None
         self._buffer = b""
         self._elapsed = 0
@@ -104,32 +102,27 @@ class EncodingDriver:
             self._pipe = None
 
     def progress(self):
+        if self._probe is not None:
+            return {"phase": EncodingPhase.VERIFYING, "progress": None}
+
         percent = None
 
-        try:
-            duration = float(self._source_info["format"]["duration"])
-        except (KeyError, TypeError, ValueError):
-            duration = 0
-
-        if math.isfinite(duration) and duration > 0:
+        duration = media_duration(self._source_info)
+        if duration:
             percent = round(max(0, min(PERCENT_MAX, PERCENT_MAX * self._elapsed / duration)), 1)
 
-        return {
-            "phase": EncodingPhase.VERIFYING if self._verifying else EncodingPhase.ENCODING,
-            "progress": percent,
-        }
+        return {"phase": EncodingPhase.ENCODING, "progress": percent}
 
     def start(self, job):
         source = job["source"]
         path = self._path(source)
 
-        if self._path(source + ENCODED_SUFFIX).exists():
+        if self._path(encoded_name(source)).exists():
             raise FileExistsError("Encoded output already exists")
 
         self.discard(source)
         self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
         self._source_info = None
-        self._verifying = False
         self._probe = MediaProbe(path)
 
     def _encode(self, job):
@@ -151,7 +144,6 @@ class EncodingDriver:
         if encoder.endswith("_nvenc"):
             options = ["-rc", "vbr", "-cq", quality, "-b:v", "0"]
 
-        self._verifying = False
         self._spawn(source, [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
             "-i", str(path), "-map", "0:v", "-map", "0:a?",
@@ -163,6 +155,7 @@ class EncodingDriver:
         return [stream for stream in info["streams"] if stream["codec_type"] == kind]
 
     def _check_metadata(self, output):
+        check_video(output)
         original = self._source_info
 
         for kind in ("video", "audio"):
@@ -187,13 +180,6 @@ class EncodingDriver:
                     if fps != encoded_fps:
                         raise ValueError("Encoded frame rate changed")
 
-        before = float(original["format"]["duration"])
-        after = float(output["format"]["duration"])
-        tolerance = max(_DURATION_TOLERANCE, before * _DURATION_RATIO)
-
-        if not all(map(math.isfinite, (before, after))) or before <= 0 or abs(before - after) > tolerance:
-            raise ValueError("Encoded duration changed")
-
     def poll(self, job):
         if self._probe is not None:
             info = self._probe.poll()
@@ -203,13 +189,12 @@ class EncodingDriver:
 
             self._probe = None
 
-            if self._source_info is None:
-                self._source_info = info
-                self._encode(job)
-            else:
+            if self._source_info is not None:
                 self._check_metadata(info)
-                self._verify(job["source"])
+                return True
 
+            self._source_info = info
+            self._encode(job)
             return None
 
         self._read_progress()
@@ -228,48 +213,48 @@ class EncodingDriver:
                 log.seek(max(0, log.tell() - _ERROR_TAIL_BYTES))
                 detail = log.read()
 
-            raise _process_error("FFmpeg encoding/verification", code, detail)
-
-        if self._verifying:
-            return True
+            raise _process_error("FFmpeg encoding", code, detail)
 
         source = job["source"]
+        _LOG.info("Encoded video verification started: source=%s", source)
         self._probe = MediaProbe(self._path(source + _TEMP_SUFFIX))
         return None
 
-    def _verify(self, source):
-        self._verifying = True
-        # Decode every output stream before publishing and deleting the original.
-        self._spawn(source, [
-            FFMPEG_COMMAND, "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
-            "-i", str(self._path(source + _TEMP_SUFFIX)), "-map", "0:v", "-map", "0:a?",
-            "-f", "null", "-",
-        ])
-        return None
-
     def publish(self, source):
+        original = self._path(source)
         temporary = self._path(source + _TEMP_SUFFIX)
-        output = self._path(source + ENCODED_SUFFIX)
+        output = self._path(encoded_name(source))
 
         # Persisted READY jobs can resume publication and either unlink after a crash.
         if not output.exists():
             output.hardlink_to(temporary)
+        elif original.exists() and (not temporary.exists() or not output.samefile(temporary)):
+            raise FileExistsError(f"Cannot verify existing encoded output: {output.name}")
 
-        temporary.unlink(missing_ok=True)
-        self._path(source).unlink(missing_ok=True)
+        original.unlink(missing_ok=True)
         self._path(source + ".log").unlink(missing_ok=True)
         self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
 
     def discard(self, source):
         # Remove partial media but retain diagnostics until the next attempt.
         self._path(source + _TEMP_SUFFIX).unlink(missing_ok=True)
 
+    def source_exists(self, source):
+        try:
+            self._path(source).stat()
+        except FileNotFoundError:
+            return False
+
+        return True
+
     def delete(self, source):
         # Resolve every path before deleting; the caller must first stop this job.
         paths = [
             self._path(source + suffix)
-            for suffix in ("", _TEMP_SUFFIX, ENCODED_SUFFIX, ".log", _LOG_SUFFIX)
+            for suffix in ("", _TEMP_SUFFIX, ".log", _LOG_SUFFIX)
         ]
+        paths.append(self._path(encoded_name(source)))
 
         for path in paths:
             path.unlink(missing_ok=True)

@@ -1,11 +1,12 @@
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from guide_data import _EPG, _PLAYLIST
 
-from tivu.domain import RefreshMode, Source
+from tivu.domain import SECONDS_PER_MINUTE, Source
 from tivu.guide import GuideService
+from tivu.recorder import Recorder
 from tivu.sources import parse_channels
 
 
@@ -43,32 +44,58 @@ class RefreshLoopTests(unittest.TestCase):
         self.assertEqual(reader.fetch.call_count, len(Source))
         self.assertEqual(store.fail_source.call_count, len(Source))
 
-    def _run_loop(self, *args):
+    def test_startup_refresh(self):
+        now = 1_000
+        interval = SECONDS_PER_MINUTE
+        refresh = list(map(call, Source))
+        cases = (
+            ("first launch", {}, refresh),
+            ("missing EPG", {Source.CHANNELS: now}, refresh),
+            ("failed playlist", {Source.CHANNELS: None, Source.EPG: now}, refresh),
+            ("stale playlist", {Source.CHANNELS: now - interval - 1, Source.EPG: now}, refresh),
+            ("stale EPG", {Source.CHANNELS: now, Source.EPG: now - interval - 1}, refresh),
+            ("fresh", {Source.CHANNELS: now, Source.EPG: now - interval}, []),
+        )
+
+        for label, successes, expected in cases:
+            with self.subTest(label=label):
+                self._check_startup(now, interval, successes, expected)
+
+    def _check_startup(self, now, interval, successes, expected):
         clock = [0]
+        config = {"sources": {"refresh_minutes": interval / SECONDS_PER_MINUTE, "disable_channels": []}}
         stop = Mock()
-        stop.is_set.side_effect = lambda: clock[0] > 60
+        stop.is_set.side_effect = lambda: clock[0] > 2 * interval
+        store = Mock()
+        store.source_status.return_value = [
+            {"name": source, "last_success": success} for source, success in successes.items()
+        ]
+        store.channels.return_value = parse_channels(_PLAYLIST)
+        reader = Mock()
+        reader.cached.return_value = None
+        reader.fetch.side_effect = [_PLAYLIST.encode(), _EPG]
+        llm = Mock()
+        llm.available.return_value = False
 
-        def advance(seconds):
+        instance = Recorder.__new__(Recorder)
+        instance._config = config
+        instance._guide = GuideService(config, store, reader, llm, threading.Lock(), stop)
+        instance._stop_event = stop
+        instance._cycle_ready = threading.Condition()
+        instance._archive_requested = False
+        ticks = []
+        instance._periodic_cycle = lambda: ticks.append(clock[0])
+
+        def wait(predicate, seconds):
             clock[0] += seconds
+            return predicate()
 
-        stop.wait.side_effect = advance
-        instance = GuideService(
-            {"sources": {"refresh_minutes": 1}, "llm": {}},
-            Mock(), Mock(), Mock(), threading.Lock(), stop,
-        )
-        downloads = []
-        instance.refresh = lambda source: downloads.append((source, clock[0]))
+        with (
+            patch.object(instance._cycle_ready, "wait_for", side_effect=wait),
+            patch("tivu.recorder.time.monotonic", side_effect=lambda: clock[0]),
+            patch("tivu.guide.time.time", return_value=now),
+        ):
+            instance.refresh_loop()
 
-        with patch("tivu.guide.time.monotonic", side_effect=lambda: clock[0]):
-            instance.refresh_loop(*args)
-
-        return downloads
-
-    def test_delayed_first_refresh(self):
-        self.assertEqual(self._run_loop(), [(source, 60) for source in Source])
-
-    def test_forced_then_periodic(self):
-        self.assertEqual(
-            self._run_loop(RefreshMode.IMMEDIATE),
-            [(source, tick) for tick in (0, 60) for source in Source],
-        )
+        self.assertEqual(reader.fetch.call_args_list, expected)
+        self.assertEqual(ticks, [interval, 2 * interval])

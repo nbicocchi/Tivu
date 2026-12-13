@@ -3,13 +3,13 @@
 import logging
 import time
 
-from .domain import SECONDS_PER_MINUTE, RefreshMode, Source
+from .domain import Source
 from .genres import GenreNormalizer
+from .planning import schedule_ai
 from .recommendations import Recommender
 from .sources import parse_channels, parse_epg
 
 _LOG = logging.getLogger(__name__)
-_SOURCE_POLL_SECONDS = 1
 
 
 class GuideService:
@@ -34,49 +34,74 @@ class GuideService:
         programmes = parse_epg(cached, channels, now) if cached is not None else []
         return channels, programmes
 
-    def refresh_sources(self):
-        # Publish channels before resolving guide entries against them.
-        errors = []
+    def refresh_sources(self, *, stale_after=None):
+        # Check freshness under the same lock as refresh and reset.
+        with self._lock:
+            if stale_after is not None and self._is_fresh(stale_after):
+                return
 
-        for source in Source:
-            error = self.refresh(source)
+            errors = []
 
-            if error is not None:
-                errors.append(f"{source.value}: {error}")
+            # Publish channels before resolving guide entries against them.
+            for source in Source:
+                if self._stop_event.is_set():
+                    break
 
-        if errors:
-            raise RuntimeError("; ".join(errors))
+                error = self._refresh(source)
+
+                if error is not None:
+                    errors.append(f"{source.value}: {error}")
+
+            if errors:
+                raise RuntimeError("; ".join(errors))
+
+    def _is_fresh(self, max_age):
+        cutoff = time.time() - max_age
+        fresh = {
+            row["name"] for row in self._store.source_status()
+            if row["last_success"] is not None and row["last_success"] >= cutoff
+        }
+        return fresh.issuperset(Source)
 
     def refresh(self, name):
-        source = Source(name)
-
         with self._lock:
-            attempted = time.time()
+            return self._refresh(Source(name))
 
-            try:
-                _LOG.info("Source refresh started: source=%s", source.value)
-                data = self._reader.fetch(source)
-                _LOG.debug("Downloaded %s", source.value)
-                channels, programmes = self._source_snapshot(source, data, attempted)
+    def _refresh(self, source):
+        attempted = time.time()
 
-                if source == Source.EPG:
-                    self._genres.normalize(programmes)
+        try:
+            _LOG.info("Source refresh started: source=%s", source.value)
+            data = self._reader.fetch(source)
+            if self._stop_event.is_set():
+                return None
 
-                self._reader.cache(source, data)
-                self._store.save_source(source, channels, programmes, attempted)
-                _LOG.info(
-                    "Refreshed %s: channels=%d programmes=%d",
-                    source.value, len(channels), len(programmes),
-                )
-            except Exception as error:
-                _LOG.exception("Could not refresh %s", source.value)
-                self._store.fail_source(source, attempted, str(error))
-                return str(error)
+            _LOG.debug("Downloaded %s", source.value)
+            channels, programmes = self._source_snapshot(source, data, attempted)
 
-            if source == Source.EPG and self._llm.available():
-                self._refresh_ai()
+            if source == Source.EPG:
+                self._genres.normalize(programmes)
+
+            self._reader.cache(source, data)
+            self._store.save_source(source, channels, programmes, attempted)
+            _LOG.info(
+                "Refreshed %s: channels=%d programmes=%d",
+                source.value, len(channels), len(programmes),
+            )
+        except Exception as error:
+            _LOG.exception("Could not refresh %s", source.value)
+            self._store.fail_source(source, attempted, str(error))
+            return str(error)
+
+        if source == Source.EPG and not self._stop_event.is_set() and self._llm.available():
+            self._refresh_ai()
+
+        return None
 
     def _refresh_ai(self):
+        if not self._store.ai_query().strip():
+            return
+
         # An AI failure must not invalidate a successfully published guide.
         try:
             self._schedule_ai()
@@ -91,7 +116,7 @@ class GuideService:
             "start": recording["start_padding_seconds"],
             "end": recording["end_padding_seconds"],
         }
-        self._store.schedule_ai(programmes, padding, time.time())
+        schedule_ai(self._store, programmes, padding, time.time())
         _LOG.info("AI scheduling completed: selected=%d", len(programmes))
 
     def run_ai(self):
@@ -100,24 +125,7 @@ class GuideService:
             self._schedule_ai()
 
     def discover(self, query):
-        return Recommender(self._config, store=self._store, llm=self._llm).select(query)
-
-    def refresh_loop(self, mode=RefreshMode.DELAYED):
-        # Reuse cached data unless startup explicitly requests a download.
-        delay = SECONDS_PER_MINUTE * self._config["sources"]["refresh_minutes"]
-        first = time.monotonic() + delay if mode == RefreshMode.DELAYED else 0
-        due = {source: first for source in Source}
-
-        while not self._stop_event.is_set():
-            for source in due:
-                if self._stop_event.is_set():
-                    break
-
-                if time.monotonic() < due[source]:
-                    continue
-
-                self.refresh(source)
-                minutes = self._config["sources"]["refresh_minutes"]
-                due[source] = time.monotonic() + SECONDS_PER_MINUTE * minutes
-
-            self._stop_event.wait(_SOURCE_POLL_SECONDS)
+        _LOG.info("AI discovery started")
+        selected = Recommender(self._config, store=self._store, llm=self._llm).select(query)
+        _LOG.info("AI discovery completed: results=%d", len(selected))
+        return selected

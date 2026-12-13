@@ -1,12 +1,12 @@
 """SQLite repository; callers use domain operations, not SQL."""
 
 import json
+import logging
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
 from .domain import (
-    DEFAULT_ENCODING,
     ChannelState,
     EncodingState,
     RecordingGroup,
@@ -14,9 +14,9 @@ from .domain import (
     Source,
     Status,
 )
-from .planning import schedule_ai
 
 _DATABASE_TIMEOUT = 30
+_LOG = logging.getLogger(__name__)
 _RECOVERY_ERROR = "Daemon restarted; partial recording removed"
 _EXPIRED_ERROR = "Recording window expired"
 _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
@@ -232,11 +232,12 @@ class Store:
                 (title, row["ai_channel"], row["programme_start"]),
             )
 
-    def schedule_ai(self, programmes, padding, now):
-        # Keep policy outside SQL without splitting the atomic queue update.
+    @contextmanager
+    def ai_queue(self):
+        # Reconcile the entire queue in one write transaction.
         with self._connect() as db:
             db.execute(_WRITE_TRANSACTION)
-            schedule_ai(_AiQueue(db), programmes, padding, now)
+            yield _AiQueue(db)
 
     def series(self):
         return self._rows("SELECT * FROM series ORDER BY title,channel")
@@ -304,13 +305,55 @@ class Store:
                 (Status.CANCELLED, series_id, Status.SCHEDULED),
             )
 
+    def _revise_series(self, db, programmes, now):
+        # Match pending episodes by rule and broadcast start before adding new airings.
+        pending = db.execute(
+            "SELECT r.*, s.channel, s.end_padding FROM recordings r "
+            "JOIN series s ON s.id=r.series_id WHERE r.status=? AND r.programme_start>?",
+            (Status.SCHEDULED, now),
+        ).fetchall()
+        if not pending:
+            return 0, 0
+
+        guide = {
+            (p["title"], p["channel"], p["start"]): p for p in programmes
+            if p["end"] is not None and p["end"] > p["start"]
+        }
+        updated = removed = 0
+        for row in pending:
+            start = row["programme_start"]
+            programme = guide.get((row["name"], row["channel"], start))
+            if programme is None:
+                # Forget the airing too: a later EPG may restore it.
+                db.execute("DELETE FROM recordings WHERE id=?", (row["id"],))
+                db.execute(
+                    "DELETE FROM series_airings WHERE series_id=? AND start=?",
+                    (row["series_id"], start),
+                )
+                removed += 1
+                continue
+
+            end = programme["end"] + row["end_padding"]
+            if (row["url"], row["end"]) != (programme["url"], end):
+                db.execute(
+                    "UPDATE recordings SET url=?,end=? WHERE id=?",
+                    (programme["url"], end, row["id"]),
+                )
+                db.execute(
+                    "UPDATE series_airings SET end=? WHERE series_id=? AND start=?",
+                    (end, row["series_id"], start),
+                )
+                updated += 1
+
+        return updated, removed
+
     def _schedule_series(self, db, now):
         # Retain airing identities after pruning history, until their window expires.
         db.execute(
             "DELETE FROM series_airings WHERE end<=? OR series_id NOT IN (SELECT id FROM series)",
             (now,),
         )
-        db.execute(
+        added = db.execute(
             "INSERT OR IGNORE INTO recordings"
             "(name,url,start,end,created,series_id,programme_start) "
             "SELECT p.title,p.url,p.start-s.start_padding,p.end+s.end_padding,?,s.id,p.start "
@@ -323,13 +366,14 @@ class Store:
             "AND r.start<=p.start AND r.end>=p.end "
             "AND (r.series_id IS NULL OR r.programme_start=p.start))",
             (now, now),
-        )
+        ).rowcount
         db.execute(
             "INSERT OR IGNORE INTO series_airings "
             "SELECT series_id,programme_start,end FROM recordings "
             "WHERE series_id IN (SELECT id FROM series) AND programme_start IS NOT NULL AND end>?",
             (now,),
         )
+        return added
 
     def recording(self, recording_id):
         rows = self._rows("SELECT * FROM recordings WHERE id=?", (recording_id,))
@@ -368,44 +412,33 @@ class Store:
         # Hold the claim through process creation to serialize cancellation.
         with self._connect() as db:
             result = db.execute(
-                "UPDATE recordings SET status=?,file=?,error=NULL WHERE id=? AND status=?",
+                "UPDATE recordings SET status=?,file=?,error=NULL WHERE id=? AND status=? RETURNING *",
                 (Status.RECORDING, filename, recording_id, Status.SCHEDULED),
             )
-            yield result.rowcount > 0
+            row = result.fetchone()
+            yield dict(row) if row else None
 
-    def finish(self, recording_id, status, error=None, encoding=None):
+    def finish(self, recording_id, status, error=None):
         with self._connect() as db:
-            db.execute(_WRITE_TRANSACTION)
             db.execute(
                 "UPDATE recordings SET status=?,error=? WHERE id=? AND status!=?",
                 (status, error, recording_id, Status.CANCELLED),
             )
-            row = db.execute(
-                "SELECT * FROM recordings WHERE id=?", (recording_id,),
-            ).fetchone()
-
-            # Commit completion and its job together before pruning recording history.
-            if encoding and encoding["enabled"] and row and row["status"] == Status.COMPLETED:
-                db.execute(
-                    "INSERT OR IGNORE INTO encoding_jobs VALUES(?,?,?,?)",
-                    (row["file"], encoding["encoder"], encoding["quality"], EncodingState.PENDING),
-                )
 
     def encoding_jobs(self):
         return self._rows("SELECT * FROM encoding_jobs ORDER BY rowid")
 
+    def queue_encoding(self, sources, settings):
+        with self._connect() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO encoding_jobs VALUES(?,?,?,?)",
+                [(source, settings["encoder"], settings["quality"], EncodingState.PENDING)
+                 for source in sources],
+            )
+
     def set_encoding_state(self, source, state):
         with self._connect() as db:
             db.execute("UPDATE encoding_jobs SET state=? WHERE source=?", (state, source))
-
-    def cancel_encoding(self, source):
-        # Keep deletion pending even if publication won the race with Stop.
-        with self._connect() as db:
-            db.execute(
-                "INSERT INTO encoding_jobs VALUES(?,?,?,?) "
-                "ON CONFLICT(source) DO UPDATE SET state=excluded.state",
-                (source, DEFAULT_ENCODING["encoder"], DEFAULT_ENCODING["quality"], EncodingState.CANCELLED),
-            )
 
     def remove_encoding(self, source):
         with self._connect() as db:
@@ -448,6 +481,7 @@ class Store:
 
     def save_source(self, source, channels, programmes, attempted):
         # Publish one snapshot so the guide never sees a partial refresh.
+        updated = removed = 0
         with self._connect() as db:
             if source == Source.CHANNELS:
                 db.execute("DELETE FROM channels")
@@ -483,7 +517,15 @@ class Store:
                 "last_attempt=excluded.last_attempt,error=NULL",
                 (source, attempted, attempted),
             )
-            self._schedule_series(db, attempted)
+            if source == Source.EPG:
+                updated, removed = self._revise_series(db, programmes, attempted)
+
+            added = self._schedule_series(db, attempted)
+
+        if added or updated or removed:
+            _LOG.info(
+                "Recurring schedules refreshed: added=%d updated=%d removed=%d", added, updated, removed,
+            )
 
     def fail_source(self, source, attempted, error):
         with self._connect() as db:

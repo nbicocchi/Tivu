@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -68,15 +69,21 @@ check
             root = Path(directory)
             source = root / "src"
             package = root / "pkg"
-            source.mkdir()
-            (source / "tivu").symlink_to(_ROOT, target_is_directory=True)
+            checkout = source / "tivu"
+            checkout.mkdir(parents=True)
 
-            for path in (_ROOT / "packaging/aur").glob("tivu.*"):
-                (source / path.name).symlink_to(path)
+            # Keep build artifacts and local state out of the packaging fixture.
+            for name in ("src", "tests", "docs", "packaging", "scripts"):
+                shutil.copytree(
+                    _ROOT / name, checkout / name,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
+                )
 
-            (source / "tivu-desktop.service").symlink_to(
-                _ROOT / "packaging/aur/tivu-desktop.service",
-            )
+            for name in ("AGENTS.md", "LICENSE", "MANIFEST.in", "README.md", "pyproject.toml"):
+                shutil.copyfile(_ROOT / name, checkout / name)
+
+            for name in ("tivu.service", "tivu-desktop.service", "tivu.desktop"):
+                (source / name).symlink_to(checkout / "packaging/aur" / name)
 
             # Inspect installed files, not just the packaging recipe.
             subprocess.run(
@@ -111,21 +118,18 @@ check
             )
             self.assertIn("Tivu", result.stdout)
 
-            for name in (
-                "genres.py", "guide.py", "scheduler.py", "runtime.py", "planning.py",
-                "credentials.py", "source_driver.py", "capture_driver.py",
-                "library_driver.py", "instance_lock.py", "auth.py",
-                "llm_errors.py", "openai_driver.py", "openai_compatible_driver.py",
-                "config.toml", "web/index.html", "web/icon.svg", "web/view.js",
-            ):
-                self.assertTrue((app / name).is_file(), name)
-
+            # Check every shipped module and dashboard asset.
+            source_app = checkout / "src/tivu"
             self.assertEqual(
-                {path.name for path in app.glob("*.py")},
-                {path.name for path in (_ROOT / "src/tivu").glob("*.py")},
+                {path.name for path in app.glob("*.py")}, {path.name for path in source_app.glob("*.py")},
             )
+            self.assertEqual(
+                {path.name for path in (app / "web").iterdir()},
+                {path.name for path in (source_app / "web").iterdir()},
+            )
+            self.assertTrue((app / "config.toml").is_file())
 
-            archive = max((_ROOT / "dist").glob("tivu-*.tar.gz"), key=lambda path: path.stat().st_mtime)
+            archive, = (checkout / "dist").glob("tivu-*.tar.gz")
 
             with tarfile.open(archive) as stream:
                 names = stream.getnames()

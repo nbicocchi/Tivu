@@ -6,7 +6,12 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .domain import BYTES_PER_GB, STORAGE_HIGH_WATER, STORAGE_LOW_WATER
+from .domain import (
+    BYTES_PER_GB,
+    PART_MARK,
+    STORAGE_HIGH_WATER,
+    STORAGE_LOW_WATER,
+)
 
 _LOG = logging.getLogger(__name__)
 _VIDEO_SUFFIXES = {".ts", ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".mpeg", ".mpg"}
@@ -26,8 +31,8 @@ class PlaybackDriver:
 
 
 class LibraryDriver:
-    def __init__(self, command, directory):
-        self._player = PlaybackDriver(command)
+    def __init__(self, player, directory):
+        self._player = player
         self._directory = Path(directory).resolve()
 
     def _resolve(self, filename):
@@ -46,6 +51,9 @@ class LibraryDriver:
         rows = []
 
         for entry in self._directory.iterdir():
+            if entry.stem.endswith(PART_MARK):
+                continue
+
             try:
                 path = self._resolve(entry.name)
                 stat = path.stat()
@@ -55,6 +63,14 @@ class LibraryDriver:
             rows.append({"name": entry.name, "size": stat.st_size, "modified": stat.st_mtime})
 
         return sorted(rows, key=lambda row: row["name"].casefold())
+
+    def video_paths(self):
+        # Only regular archive files may participate in automatic deletion.
+        return [
+            path for path in self._directory.iterdir()
+            if not path.stem.endswith(PART_MARK) and path.suffix.lower() in _VIDEO_SUFFIXES
+            and not path.is_symlink() and path.is_file()
+        ]
 
     def play(self, filename):
         path = self._resolve(filename)

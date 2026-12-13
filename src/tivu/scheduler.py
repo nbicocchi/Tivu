@@ -16,26 +16,29 @@ _STORAGE_POLL_SECONDS = 10
 
 
 class Scheduler:
-    def __init__(self, settings, store, captures, storage, lock, stop_event, encoding, encoder):
+    def __init__(self, settings, store, captures, storage, lock, stop_event, encoder):
         self._settings = settings
         self._store = store
         self._captures = captures
         self._storage = storage
         self._lock = lock
         self._stop_event = stop_event
-        self._encoding = encoding
         self._encoder = encoder
         self._storage_due = 0
         self._active = {}
         self._attempts = {}
         self._retry_at = {}
         now = time.time()
+
         # A previous daemon may have died before disposing its last capture attempt.
         for row in self._store.recordings():
-            if row["file"] and row["status"] in (Status.RECORDING, Status.SCHEDULED):
-                if not self._discard(row["file"]):
-                    raise OSError("Could not clean interrupted recording")
+            if not row["file"] or row["status"] not in (Status.RECORDING, Status.SCHEDULED):
+                continue
 
+            if not self._discard(row["file"]):
+                raise OSError("Could not clean interrupted recording")
+
+        self._captures.discard_parts()
         self._store.recover(now)
         self._store.expire(now)
         self._prune_recordings()
@@ -51,7 +54,7 @@ class Scheduler:
             self._retry_at.clear()
 
     def stop_recording(self, recording_id, source):
-        # Serialize Stop with completion/publication so no later encoding can escape it.
+        # Serialize Stop with capture handoff and encoded publication.
         with self._lock:
             row = self._store.recording(recording_id) if recording_id is not None else None
 
@@ -72,11 +75,11 @@ class Scheduler:
                 self._store.cancel(recording_id)
                 return
 
-            if row and row["file"]:
-                source = row["file"]
+            if recording_id is None and source is not None:
+                self._encoder.stop_job(source)
+                return
 
-            if source is not None:
-                self._encoder.cancel(source)
+            raise ValueError("Recording not found or no longer active")
 
     def _launch(self, row):
         filename = self._captures.filename(row)
@@ -86,13 +89,13 @@ class Scheduler:
                 return
 
             try:
-                capture = self._captures.start(row, filename)
+                capture = self._captures.start(claimed, filename)
             except OSError:
                 self._discard(filename)
                 raise
 
-            self._active[row["id"]] = (row["end"], capture)
-            _LOG.info("Recording started: id=%s end=%s", row["id"], row["end"])
+            self._active[row["id"]] = (claimed["end"], capture)
+            _LOG.info("Recording started: id=%s end=%s", row["id"], claimed["end"])
 
     def _stop_reason(self, recording_id, end, now):
         row = self._store.recording(recording_id)
@@ -115,7 +118,7 @@ class Scheduler:
 
             return capture.reason
 
-        # The capture driver verifies requested media duration before reporting success.
+        # Finished captures are checked by the archive worker.
         if code == _CLEAN_EXIT:
             return Status.COMPLETED
 
@@ -134,7 +137,7 @@ class Scheduler:
         if status == Status.INTERRUPTED:
             return _STOPPED_ERROR
 
-        return f"FFmpeg exited early (code {code}); see recording log"
+        return f"Capture failed (code {code})"
 
     def _poll_active(self, now):
         for recording_id, (end, capture) in list(self._active.items()):
@@ -150,9 +153,15 @@ class Scheduler:
 
             del self._active[recording_id]
             status = self._exit_status(recording_id, end, capture, code, now)
-            self._store.finish(
-                recording_id, status, self._exit_error(status, code), self._encoding,
-            )
+            error = self._exit_error(status, code)
+            if status == Status.COMPLETED:
+                try:
+                    capture.complete()
+                except (OSError, ValueError) as failure:
+                    _LOG.error("Could not complete capture %s: %s", recording_id, failure)
+                    status, error = Status.FAILED, str(failure)
+
+            self._store.finish(recording_id, status, error)
             self._finish_capture(recording_id, status)
 
     def _discard(self, filename):
@@ -164,7 +173,7 @@ class Scheduler:
             return False
 
     def _finish_capture(self, recording_id, status):
-        # Cancellation may win while FFmpeg is exiting; only completed captures encode.
+        # Cancellation may win while FFmpeg is exiting; retain only finished files.
         row = self._store.recording(recording_id)
 
         if row["status"] == Status.CANCELLED:
@@ -212,25 +221,19 @@ class Scheduler:
 
     def scheduler_loop(self):
         # Drain active captures before the process exits.
-        try:
-            while not self._stop_event.is_set() or self._active:
-                now = time.time()
-                with self._lock:
-                    self._poll_active(now)
-                    self._prune_recordings()
-                    if not self._stop_event.is_set():
-                        self._encoder.tick()
-
-                if self._stop_event.is_set():
-                    time.sleep(_SHUTDOWN_POLL_SECONDS)
-                    continue
-
-                self._clean_storage()
-                self._launch_due(now)
-                self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
-        finally:
+        while not self._stop_event.is_set() or self._active:
+            now = time.time()
             with self._lock:
-                self._encoder.stop()
+                self._poll_active(now)
+                self._prune_recordings()
+
+            if self._stop_event.is_set():
+                time.sleep(_SHUTDOWN_POLL_SECONDS)
+                continue
+
+            self._clean_storage()
+            self._launch_due(now)
+            self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
 
     def _prune_recordings(self):
         # Keep cancelled captures until their process exits.
@@ -240,9 +243,11 @@ class Scheduler:
             if row["id"] in self._active or not row["file"]:
                 continue
 
-            if row["status"] not in (Status.SCHEDULED, Status.RECORDING, Status.COMPLETED):
-                if not self._discard(row["file"]):
-                    protected.add(row["id"])
+            if (
+                row["status"] not in (Status.SCHEDULED, Status.RECORDING, Status.COMPLETED)
+                and not self._discard(row["file"])
+            ):
+                protected.add(row["id"])
 
         for recording_id in self._store.prune_recordings(tuple(protected)):
             self._attempts.pop(recording_id, None)

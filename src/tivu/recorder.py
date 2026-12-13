@@ -7,16 +7,18 @@ import time
 from importlib.metadata import version
 from urllib.parse import urlparse
 
+from .archive import ArchiveService
+from .archive_driver import ArchiveDriver
 from .capture_driver import CaptureDriver
 from .configuration import CONFIG_TEXT_KEY
 from .domain import (
-    DEFAULT_ENCODING,
+    CAPTURE_SUFFIXES,
     HTTP_SCHEMES,
     MAX_NAME_LENGTH,
+    SECONDS_PER_MINUTE,
     ChannelState,
     RecordingGroup,
     RecordingMode,
-    RefreshMode,
 )
 from .encoding import EncodingService
 from .encoding_driver import EncodingDriver
@@ -40,29 +42,32 @@ class Recorder:
         )
         self._captures = captures if captures is not None else CaptureDriver(
             config["recording"], config["storage"]["recordings_directory"],
-            config["time"]["timezone"],
         )
         self._stop_event = threading.Event()
-        self._library = LibraryDriver(
-            config["playback"]["command"], config["storage"]["recordings_directory"],
-        )
+        self._cycle_ready = threading.Condition()
+        self._cycle_busy = False
+        self._archive_requested = False
         self._player = PlaybackDriver(config["playback"]["command"])
+        self._library = LibraryDriver(self._player, config["storage"]["recordings_directory"])
         self._storage = StorageDriver(
             config["storage"]["recordings_directory"], config["storage"]["max_recordings_gb"],
         )
         self._source_lock = threading.Lock()
         self._file_lock = threading.Lock()
-        encoding = config.get("encoding", DEFAULT_ENCODING)
         self._encoding = EncodingService(
-            encoding, self._store,
+            config["encoding"], self._store,
             EncodingDriver(config["storage"]["recordings_directory"]),
+        )
+        self._archive = ArchiveService(
+            ArchiveDriver(self._library, self._stop_event), self._encoding,
+            self._file_lock, self._stop_event,
         )
         self._guide = GuideService(
             config, self._store, self._reader, self._llm, self._source_lock, self._stop_event,
         )
         self._scheduler = Scheduler(
             config["recording"], self._store, self._captures, self._storage,
-            self._file_lock, self._stop_event, encoding, self._encoding,
+            self._file_lock, self._stop_event, self._encoding,
         )
 
         # Report login availability before starting background workers.
@@ -70,6 +75,8 @@ class Recorder:
 
     def stop(self):
         self._stop_event.set()
+        with self._cycle_ready:
+            self._cycle_ready.notify_all()
 
     def wait(self):
         self._stop_event.wait()
@@ -121,7 +128,8 @@ class Recorder:
             _LOG.info("Recordings cleared: group=%s", group.value)
 
     def cancel(self, recording_id):
-        self._store.cancel(recording_id)
+        with self._file_lock:
+            self._store.cancel(recording_id)
         _LOG.info("Recording cancelled: id=%s", recording_id)
 
     def stop_recording(self, payload):
@@ -134,7 +142,7 @@ class Recorder:
             raise ValueError("Invalid recording ID")
 
         if source is not None and (
-            not isinstance(source, str) or not source.endswith((".ts", ".mkv"))
+            not isinstance(source, str) or not source.endswith(CAPTURE_SUFFIXES)
             or any(character in source for character in ("/", "\\", "\0"))
         ):
             raise ValueError("Invalid recording filename")
@@ -224,8 +232,77 @@ class Recorder:
             self._scheduler.reset()
             _LOG.info("Guide reset")
 
-    def refresh_loop(self, mode=RefreshMode.DELAYED):
-        self._guide.refresh_loop(mode)
+    def refresh_loop(self):
+        minutes = self._config["sources"]["refresh_minutes"]
+        interval = SECONDS_PER_MINUTE * minutes
+        _LOG.info("Periodic guide and archive processing: interval=%s min", minutes)
+        due = time.monotonic() + interval
+
+        # Warm the guide on this worker without starting archive processing.
+        try:
+            self._guide.refresh_sources(stale_after=interval)
+        except Exception:
+            _LOG.exception("Startup guide refresh failed")
+
+        while True:
+            with self._cycle_ready:
+                self._cycle_ready.wait_for(self._wake_cycle, max(0, due - time.monotonic()))
+                if self._stop_event.is_set():
+                    return
+
+                manual = self._archive_requested
+                self._archive_requested = False
+                self._cycle_busy = True
+
+            try:
+                if manual:
+                    self._process_archive()
+                else:
+                    self._periodic_cycle()
+            finally:
+                with self._cycle_ready:
+                    self._cycle_busy = False
+
+            if manual:
+                continue
+
+            # Keep the cadence, skipping ticks missed during a long cycle.
+            elapsed = max(0, time.monotonic() - due)
+            due += (elapsed // interval + 1) * interval
+
+    def _wake_cycle(self):
+        return self._archive_requested or self._stop_event.is_set()
+
+    def process_files(self):
+        # Send a manual request to the same worker that handles periodic jobs.
+        with self._cycle_ready:
+            if self._cycle_busy or self._wake_cycle():
+                return False
+
+            self._archive_requested = True
+            self._cycle_ready.notify()
+
+        _LOG.info("Manual archive processing requested")
+        return True
+
+    def _process_archive(self):
+        if self._stop_event.is_set():
+            return
+
+        try:
+            self._archive.run()
+        except Exception:
+            _LOG.exception("Archive processing failed")
+
+    def _periodic_cycle(self):
+        _LOG.info("Periodic cycle started")
+        try:
+            self._guide.refresh_sources()
+        except Exception:
+            _LOG.exception("Periodic guide refresh failed")
+
+        self._process_archive()
+        _LOG.info("Periodic cycle finished")
 
     def scheduler_loop(self):
         self._scheduler.scheduler_loop()
@@ -233,7 +310,7 @@ class Recorder:
     def state(self):
         # Read in-memory progress under the same lock used to advance encoding jobs.
         with self._file_lock:
-            encoding = self._encoding.jobs()
+            encoding = self._archive.jobs()
 
         return {
             "version": version("tivu"),

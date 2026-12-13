@@ -169,7 +169,11 @@ async function cancelRecording(id) {
 }
 
 async function stopRecording(button) {
-  if (!confirm("Stop and permanently delete this recording?")) {
+  const message = button.dataset.encodingStop !== undefined
+    ? "Stop encoding and keep the original file?"
+    : "Stop and permanently delete this recording?";
+
+  if (!confirm(message)) {
     return;
   }
 

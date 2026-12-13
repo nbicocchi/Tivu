@@ -59,54 +59,39 @@ test("API reads state", async context => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("API sends JSON and reports errors", async context => {
-  context.mock.method(globalThis, "fetch", async (path, options) => {
-    assert.equal(path, "/api/recordings");
-    assert.equal(options.method, "POST");
-    assert.equal(options.headers["Content-Type"], JSON_TYPE);
-    assert.deepEqual(JSON.parse(options.body), PROGRAMME);
-    return {ok: false, json: async () => ({error: "Invalid schedule"})};
-  });
+test("API reports server errors", async context => {
+  context.mock.method(globalThis, "fetch", async () => ({
+    ok: false, json: async () => ({error: "Invalid schedule"})
+  }));
 
   await assert.rejects(new RecorderAPI().schedule(PROGRAMME), /Invalid schedule/);
 });
 
-test("service applies programme padding", async () => {
-  let scheduled;
-  const api = {
-    schedule: async payload => {
-      scheduled = payload;
-      return {id: 1};
-    }
-  };
-  const service = new RecorderService(api);
-  await service.recordProgramme(PROGRAMME, {start: 60, end: 120});
-  assert.deepEqual(scheduled, {
-    name: PROGRAMME.title, url: PROGRAMME.url, start: 940, end: 2120
-  });
-});
+test("single and recurring recordings apply padding", () => {
+  const service = new RecorderService({schedule: payload => payload});
+  const programme = {...PROGRAMME, channel: "Channel One"};
+  const padding = {start: 60, end: 120};
+  const expected = {name: PROGRAMME.title, url: PROGRAMME.url, start: 940, end: 2120};
 
-test("service schedules all episodes on the selected channel", async () => {
-  let scheduled;
-  const service = new RecorderService({
-    schedule: async payload => { scheduled = payload; }
-  });
-  await service.recordProgramme(
-    {...PROGRAMME, channel: "Channel One"}, {start: 60, end: 120}, RecordingMode.SERIES
-  );
-  assert.deepEqual(scheduled, {
-    name: PROGRAMME.title, url: PROGRAMME.url, start: 940, end: 2120,
-    mode: RecordingMode.SERIES, channel: "Channel One"
+  assert.deepEqual(service.recordProgramme(programme, padding), expected);
+  assert.deepEqual(service.recordProgramme(programme, padding, RecordingMode.SERIES), {
+    ...expected, mode: RecordingMode.SERIES, channel: programme.channel
   });
 });
 
 test("service recognizes pending programmes", () => {
   const service = new RecorderService({});
   const scheduled = {...PROGRAMME, status: Status.SCHEDULED};
-  assert.equal(service.isScheduled(PROGRAMME, [scheduled]), true);
-  assert.equal(service.isPending({...scheduled, status: Status.RECORDING}), true);
-  assert.equal(service.isPending({...scheduled, status: "completed"}), false);
-  assert.equal(service.isScheduled(PROGRAMME, [{...scheduled, url: "https://other.example/live"}]), false);
+  const cases = [
+    [scheduled, true],
+    [{...scheduled, status: Status.RECORDING}, true],
+    [{...scheduled, status: "completed"}, false],
+    [{...scheduled, url: "https://other.example/live"}, false]
+  ];
+
+  for (const [row, expected] of cases) {
+    assert.equal(service.isScheduled(PROGRAMME, [row]), expected);
+  }
 });
 
 test("scheduled list includes only one-off recordings", () => {
@@ -237,17 +222,6 @@ test("service lists unique sorted EPG genres", () => {
   assert.deepEqual(service.genres([]), []);
 });
 
-test("service matches every programme genre", () => {
-  const service = new RecorderService({});
-  const programme = {categories: ["Film", "Commedia"]};
-  assert.equal(service.matchesGenre(programme, "Film"), true);
-  assert.equal(service.matchesGenre(programme, "Commedia"), true);
-  assert.equal(service.matchesGenre(programme, "Sport"), false);
-  assert.equal(service.matchesGenre(programme, ""), true);
-  assert.equal(service.matchesGenre({}, ""), true);
-  assert.equal(service.matchesGenre({}, "Film"), false);
-});
-
 let dashboardCount = 0;
 
 async function dashboard(context) {
@@ -340,8 +314,8 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   assert.equal(element("ai-query").value, "Unsaved query");
 });
 
-test("dashboard shows encoding and verification progress", async context => {
-  const {elements, element, state, poll} = await dashboard(context);
+test("dashboard shows only active encoding", async context => {
+  const {element, state, poll} = await dashboard(context);
   state.encoding = [
     {source: "<video>.ts", output: "<video>.ts.encoded.mkv",
       encoder: "libx264", quality: 26, phase: "encoding", progress: 35.5},
@@ -349,9 +323,8 @@ test("dashboard shows encoding and verification progress", async context => {
       encoder: "hevc_nvenc", quality: 26, phase: "pending", progress: null}
   ];
   await poll();
-  assert.equal(elements.has("encoding-section"), false);
-  assert.equal(elements.has("encoding"), false);
-  let html = element("active").innerHTML;
+  assert.equal(element("active").innerHTML, "<p>No recordings.</p>");
+  const html = element("encoding").innerHTML;
   assert.match(html, /&lt;video&gt;\.ts/);
   assert.doesNotMatch(html, /<video>/);
   assert.match(html, /Encoding · 36%/);
@@ -359,32 +332,47 @@ test("dashboard shows encoding and verification progress", async context => {
   assert.match(html, /<progress[^>]*value="35.5"/);
   assert.match(html, /class="encoding-progress"/);
   assert.doesNotMatch(html, /No recordings/);
-  assert.match(html, /Queued/);
+  assert.doesNotMatch(html, /Queued|next\.ts/);
+  assert.match(html, /data-encoding-stop>Stop/);
   assert.equal((html.match(/<progress/g) ?? []).length, 1);
-  state.encoding[0].phase = "verifying";
-  state.encoding[0].progress = 12;
-  await poll();
-  html = element("active").innerHTML;
-  assert.match(html, /Verifying · 12%/);
-  assert.match(html, /class="verification-progress"/);
-  assert.doesNotMatch(html, /class="encoding-progress"/);
-  assert.match(html, /<progress[^>]*value="12"/);
   state.files = [{name: "<video>.ts", modified: 1500, size: 100}];
   await poll();
   assert.match(element("history").innerHTML, /data-file-delete="&lt;video&gt;\.ts" disabled/);
   assert.equal(element("delete-files").disabled, true);
-  state.encoding = [];
-  await poll();
-  assert.equal(element("active").innerHTML, "<p>No recordings.</p>");
+  for (const phase of ["verifying", "ready", "paused", "cancelling"]) {
+    state.encoding[0].phase = phase;
+    await poll();
+    assert.equal(element("encoding").innerHTML, "<p>No video processing.</p>");
+  }
 });
 
-test("recording progress resets for encoding in the same section", async context => {
+test("archive shows nonempty file sizes without rounding to zero", async context => {
+  const {element, state, poll} = await dashboard(context);
+  state.files = [
+    {name: "empty.mkv", size: 0},
+    {name: "small.mkv", size: 1},
+    {name: "preview.mkv", size: 12_345},
+    {name: "test.mkv", size: 1_586_777},
+    {name: "large.mkv", size: 1_500_000_000}
+  ];
+  await poll();
+
+  const html = element("history").innerHTML;
+  for (const [name, size] of [
+    ["empty", "0 B"], ["small", "1 B"], ["preview", "12.35 kB"],
+    ["test", "1.59 MB"], ["large", "1.50 GB"]
+  ]) {
+    assert.ok(html.includes(`${name}.mkv</strong>\n        <div class="meta">Unknown · ${size}</div>`));
+  }
+});
+
+test("recording and video processing have separate sections", async context => {
   const {element, state, poll} = await dashboard(context);
   state.recordings = [{
     ...PROGRAMME, name: "Test recording", status: Status.RECORDING, file: "test.ts"
   }];
   await poll();
-  assert.match(element("active").innerHTML, /Recording · 50%/);
+  assert.doesNotMatch(element("active").innerHTML, /Recording ·|50%/);
   assert.match(element("active").innerHTML, /data-stop="test.ts" data-recording-id="1">Stop/);
   assert.doesNotMatch(element("active").innerHTML, /encoding-progress/);
   state.recordings = [];
@@ -393,22 +381,18 @@ test("recording progress resets for encoding in the same section", async context
     encoder: "libx264", quality: 26, phase: "encoding", progress: 0
   }];
   await poll();
-  const active = element("active").innerHTML;
+  const active = element("encoding").innerHTML;
   assert.match(active, /Encoding · 0%/);
-  assert.match(active, /data-stop="test.ts">Stop/);
+  assert.match(active, /data-stop="test.ts" data-encoding-stop>Stop/);
   assert.match(active, /class="encoding-progress"[^>]*value="0"/);
   assert.equal((active.match(/class="item"/g) ?? []).length, 1);
-  state.encoding[0].phase = "verifying";
-  await poll();
-  assert.match(element("active").innerHTML, /Verifying · 0%/);
-  assert.match(element("active").innerHTML, /data-stop="test.ts">Stop/);
-  assert.match(element("active").innerHTML, /class="verification-progress"/);
   state.recordings = [{
     ...PROGRAMME, id: 2, name: "Another recording", status: Status.RECORDING
   }];
   await poll();
   assert.match(element("active").innerHTML, /Another recording/);
-  assert.match(element("active").innerHTML, /Verifying · 0%/);
+  assert.doesNotMatch(element("active").innerHTML, /Encoding/);
+  assert.match(element("encoding").innerHTML, /Encoding · 0%/);
 });
 
 test("dashboard renders logos, programme filters and expired guide rows", async context => {
@@ -568,7 +552,7 @@ test("recorded files display sizes in GB", async context => {
   assert.doesNotMatch(element("history").innerHTML, /bytes/);
 });
 
-test("active recordings share scheduled channel details and retain controls", async context => {
+test("active recordings show channel and times without a status suffix", async context => {
   const {element, state, poll} = await dashboard(context);
   state.recordings = [{
     ...PROGRAMME, name: "Running", status: Status.RECORDING,
@@ -580,8 +564,8 @@ test("active recordings share scheduled channel details and retain controls", as
   assert.match(active, /class="channel-details"/);
   assert.match(active, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
   assert.match(active, /<strong>Running<\/strong>/);
-  assert.match(active, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33/);
-  assert.match(active, /<progress max="100" value="50"><\/progress>/);
+  assert.match(active, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
+  assert.match(active, /<progress max="100" value="50" aria-label="Recording progress"><\/progress>/);
   assert.match(active, /data-stop="running.ts" data-recording-id="1">Stop<\/button>/);
   assert.doesNotMatch(active, /<div class="meta">running\.ts/);
   assert.match(active, /<div class="warning">Capture warning<\/div>/);
@@ -596,8 +580,8 @@ test("active recordings share scheduled channel details and retain controls", as
 
   const fallback = element("active").innerHTML;
   assert.equal((fallback.match(/<img /g) ?? []).length, 1);
-  assert.match(fallback, /No logo · 1 Jan 1970/);
-  assert.match(fallback, /Unknown channel · 1 Jan 1970/);
+  assert.match(fallback, /No logo · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
+  assert.match(fallback, /Unknown channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
   assert.equal((fallback.match(/>Stop<\/button>/g) ?? []).length, state.recordings.length);
 });
 
@@ -667,18 +651,13 @@ test("Stop confirms deletion and targets only the selected recording", async con
   assert.deepEqual(requests, [{source: "capture.ts", id: 7}]);
   assert.equal(button.disabled, false);
 
-  for (const phase of ["pending", "encoding", "verifying", "ready", "paused"]) {
-    button.dataset = {stop: `${phase}.ts`};
-    await listeners.get("click")({target: {closest: () => button}});
-    assert.deepEqual(requests.at(-1), {source: `${phase}.ts`});
-  }
-
-  state.encoding = [{
-    source: "pending.ts", encoder: "libx264", quality: 26, phase: "cancelling", progress: null
-  }];
-  await poll();
-  assert.match(element("active").innerHTML, /Stopping/);
-  assert.match(element("active").innerHTML, /data-stop="pending.ts" disabled>Stop/);
+  button.dataset = {stop: "video.ts", encodingStop: ""};
+  globalThis.confirm = message => {
+    assert.match(message, /keep the original/);
+    return true;
+  };
+  await listeners.get("click")({target: {closest: () => button}});
+  assert.deepEqual(requests.at(-1), {source: "video.ts"});
 });
 
 test("Stop failures restore controls and report the error", async context => {

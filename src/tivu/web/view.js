@@ -2,15 +2,9 @@ import {RecordingGroup, RecordingMode, Status, ChannelState, EncodingPhase} from
 
 const MILLISECONDS_PER_SECOND = 1000;
 const PERCENT_MAX = 100;
-const ENCODING_LABELS = Object.freeze({
-  [EncodingPhase.PENDING]: "Queued",
-  [EncodingPhase.ENCODING]: "Encoding",
-  [EncodingPhase.VERIFYING]: "Verifying",
-  [EncodingPhase.READY]: "Finalizing",
-  [EncodingPhase.PAUSED]: "Paused",
-  [EncodingPhase.CANCELLING]: "Stopping"
-});
 const BYTES_PER_GB = 1_000_000_000;
+const BYTES_PER_MB = 1_000_000;
+const BYTES_PER_KB = 1_000;
 const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
 const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
@@ -21,6 +15,23 @@ const ENTITIES = Object.freeze({
 });
 const $ = id => document.getElementById(id);
 const escape = text => String(text ?? "").replace(/[&<>"']/g, c => ENTITIES[c]);
+
+// Pick a unit that keeps small recordings from rounding to zero.
+function formatSize(bytes) {
+  if (bytes >= BYTES_PER_GB) {
+    return `${(bytes / BYTES_PER_GB).toFixed(2)} GB`;
+  }
+
+  if (bytes >= BYTES_PER_MB) {
+    return `${(bytes / BYTES_PER_MB).toFixed(2)} MB`;
+  }
+
+  if (bytes >= BYTES_PER_KB) {
+    return `${(bytes / BYTES_PER_KB).toFixed(2)} kB`;
+  }
+
+  return `${bytes} B`;
+}
 
 // Read controller snapshots without owning requests or workflow state.
 export function createView(service, snapshot) {
@@ -52,18 +63,18 @@ export function createView(service, snapshot) {
       PERCENT_MAX * (Date.now() / MILLISECONDS_PER_SECOND - row.start) / (row.end - row.start)
     ));
 
-    // Share channel details across queued and active recordings, retaining progress.
+    // Both lists show channel and times; active recordings also show progress.
     return `<div class="item"><div class="channel-details">${channelIcon(channel)}
       <div class="details"><strong>${escape(row.name)}</strong>
-      <div class="meta">${escape(channel?.name || "Unknown channel")} · ${escape(format(row.start))} → ${escape(format(row.end))}${scheduled ? "" : ` · ${escape(row.status)}`}</div>
+      <div class="meta">${escape(channel?.name || "Unknown channel")} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
       ${row.file && !running ? `<div class="meta">${escape(row.file)}</div>` : ""}
       ${row.error ? `<div class="warning">${escape(row.error)}</div>` : ""}
-      ${running ? `<div class="meta">Recording · ${Math.round(progress)}%</div>
-        <progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
       </div></div><div class="actions">
       ${running ? `<button data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}">Stop</button>` : ""}
       ${scheduled ? `<button data-cancel="${row.id}">Cancel</button>` : ""}
-      </div></div>`;
+      </div>
+      ${running ? `<progress max="${PERCENT_MAX}" value="${progress}" aria-label="Recording progress"></progress>` : ""}
+      </div>`;
   }
 
   function programmeHTML(row, source = ProgrammeSource.GUIDE) {
@@ -87,21 +98,17 @@ export function createView(service, snapshot) {
   }
 
   function encodingHTML(row) {
-    const active = [EncodingPhase.ENCODING, EncodingPhase.VERIFYING, EncodingPhase.READY]
-      .includes(row.phase);
     const progress = Number.isFinite(row.progress)
       ? Math.max(0, Math.min(PERCENT_MAX, row.progress)) : null;
-    const label = ENCODING_LABELS[row.phase];
-    const progressClass = row.phase === EncodingPhase.VERIFYING
-      ? "verification-progress" : "encoding-progress";
+    const label = "Encoding";
 
-    // Reuse the active list with a distinct color and phase-local progress.
     return `<div class="item"><div class="details"><strong>${escape(row.source)}</strong>
-      <div class="meta">${escape(label)}${active && progress !== null ? ` · ${Math.round(progress)}%` : ""}</div>
-      <div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>
-      ${active ? `<progress class="${progressClass}" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
-        aria-label="${escape(label)} ${escape(row.source)}"></progress>` : ""}
-      </div><div class="actions"><button data-stop="${escape(row.source)}"${row.phase === EncodingPhase.CANCELLING ? " disabled" : ""}>Stop</button></div></div>`;
+      <div class="meta">${label}${progress !== null ? ` · ${Math.round(progress)}%` : ""}</div>
+      ${row.encoder ? `<div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>` : ""}
+      </div><div class="actions">
+        <button data-stop="${escape(row.source)}" data-encoding-stop>Stop</button></div>
+      <progress class="encoding-progress" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
+        aria-label="${label} · ${escape(row.source)}"></progress></div>`;
   }
 
   function renderGuide() {
@@ -188,18 +195,18 @@ export function createView(service, snapshot) {
           clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
       }
 
-      // Completed captures stay in Recording now while queued, encoding or verifying.
-      const encoding = id === "active" ? state.encoding.map(encodingHTML).join("") : "";
-      $(id).innerHTML = rows.map(recordingHTML).join("") + encoding ||
+      $(id).innerHTML = rows.map(recordingHTML).join("") ||
         (hasRules ? "" : "<p>No recordings.</p>");
     }
 
+    const processing = state.encoding.filter(row => row.phase === EncodingPhase.ENCODING);
+    $("encoding").innerHTML = processing.map(encodingHTML).join("") || "<p>No video processing.</p>";
     // Keep inputs and published outputs protected until their job leaves the queue.
     const protectedFiles = service.protectedFiles(state.recordings, state.encoding);
     $("delete-files").disabled = deletingFiles || !state.files.some(row => !protectedFiles.has(row.name));
     $("history").innerHTML = state.files.map(row =>
       `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
-        <div class="meta">${escape(format(row.modified))} · ${(row.size / BYTES_PER_GB).toFixed(2)} GB</div>
+        <div class="meta">${escape(format(row.modified))} · ${formatSize(row.size)}</div>
         </div><div class="actions"><button data-play="${escape(row.name)}">Play</button>
         <button data-file-delete="${escape(row.name)}"${protectedFiles.has(row.name) ? " disabled" : ""}>Delete</button></div></div>`
     ).join("") || "<p>No recorded files.</p>";

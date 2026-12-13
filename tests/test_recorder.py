@@ -9,7 +9,6 @@ import unittest
 import urllib.request
 from contextlib import closing
 from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -29,7 +28,7 @@ from tivu.recorder import Recorder
 from tivu.source_driver import SourceReader
 from tivu.sources import parse_channels, parse_epg
 from tivu.storage import Store
-from tivu.webserver import handler_for
+from tivu.webserver import make_server
 
 _ROOT = Path(recorder.__file__).resolve().parent
 _FUTURE_START_SECONDS = 60
@@ -335,15 +334,33 @@ class RecorderTests(unittest.TestCase):
 
         self.assertEqual(self._store.recordings(), [])
 
+    def test_epg_reconciles_series(self):
+        first, later = self._episode(), self._episode(_FUTURE_END_SECONDS)
+        self._guide([first, later])
+        self._series(first)
+        _, original = self._store.recordings()
+        revised = {**first, "url": "https://example.com/new", "end": first["end"] + 30}
+        moved = {**later, "start": later["start"] + 15}
+        self._guide([revised, moved])
+        rows = self._store.recordings()
+        self.assertEqual([r["programme_start"] for r in rows], [moved["start"], first["start"]])
+        self.assertEqual(rows[1]["id"], original["id"])
+        self.assertEqual(rows[1]["url"], revised["url"])
+        self.assertEqual(rows[1]["end"], revised["end"] + self._config["recording"]["end_padding_seconds"])
+
+        # A removed airing may return in a later guide.
+        self._guide([])
+        self.assertEqual(self._store.recordings(), [])
+        self._guide([first])
+        self.assertEqual(len(self._store.recordings()), 1)
+
     def test_reset_keeps_encoding(self):
         identifier = self._schedule()
 
         with self._store.claim(identifier, "video.ts"):
             pass
 
-        self._store.finish(identifier, Status.COMPLETED, encoding={
-            "enabled": True, "encoder": "libx264", "quality": 26,
-        })
+        self._store.queue_encoding(["video.ts"], self._config["encoding"])
         before = self._store.encoding_jobs()
         self._recorder.reset_guide()
 
@@ -671,6 +688,36 @@ class RecorderTests(unittest.TestCase):
         sources = self._recorder.state()["sources"]
         self.assertTrue(next(row["error"] for row in sources if row["name"] == Source.EPG))
 
+    def test_manual_archive_trigger(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        for source in Source:
+            self._store.save_source(source, [], [], time.time())
+
+        def process():
+            started.set()
+            release.wait(_JOIN_TIMEOUT_SECONDS)
+
+        with (
+            patch.object(self._recorder._archive, "run", side_effect=process),
+            patch.object(self._reader, "fetch") as fetch,
+        ):
+            self.assertTrue(self._recorder.process_files())
+            self.assertFalse(self._recorder.process_files())
+            worker = threading.Thread(target=self._recorder.refresh_loop)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(_JOIN_TIMEOUT_SECONDS))
+                self.assertFalse(self._recorder.process_files())
+                fetch.assert_not_called()
+            finally:
+                self._recorder.stop()
+                release.set()
+                worker.join(_JOIN_TIMEOUT_SECONDS)
+
+        self.assertFalse(worker.is_alive())
+
     def test_crash_recovery(self):
         recording_id = self._schedule()
 
@@ -680,7 +727,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(Recorder(self._config).state()["recordings"][0]["status"], Status.SCHEDULED)
 
     def test_http_recording_roundtrip(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self._recorder))
+        server = make_server({"host": "127.0.0.1", "port": 0}, self._recorder)
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"

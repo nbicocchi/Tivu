@@ -32,14 +32,15 @@ class LocalConfigTests(unittest.TestCase):
             self.assertEqual(config["storage"][key], str(self._path.parent / relative))
 
     def test_preserve_local_config(self):
-        text = (_ROOT / "config.toml").read_text().replace(
+        text = "# Original configuration\r\n" + (_ROOT / "config.toml").read_text().replace(
             'recordings_directory = "recordings"', 'recordings_directory = "saved"',
         )
         self._path.parent.mkdir()
-        self._path.write_text(text)
+        self._path.write_bytes(text.encode())
         config = load_config()
 
-        self.assertEqual(self._path.read_text(), text)
+        self.assertEqual(self._path.read_bytes(), text.encode())
+        self.assertEqual(config["_source_text"], text)
         self.assertEqual(config["storage"]["recordings_directory"], str(self._path.parent / "saved"))
 
     def test_explicit_config(self):
@@ -58,15 +59,8 @@ class LocalConfigTests(unittest.TestCase):
         self.assertFalse(custom.parent.exists())
         self.assertFalse(self._path.exists())
 
-    def test_preserve_source_text(self):
-        text = "# Original configuration\r\n" + (_ROOT / "config.toml").read_text()
-        self._path.parent.mkdir()
-        self._path.write_bytes(text.encode())
 
-        self.assertEqual(load_config()["_source_text"], text)
-
-
-class SourceConfigTests(unittest.TestCase):
+class ConfigValueTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -102,48 +96,12 @@ class SourceConfigTests(unittest.TestCase):
             ):
                 self._load(f"refresh_minutes = {value}")
 
-    def test_invalid_source_values(self):
+    def test_invalid_values(self):
         invalid = {
             "channels_url": ('"file:///playlist"', "42", '"http://["', '"https://"'),
             "epg_url": ('"relative.xml"', "false", '"https://host:bad/guide"'),
             "disable_channels": ('"Sky"', "[42]", "[true]"),
-        }
-
-        for key, values in invalid.items():
-            for value in values:
-                text = "\n".join(
-                    f"{key} = {value}" if line.startswith(f"{key} = ") else line
-                    for line in self._base.splitlines()
-                )
-                self._path.write_text(text)
-
-                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
-                    load_config(self._path)
-
-    def test_invalid_server_port(self):
-        for value in ('"17863"', "-1", "0", "65536", "true", "1.5"):
-            self._path.write_text(self._base.replace("port = 17863", f"port = {value}"))
-
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "server.port"):
-                load_config(self._path)
-
-    def test_portable_template(self):
-        self._path.write_text(self._base)
-        config = load_config(self._path)
-
-        self.assertFalse(config["encoding"]["enabled"])
-        self.assertEqual(config["encoding"]["encoder"], "libx264")
-
-
-class RecordingConfigTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self._path = Path(temp.name) / "config.toml"
-        self._base = (_ROOT / "config.toml").read_text()
-
-    def test_invalid_limits(self):
-        invalid = {
+            "port": ('"17863"', "-1", "0", "65536", "true", "1.5"),
             "max_parallel": ("0", "-1", "true", "1.5", "inf", "nan", '"4"'),
             "reconnect_attempts": ("-1", "true", "1.5", "inf", "nan", '"3"'),
             "start_padding_seconds": ("-1", "true", "inf", "nan", '"0"'),
@@ -161,13 +119,21 @@ class RecordingConfigTests(unittest.TestCase):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
                     load_config(self._path)
 
+    def test_template_encoding(self):
+        self._path.write_text(self._base)
+        config = load_config(self._path)
+
+        self.assertTrue(config["encoding"]["enabled"])
+        self.assertEqual(config["encoding"]["encoder"], "hevc_nvenc")
+
+
     def test_zero_and_fractional(self):
+        start_padding = next(
+            line for line in self._base.splitlines() if line.startswith("start_padding_seconds =")
+        )
         self._path.write_text(
             self._base.replace("reconnect_attempts = 3", "reconnect_attempts = 0")
-            .replace(
-                next(line for line in self._base.splitlines() if line.startswith("start_padding_seconds =")),
-                "start_padding_seconds = 0.5",
-            )
+            .replace(start_padding, "start_padding_seconds = 0.5")
         )
         recording = load_config(self._path)["recording"]
         self.assertEqual(recording["reconnect_attempts"], 0)
@@ -227,12 +193,6 @@ class LlmConfigTests(unittest.TestCase):
         self.assertEqual(self._load(), {
             "endpoints": [], "max_results": 10, "max_programmes": 100, "timeout_seconds": 30,
         })
-
-    def test_template_loads(self):
-        actual = load_config(_ROOT / "config.toml")["llm"]
-        self.assertGreater(actual["max_results"], 0)
-        self.assertGreater(actual["max_programmes"], 0)
-        self.assertIsInstance(actual["endpoints"], list)
 
     def test_custom_connection(self):
         llm = self._load(

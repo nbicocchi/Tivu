@@ -1,6 +1,7 @@
 """Pollable FFprobe metadata without blocking capture scheduling."""
 
 import json
+import math
 import subprocess
 import tempfile
 import time
@@ -13,20 +14,40 @@ _PROBE_TIMEOUT = 15
 _ERROR_TAIL_BYTES = 4096
 
 
+class ProbeFailed(RuntimeError):
+    """FFprobe ran but rejected the input."""
+
+
+def check_video(info):
+    videos = [stream for stream in info["streams"] if stream.get("codec_type") == "video"]
+
+    if not videos or any(not stream.get("width") or not stream.get("height") for stream in videos):
+        raise ValueError("Recording contains no readable video")
+
+
+def media_duration(info):
+    # Optional metadata for progress, never a validity check.
+    try:
+        duration = float(info["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+    return duration if math.isfinite(duration) and duration > 0 else 0
+
+
 class MediaProbe:
-    def __init__(self, path, entries=None):
+    def __init__(self, path):
         self._output = tempfile.TemporaryFile()
         self._error = tempfile.TemporaryFile()
         self._process = None
         self._deadline = time.monotonic() + _PROBE_TIMEOUT
-        fields = ["-show_streams", "-show_format"]
-
-        if entries is not None:
-            fields = ["-show_entries", entries]
 
         try:
             self._process = subprocess.Popen(
-                [FFPROBE_COMMAND, "-v", "error", *fields, "-of", "json", str(path)],
+                [
+                    FFPROBE_COMMAND, "-v", "error", "-show_streams", "-show_format",
+                    "-of", "json", str(path),
+                ],
                 stdin=subprocess.DEVNULL, stdout=self._output, stderr=self._error,
             )
         except OSError:
@@ -47,7 +68,10 @@ class MediaProbe:
                 self._error.seek(0, SEEK_END)
                 self._error.seek(max(0, self._error.tell() - _ERROR_TAIL_BYTES))
                 detail = self._error.read().decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"FFprobe failed ({code}): {detail}")
+                if code < _CLEAN_EXIT:
+                    raise RuntimeError(f"FFprobe was terminated ({code}): {detail}")
+
+                raise ProbeFailed(f"FFprobe failed ({code}): {detail}")
 
             self._output.seek(0)
             info = json.load(self._output)

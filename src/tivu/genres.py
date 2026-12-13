@@ -37,6 +37,9 @@ class GenreNormalizer:
                 for genre in mapping[category]
             ))
 
+        normalized = {genre for genres in mapping.values() for genre in genres}
+        _LOG.info("EPG genres normalized: categories=%d genres=%d", len(categories), len(normalized))
+
     def _validate(self, mapping, categories):
         if not isinstance(mapping, dict) or set(mapping) != set(categories):
             raise RuntimeError("LLM returned an incomplete category mapping")
