@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .domain import (
     ChannelState,
+    EncodingState,
     RecordingGroup,
     RecordingOrigin,
     Source,
@@ -15,7 +16,7 @@ from .domain import (
 from .planning import schedule_ai
 
 _DATABASE_TIMEOUT = 30
-_RECOVERY_ERROR = "Daemon restarted; any partial recording is preserved"
+_RECOVERY_ERROR = "Daemon restarted; partial recording removed"
 _EXPIRED_ERROR = "Recording window expired"
 _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
 _AI_QUERY_KEY = "ai_query"
@@ -96,6 +97,10 @@ class Store:
         with self._connect() as db:
             db.execute(_RECORDINGS_SCHEMA)
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS encoding_jobs (
+                    source TEXT PRIMARY KEY, encoder TEXT NOT NULL, quality INTEGER NOT NULL,
+                    state TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS channels (
                     id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT,
                     icon TEXT NOT NULL DEFAULT ''
@@ -175,7 +180,7 @@ class Store:
             )
 
     def recover(self, now):
-        # Preserve partial files; resumed attempts receive new filenames.
+        # The scheduler removes partial files before rescheduling interrupted captures.
         with self._connect() as db:
             db.execute(
                 "UPDATE recordings SET status=?,error=? WHERE status=?",
@@ -350,12 +355,34 @@ class Store:
             )
             yield result.rowcount > 0
 
-    def finish(self, recording_id, status, error=None):
+    def finish(self, recording_id, status, error=None, encoding=None):
         with self._connect() as db:
+            db.execute(_WRITE_TRANSACTION)
             db.execute(
                 "UPDATE recordings SET status=?,error=? WHERE id=? AND status!=?",
                 (status, error, recording_id, Status.CANCELLED),
             )
+            row = db.execute(
+                "SELECT * FROM recordings WHERE id=?", (recording_id,),
+            ).fetchone()
+
+            # Commit completion and its job together before pruning recording history.
+            if encoding and encoding["enabled"] and row and row["status"] == Status.COMPLETED:
+                db.execute(
+                    "INSERT OR IGNORE INTO encoding_jobs VALUES(?,?,?,?)",
+                    (row["file"], encoding["encoder"], encoding["quality"], EncodingState.PENDING),
+                )
+
+    def encoding_jobs(self):
+        return self._rows("SELECT * FROM encoding_jobs ORDER BY rowid")
+
+    def set_encoding_state(self, source, state):
+        with self._connect() as db:
+            db.execute("UPDATE encoding_jobs SET state=? WHERE source=?", (state, source))
+
+    def remove_encoding(self, source):
+        with self._connect() as db:
+            db.execute("DELETE FROM encoding_jobs WHERE source=?", (source,))
 
     def channels(self):
         return self._rows(

@@ -13,6 +13,33 @@ class Status(str, Enum):
     MISSED = "missed"
 
 
+class EncodingState(str, Enum):
+    PENDING = "pending"
+    ENCODING = "encoding"
+    READY = "ready"
+
+
+class EncodingPhase(str, Enum):
+    PENDING = "pending"
+    ENCODING = "encoding"
+    VERIFYING = "verifying"
+    READY = "ready"
+    PAUSED = "paused"
+
+
+PERCENT_MAX = 100
+
+
+VIDEO_QUALITY_LIMITS = {
+    "libx264": 51, "libx265": 51, "libsvtav1": 63,
+    "h264_nvenc": 51, "hevc_nvenc": 51, "av1_nvenc": 51,
+}
+DEFAULT_ENCODING = {"enabled": False, "encoder": "libx264", "quality": 26}
+FFMPEG_COMMAND = "ffmpeg"
+FFPROBE_COMMAND = "ffprobe"
+ENCODED_SUFFIX = ".encoded.mkv"
+
+
 class Source(str, Enum):
     CHANNELS = "channels"
     EPG = "epg"

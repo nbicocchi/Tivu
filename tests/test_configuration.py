@@ -49,6 +49,15 @@ class LocalConfigTests(unittest.TestCase):
 
         self.assertFalse(self._path.exists())
 
+    def test_missing_explicit_config(self):
+        custom = self._directory / "custom/config.toml"
+
+        with self.assertRaises(FileNotFoundError):
+            load_config(custom)
+
+        self.assertFalse(custom.parent.exists())
+        self.assertFalse(self._path.exists())
+
     def test_preserve_source_text(self):
         text = "# Original configuration\r\n" + (_ROOT / "config.toml").read_text()
         self._path.parent.mkdir()
@@ -123,11 +132,52 @@ class RecordingConfigTests(unittest.TestCase):
     def test_zero_and_fractional(self):
         self._path.write_text(
             self._base.replace("reconnect_attempts = 3", "reconnect_attempts = 0")
-            .replace("start_padding_seconds = 300", "start_padding_seconds = 0.5")
+            .replace(
+                next(line for line in self._base.splitlines() if line.startswith("start_padding_seconds =")),
+                "start_padding_seconds = 0.5",
+            )
         )
         recording = load_config(self._path)["recording"]
         self.assertEqual(recording["reconnect_attempts"], 0)
         self.assertEqual(recording["start_padding_seconds"], 0.5)
+
+
+class EncodingConfigTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self._path = Path(temporary.name) / "config.toml"
+        text = (_ROOT / "config.toml").read_text()
+        before, after = text.split("[encoding]", 1)
+        self._base = before + "[" + after.split("[", 1)[1]
+
+    def _load(self, section=""):
+        self._path.write_text(self._base + section)
+        return load_config(self._path)["encoding"]
+
+    def test_missing_uses_defaults(self):
+        self.assertEqual(self._load(), {
+            "enabled": False, "encoder": "libx264", "quality": 26,
+        })
+
+    def test_configured_nvenc(self):
+        self.assertEqual(self._load(
+            '[encoding]\nenabled = true\nencoder = "hevc_nvenc"\nquality = 26\n',
+        ), {"enabled": True, "encoder": "hevc_nvenc", "quality": 26})
+
+    def test_invalid_settings(self):
+        for setting in (
+            'enabled = "true"', "quality = true", "quality = -1", "quality = 52",
+            "quality = 26.5", 'encoder = "unknown"', "encoder = []",
+        ):
+            with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "encoding"):
+                self._load("[encoding]\n" + setting)
+
+    def test_encoder_quality_limits(self):
+        for encoder, quality in (("libsvtav1", 63), ("hevc_nvenc", 0), ("libx265", 51)):
+            with self.subTest(encoder=encoder):
+                settings = self._load(f'[encoding]\nencoder = "{encoder}"\nquality = {quality}')
+                self.assertEqual(settings["quality"], quality)
 
 
 class LlmConfigTests(unittest.TestCase):

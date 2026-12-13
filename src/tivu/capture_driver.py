@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from .domain import FFMPEG_COMMAND
+
 _STREAM_TIMEOUT_US = 15_000_000
 _STOP_TIMEOUT = 10
 _MIN_DURATION = 1
@@ -77,7 +79,7 @@ class CaptureDriver:
         log_file = output.with_suffix(output.suffix + ".log")
         duration = max(_MIN_DURATION, recording["end"] - time.time())
         command = [
-            self._settings["ffmpeg"], "-hide_banner", "-loglevel", "warning", "-n",
+            FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
             "-rw_timeout", str(_STREAM_TIMEOUT_US), "-i", recording["url"],
             "-t", str(duration), "-map", "0:v?", "-map", "0:a?",
             "-c", "copy", "-f", _MUXERS[self._settings["container"]], str(output),
@@ -101,3 +103,16 @@ class CaptureDriver:
             raise FileNotFoundError("Recording file not found")
 
         return path
+
+    def discard(self, filename):
+        # Remove failed attempts and their logs without following external links.
+        path = self._directory / filename
+
+        if Path(filename).name != filename or path.is_symlink() or path.resolve().parent != self._directory.resolve():
+            raise PermissionError("Recording is outside the configured folder")
+
+        path.unlink(missing_ok=True)
+        log = path.with_suffix(path.suffix + ".log")
+
+        if not log.is_symlink():
+            log.unlink(missing_ok=True)

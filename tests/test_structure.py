@@ -4,7 +4,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SOURCE = _ROOT / "src/tivu"
-_SERVICE_MODULES = ("recorder", "guide", "scheduler", "planning", "recommendations", "genres")
+_SERVICE_MODULES = ("recorder", "guide", "scheduler", "encoding", "planning", "recommendations", "genres")
 _IO_MODULES = {"sqlite3", "subprocess", "socket", "urllib.request", "fcntl"}
 
 

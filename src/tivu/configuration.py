@@ -6,7 +6,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from .domain import DEFAULT_MAX_GB, HTTP_SCHEMES, LOOPBACK_HOSTS, LlmDriverType
+from .domain import (
+    DEFAULT_ENCODING,
+    DEFAULT_MAX_GB,
+    HTTP_SCHEMES,
+    LOOPBACK_HOSTS,
+    VIDEO_QUALITY_LIMITS,
+    LlmDriverType,
+)
 
 CONTAINERS = ("ts", "mkv")
 CONFIG_TEXT_KEY = "_source_text"
@@ -19,10 +26,11 @@ _SECTION_KEYS = {
     "storage": {"database", "recordings_directory", "cache_directory", "max_recordings_gb"},
     "sources": {"channels_url", "epg_url", "refresh_minutes", "disable_channels"},
     "recording": {
-        "ffmpeg", "container", "max_parallel", "reconnect_attempts",
+        "container", "max_parallel", "reconnect_attempts",
         "start_padding_seconds", "end_padding_seconds",
     },
     "playback": {"command"},
+    "encoding": {"enabled", "encoder", "quality"},
     "time": {"timezone"},
     "llm": {"max_results", "max_programmes", "timeout_seconds", "endpoints"},
 }
@@ -43,6 +51,27 @@ def _finite(value):
         not isinstance(value, bool) and isinstance(value, (int, float))
         and math.isfinite(value)
     )
+
+
+def _load_encoding(config):
+    settings = config.setdefault("encoding", {})
+
+    for key, default in DEFAULT_ENCODING.items():
+        settings.setdefault(key, default)
+
+    if type(settings["enabled"]) is not bool:
+        raise ValueError("encoding.enabled must be a boolean")
+
+    encoder = settings["encoder"]
+
+    if not isinstance(encoder, str) or encoder not in VIDEO_QUALITY_LIMITS:
+        raise ValueError("encoding.encoder must be one of: " + ", ".join(VIDEO_QUALITY_LIMITS))
+
+    quality = settings["quality"]
+    maximum = VIDEO_QUALITY_LIMITS[encoder]
+
+    if type(quality) is not int or not 0 <= quality <= maximum:
+        raise ValueError(f"encoding.quality must be an integer from 0 to {maximum}")
 
 
 def _load_llm(config):
@@ -129,13 +158,11 @@ def _check_endpoint(endpoint):
         raise ValueError("Invalid LLM endpoint.base_url")
 
 
-def _local_config():
-    path = Path.cwd() / _LOCAL_DIRECTORY / _CONFIG_FILE
-
+def _ensure_config(path):
     if path.exists():
         return path
 
-    # Keep development settings and storage in one ignored directory.
+    # Bootstrap missing configs without overwriting existing user settings.
     template = Path(__file__).with_name(_CONFIG_FILE).read_text()
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -149,7 +176,9 @@ def _local_config():
 
 
 def load_config(path=None):
-    path = _local_config() if path is None else path
+    if path is None:
+        path = _ensure_config(Path.cwd() / _LOCAL_DIRECTORY / _CONFIG_FILE)
+
     path = Path(path).resolve()
 
     # Retain the loaded file verbatim for the read-only dashboard.
@@ -220,5 +249,6 @@ def load_config(path=None):
         raise ValueError("This unauthenticated dashboard must listen on localhost")
 
     _load_llm(config)
+    _load_encoding(config)
 
     return config

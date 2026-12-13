@@ -99,9 +99,41 @@ The first launch creates **`~/.config/tivu/config.toml`**.
 Edit it and restart Tivu. See the [configuration template](src/tivu/config.toml)
 for all settings.
 
+Running from the source checkout uses `.tivu/config.toml` in the working
+directory, creating it from the template when missing. `--config PATH`
+requires an existing file and never creates a configuration.
+
 Set `[sources].channels_url` to your M3U playlist and `[sources].epg_url` to
 your XMLTV guide. The defaults provide Italian channels and guide data.
 After restarting, use **Refresh guide** in **Stats** or launch with `--refresh`.
+
+### Encode recordings
+
+`ffmpeg` and `ffprobe` must be on `PATH`.
+Encoding is disabled when `[encoding]` is omitted:
+
+```toml
+[encoding]
+enabled = false
+encoder = "hevc_nvenc"
+quality = 26
+```
+
+Supported encoders: `libx264`, `libx265`, `libsvtav1`, `h264_nvenc`,
+`hevc_nvenc`, `av1_nvenc`. They must be available in your FFmpeg build;
+NVENC also requires compatible NVIDIA hardware and drivers.
+Quality maps to CRF for software encoders, CQ with unconstrained VBR for NVENC.
+Values are not equivalent across encoders.
+
+Completed recordings enter a persistent SQLite queue, processed one at a time.
+Video retains dimensions and frame rate, without filters; audio is copied.
+Output is MKV, published after metadata checks and a full decode; originals are
+then deleted. Recording now shows queued files and encoding/verification progress
+in distinct colors for recording, encoding and verification; the bar resets for each phase.
+Encoding failures retain the original; interlaced input is currently rejected.
+Interrupted or failed captures, including cancelled attempts, are deleted.
+Finished encoding jobs leave no database history. Interrupted encoding retries
+after restart; disabling encoding pauses pending jobs.
 
 ### Enable AI
 

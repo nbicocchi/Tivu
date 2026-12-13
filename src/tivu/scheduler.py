@@ -11,24 +11,32 @@ _SHUTDOWN_POLL_SECONDS = 0.1
 _RETRY_DELAY_SECONDS = 5
 _FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
-_STOPPED_ERROR = "Daemon stopped; partial file preserved"
+_STOPPED_ERROR = "Daemon stopped; partial file removed"
 _CAPACITY_ERROR = "Recording start missed: parallel recording limit reached"
 _STORAGE_POLL_SECONDS = 10
 
 
 class Scheduler:
-    def __init__(self, settings, store, captures, storage, lock, stop_event):
+    def __init__(self, settings, store, captures, storage, lock, stop_event, encoding, encoder):
         self._settings = settings
         self._store = store
         self._captures = captures
         self._storage = storage
         self._lock = lock
         self._stop_event = stop_event
+        self._encoding = encoding
+        self._encoder = encoder
         self._storage_due = 0
         self._active = {}
         self._attempts = {}
         self._retry_at = {}
         now = time.time()
+        # A previous daemon may have died before disposing its last capture attempt.
+        for row in self._store.recordings():
+            if row["file"] and row["status"] in (Status.RECORDING, Status.SCHEDULED):
+                if not self._discard(row["file"]):
+                    raise OSError("Could not clean interrupted recording")
+
         self._store.recover(now)
         self._store.expire(now)
         self._prune_recordings()
@@ -50,7 +58,12 @@ class Scheduler:
             if not claimed:
                 return
 
-            capture = self._captures.start(row, filename)
+            try:
+                capture = self._captures.start(row, filename)
+            except OSError:
+                self._discard(filename)
+                raise
+
             self._active[row["id"]] = (row["end"], capture)
 
     def _stop_reason(self, recording_id, end, now):
@@ -108,7 +121,28 @@ class Scheduler:
 
             del self._active[recording_id]
             status = self._exit_status(recording_id, end, capture, code, now)
-            self._store.finish(recording_id, status, self._exit_error(status, code))
+            self._store.finish(
+                recording_id, status, self._exit_error(status, code), self._encoding,
+            )
+            self._finish_capture(recording_id, status)
+
+    def _discard(self, filename):
+        try:
+            self._captures.discard(filename)
+            return True
+        except OSError:
+            _LOG.exception("Could not remove partial recording %s", filename)
+            return False
+
+    def _finish_capture(self, recording_id, status):
+        # Cancellation may win while FFmpeg is exiting; only completed captures encode.
+        row = self._store.recording(recording_id)
+
+        if row["status"] == Status.CANCELLED:
+            status = Status.CANCELLED
+
+        if status != Status.COMPLETED and row["file"]:
+            self._discard(row["file"])
 
     def _launch_due(self, now):
         self._store.expire(now)
@@ -132,28 +166,45 @@ class Scheduler:
 
     def scheduler_loop(self):
         # Drain active captures before the process exits.
-        while not self._stop_event.is_set() or self._active:
-            now = time.time()
-            self._poll_active(now)
-            self._prune_recordings()
+        try:
+            while not self._stop_event.is_set() or self._active:
+                now = time.time()
+                with self._lock:
+                    self._poll_active(now)
+                    self._prune_recordings()
+                    if not self._stop_event.is_set():
+                        self._encoder.tick()
 
-            if self._stop_event.is_set():
-                time.sleep(_SHUTDOWN_POLL_SECONDS)
-                continue
+                if self._stop_event.is_set():
+                    time.sleep(_SHUTDOWN_POLL_SECONDS)
+                    continue
 
-            self._clean_storage()
-            self._launch_due(now)
-            self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
+                self._clean_storage()
+                self._launch_due(now)
+                self._stop_event.wait(_SCHEDULER_POLL_SECONDS)
+        finally:
+            with self._lock:
+                self._encoder.stop()
 
     def _prune_recordings(self):
         # Keep cancelled captures until their process exits.
-        for recording_id in self._store.prune_recordings(tuple(self._active)):
+        protected = set(self._active)
+
+        for row in self._store.recordings():
+            if row["id"] in self._active or not row["file"]:
+                continue
+
+            if row["status"] not in (Status.SCHEDULED, Status.RECORDING, Status.COMPLETED):
+                if not self._discard(row["file"]):
+                    protected.add(row["id"])
+
+        for recording_id in self._store.prune_recordings(tuple(protected)):
             self._attempts.pop(recording_id, None)
             self._retry_at.pop(recording_id, None)
 
     def protected_files(self):
         # Cancellation updates SQLite before FFmpeg stops writing.
-        return {
+        return self._encoder.protected_files() | {
             row["file"] for row in self._store.recordings()
             if row["file"] and (row["status"] == Status.RECORDING or row["id"] in self._active)
         }
@@ -163,5 +214,6 @@ class Scheduler:
             return
 
         # Cleanup shares the capture thread, so startup cannot race deletion.
-        self._storage.clean(self.protected_files())
+        with self._lock:
+            self._storage.clean(self.protected_files())
         self._storage_due = time.monotonic() + _STORAGE_POLL_SECONDS

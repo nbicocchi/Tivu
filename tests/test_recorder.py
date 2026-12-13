@@ -543,7 +543,6 @@ class RecorderTests(unittest.TestCase):
         capture.reason = Status.CANCELLED
         capture.poll.return_value = 0
         self._recorder._scheduler._poll_active(time.time())
-        self._recorder.delete_file({"name": video.name})
         self.assertFalse(video.exists())
 
     def test_cleanup_keeps_stopping(self):

@@ -11,6 +11,9 @@ export const RecordingGroup = Object.freeze({
   RECURRING: "series", MANUAL: "scheduled", AI: "ai-scheduled"
 });
 export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
+export const EncodingPhase = Object.freeze({
+  PENDING: "pending", ENCODING: "encoding", VERIFYING: "verifying", READY: "ready", PAUSED: "paused"
+});
 export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
 const UPCOMING_WINDOW_SECONDS = 60 * 60;
 
@@ -129,11 +132,15 @@ export class RecorderService {
     return this.#api.deleteFile(name);
   }
 
-  async deleteFiles(files, recordings) {
-    // Keep active captures; the server rechecks each file before deletion.
-    const active = new Set(recordings
+  protectedFiles(recordings, encoding) {
+    return new Set([...recordings
       .filter(row => row.status === Status.RECORDING)
-      .map(row => row.file));
+      .map(row => row.file), ...encoding.flatMap(row => [row.source, row.output])]);
+  }
+
+  async deleteFiles(files, recordings, encoding) {
+    // Keep capture/encoding inputs and outputs; the server rechecks each deletion.
+    const active = this.protectedFiles(recordings, encoding);
 
     for (const file of files) {
       if (active.has(file.name)) {

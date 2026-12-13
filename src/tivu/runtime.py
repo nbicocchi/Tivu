@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .chatgpt import ChatGPTSession
 from .configuration import load_config
-from .domain import RefreshMode
+from .domain import FFMPEG_COMMAND, FFPROBE_COMMAND, RefreshMode
 from .instance_lock import InstanceLock
 from .recorder import Recorder
 from .webserver import make_server
@@ -90,8 +90,11 @@ def main():
 
         return
 
-    if not shutil.which(config["recording"]["ffmpeg"]):
-        parser.error("FFmpeg was not found; configure recording.ffmpeg")
+    if not shutil.which(FFMPEG_COMMAND):
+        parser.error("ffmpeg was not found in PATH")
+
+    if config["encoding"]["enabled"] and not shutil.which(FFPROBE_COMMAND):
+        parser.error("ffprobe was not found in PATH")
 
     try:
         with InstanceLock(config["storage"]["database"]):

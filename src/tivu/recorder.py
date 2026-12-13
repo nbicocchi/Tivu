@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from .capture_driver import CaptureDriver
 from .configuration import CONFIG_TEXT_KEY
 from .domain import (
+    DEFAULT_ENCODING,
     HTTP_SCHEMES,
     MAX_NAME_LENGTH,
     ChannelState,
@@ -17,6 +18,8 @@ from .domain import (
     RecordingMode,
     RefreshMode,
 )
+from .encoding import EncodingService
+from .encoding_driver import EncodingDriver
 from .guide import GuideService
 from .library_driver import LibraryDriver, PlaybackDriver, StorageDriver
 from .llm import LlmDriver
@@ -49,12 +52,17 @@ class Recorder:
         )
         self._source_lock = threading.Lock()
         self._file_lock = threading.Lock()
+        encoding = config.get("encoding", DEFAULT_ENCODING)
+        self._encoding = EncodingService(
+            encoding, self._store,
+            EncodingDriver(config["storage"]["recordings_directory"]),
+        )
         self._guide = GuideService(
             config, self._store, self._reader, self._llm, self._source_lock, self._stop_event,
         )
         self._scheduler = Scheduler(
             config["recording"], self._store, self._captures, self._storage,
-            self._file_lock, self._stop_event,
+            self._file_lock, self._stop_event, encoding, self._encoding,
         )
 
         # Report login availability before starting background workers.
@@ -178,7 +186,7 @@ class Recorder:
         # Serialize deletion with capture startup and active-file checks.
         with self._file_lock:
             if filename in self._scheduler.protected_files():
-                raise ValueError("Stop the recording before deleting its file")
+                raise ValueError("Stop the recording or wait for encoding before deleting its file")
 
             self._library.delete(filename)
 
@@ -200,6 +208,10 @@ class Recorder:
         self._scheduler.scheduler_loop()
 
     def state(self):
+        # Read in-memory progress under the same lock used to advance encoding jobs.
+        with self._file_lock:
+            encoding = self._encoding.jobs()
+
         return {
             "version": version("tivu"),
             "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
@@ -207,6 +219,7 @@ class Recorder:
             "recordings_directory": self._captures.directory,
             "storage": self._storage.usage(),
             "recordings": self._store.recordings(),
+            "encoding": encoding,
             "series": self._store.series(),
             "ai_enabled": self._llm.available(),
             "ai_query": self._store.ai_query(),

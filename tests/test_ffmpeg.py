@@ -11,6 +11,7 @@ import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
+from unittest.mock import patch
 
 from tivu.configuration import load_config
 from tivu.domain import Status
@@ -47,6 +48,7 @@ class FFmpegTests(unittest.TestCase):
             http_thread = threading.Thread(target=server.serve_forever)
             http_thread.start()
             config = load_config(_ROOT / "config.toml")
+            config["encoding"]["enabled"] = False
 
             for key in ("database", "recordings_directory", "cache_directory"):
                 config["storage"][key] = str(root / key)
@@ -55,7 +57,9 @@ class FFmpegTests(unittest.TestCase):
             wrapper = root / "ffmpeg-live-fixture"
             wrapper.write_text(f"#!/bin/sh\nexec {shlex.quote(shutil.which('ffmpeg'))} -re \"$@\"\n")
             wrapper.chmod(0o700)
-            config["recording"]["ffmpeg"] = str(wrapper)
+            executable = patch("tivu.capture_driver.FFMPEG_COMMAND", str(wrapper))
+            executable.start()
+            self.addCleanup(executable.stop)
             recorder = Recorder(config)
             end = time.time() + _RECORDING_SECONDS
 

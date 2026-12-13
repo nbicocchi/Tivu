@@ -104,7 +104,7 @@ class LauncherTests(unittest.TestCase):
             patch.dict(sys.modules, {"desktop": None, "PySide6": None}),
             patch.object(recorder, "load_config", return_value={
                 "server": _SERVER,
-                "recording": {"ffmpeg": "ffmpeg"},
+                "encoding": {"enabled": False},
                 "storage": {"database": "/unused"},
             }) as config,
             patch.object(recorder.shutil, "which", return_value="/usr/bin/ffmpeg"),
@@ -119,7 +119,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_refresh_flag(self):
         config = {
-            "recording": {"ffmpeg": "ffmpeg"},
+            "encoding": {"enabled": False},
             "storage": {"database": "/unused"},
         }
 
@@ -138,7 +138,7 @@ class LauncherTests(unittest.TestCase):
     def test_default_tray(self):
         config = {
             "server": _SERVER,
-            "recording": {"ffmpeg": "ffmpeg"},
+            "encoding": {"enabled": False},
             "storage": {"database": "/unused"},
         }
 
@@ -159,7 +159,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_auto_headless(self):
         config = {
-            "recording": {"ffmpeg": "ffmpeg"},
+            "encoding": {"enabled": False},
             "storage": {"database": "/unused"},
         }
 

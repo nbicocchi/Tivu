@@ -15,6 +15,11 @@ def _version():
     return version("tivu")
 
 
+def _source_checkout():
+    source = Path(__file__).resolve().parent.parent
+    return source.name == "src" and (source.parent / "pyproject.toml").is_file()
+
+
 def _xdg(name, default):
     value = Path(os.environ.get(name) or default).expanduser()
     return value if value.is_absolute() else Path(default).expanduser()
@@ -58,8 +63,11 @@ def main():
     parser.add_argument("--config")
     args, _ = parser.parse_known_args()
 
-    # Desktop flags must still use per-user paths in installed launches.
-    if args.config is None and "--help" not in sys.argv and "-h" not in sys.argv:
+    # Checkouts use local defaults; installed launches keep per-user paths.
+    if (
+        args.config is None and not _source_checkout()
+        and "--help" not in sys.argv and "-h" not in sys.argv
+    ):
         sys.argv.extend(("--config", str(_config())))
 
     # Keep version queries independent of recording and desktop dependencies.

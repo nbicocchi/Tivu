@@ -207,7 +207,7 @@ async function deleteFiles() {
   $("delete-files").disabled = true;
 
   try {
-    await service.deleteFiles(state.files, state.recordings);
+    await service.deleteFiles(state.files, state.recordings, state.encoding);
     $("error").hidden = true;
   } finally {
     // Refresh even after partial failure so removed files disappear.

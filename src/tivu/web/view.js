@@ -1,7 +1,14 @@
-import {RecordingGroup, RecordingMode, Status, ChannelState} from "./service.js";
+import {RecordingGroup, RecordingMode, Status, ChannelState, EncodingPhase} from "./service.js";
 
 const MILLISECONDS_PER_SECOND = 1000;
 const PERCENT_MAX = 100;
+const ENCODING_LABELS = Object.freeze({
+  [EncodingPhase.PENDING]: "Queued",
+  [EncodingPhase.ENCODING]: "Encoding",
+  [EncodingPhase.VERIFYING]: "Verifying",
+  [EncodingPhase.READY]: "Finalizing",
+  [EncodingPhase.PAUSED]: "Paused"
+});
 const BYTES_PER_GB = 1_000_000_000;
 const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
 const SOURCES = Object.freeze([
@@ -44,14 +51,15 @@ export function createView(service, snapshot) {
       PERCENT_MAX * (Date.now() / MILLISECONDS_PER_SECOND - row.start) / (row.end - row.start)
     ));
 
-    // Keep scheduled rows aligned with the guide and retain active progress.
-    return `<div class="item">${scheduled ? `<div class="channel-details">${channelIcon(channel)}` : ""}
+    // Share channel details across queued and active recordings, retaining progress.
+    return `<div class="item"><div class="channel-details">${channelIcon(channel)}
       <div class="details"><strong>${escape(row.name)}</strong>
-      <div class="meta">${scheduled ? `${escape(channel?.name || "Unknown channel")} · ` : ""}${escape(format(row.start))} → ${escape(format(row.end))}${scheduled ? "" : ` · ${escape(row.status)}`}</div>
-      ${row.file ? `<div class="meta">${escape(row.file)}</div>` : ""}
+      <div class="meta">${escape(channel?.name || "Unknown channel")} · ${escape(format(row.start))} → ${escape(format(row.end))}${scheduled ? "" : ` · ${escape(row.status)}`}</div>
+      ${row.file && !running ? `<div class="meta">${escape(row.file)}</div>` : ""}
       ${row.error ? `<div class="warning">${escape(row.error)}</div>` : ""}
-      ${running ? `<progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
-      </div>${scheduled ? "</div>" : ""}<div class="actions">
+      ${running ? `<div class="meta">Recording · ${Math.round(progress)}%</div>
+        <progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
+      </div></div><div class="actions">
       ${row.file && !running ? `<a href="/recordings/${row.id}/download">Download</a>` : ""}
       ${service.isPending(row) ? `<button data-cancel="${row.id}">${running ? "Stop" : "Cancel"}</button>` : ""}
       </div></div>`;
@@ -75,6 +83,24 @@ export function createView(service, snapshot) {
       <div class="meta">${escape(row.channel)} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
       <details><summary>Description</summary><p>${escape(row.description || "No description available.")}</p></details>
       </div></div><button data-${source}="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
+  }
+
+  function encodingHTML(row) {
+    const active = [EncodingPhase.ENCODING, EncodingPhase.VERIFYING, EncodingPhase.READY]
+      .includes(row.phase);
+    const progress = Number.isFinite(row.progress)
+      ? Math.max(0, Math.min(PERCENT_MAX, row.progress)) : null;
+    const label = ENCODING_LABELS[row.phase];
+    const progressClass = row.phase === EncodingPhase.VERIFYING
+      ? "verification-progress" : "encoding-progress";
+
+    // Reuse the active list with a distinct color and phase-local progress.
+    return `<div class="item"><div class="details"><strong>${escape(row.source)}</strong>
+      <div class="meta">${escape(label)}${active && progress !== null ? ` · ${Math.round(progress)}%` : ""}</div>
+      <div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>
+      ${active ? `<progress class="${progressClass}" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
+        aria-label="${escape(label)} ${escape(row.source)}"></progress>` : ""}
+      </div></div>`;
   }
 
   function renderGuide() {
@@ -161,18 +187,20 @@ export function createView(service, snapshot) {
           clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
       }
 
-      // Rules alone keep the manual recording box nonempty.
-      $(id).innerHTML = rows.map(recordingHTML).join("") ||
+      // Completed captures stay in Recording now while queued, encoding or verifying.
+      const encoding = id === "active" ? state.encoding.map(encodingHTML).join("") : "";
+      $(id).innerHTML = rows.map(recordingHTML).join("") + encoding ||
         (hasRules ? "" : "<p>No recordings.</p>");
     }
 
-    // Disk contents include retained attempts no longer present in the queue.
-    $("delete-files").disabled = deletingFiles || !state.files.length;
+    // Keep inputs and published outputs protected until their job leaves the queue.
+    const protectedFiles = service.protectedFiles(state.recordings, state.encoding);
+    $("delete-files").disabled = deletingFiles || !state.files.some(row => !protectedFiles.has(row.name));
     $("history").innerHTML = state.files.map(row =>
       `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
-        <div class="meta">${escape(format(row.modified))} · ${row.size} bytes</div>
+        <div class="meta">${escape(format(row.modified))} · ${(row.size / BYTES_PER_GB).toFixed(2)} GB</div>
         </div><div class="actions"><button data-play="${escape(row.name)}">Play</button>
-        <button data-file-delete="${escape(row.name)}">Delete</button></div></div>`
+        <button data-file-delete="${escape(row.name)}"${protectedFiles.has(row.name) ? " disabled" : ""}>Delete</button></div></div>`
     ).join("") || "<p>No recorded files.</p>";
   }
 

@@ -2,6 +2,12 @@
 host = "127.0.0.1"
 port = 17863
 
+[sources]
+channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
+epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
+refresh_minutes = 720
+disable_channels = ["*Sky*", "*blocked*"]
+
 [storage]
 database = "data/recorder.sqlite"
 # Absolute path, ~/path, or a path relative to this configuration file.
@@ -9,19 +15,20 @@ recordings_directory = "recordings"
 cache_directory = "data/cache"
 max_recordings_gb = 100
 
-[sources]
-channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
-epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
-refresh_minutes = 720
-disable_channels = ["*Sky*", "*blocked*"]
-
 [recording]
-ffmpeg = "/usr/bin/ffmpeg"
 container = "ts"
 max_parallel = 4
 reconnect_attempts = 3
-start_padding_seconds = 300
-end_padding_seconds = 300
+start_padding_seconds = 0
+end_padding_seconds = 0
+
+[encoding]
+enabled = true
+# List available video encoders: ffmpeg -hide_banner -encoders | grep '^ V'
+# Supported: libx264, libx265, libsvtav1, h264_nvenc, hevc_nvenc, av1_nvenc.
+encoder = "hevc_nvenc"
+# Maps to CRF for software encoders, CQ for NVENC.
+quality = 26
 
 [playback]
 command = ["mpv"]

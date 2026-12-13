@@ -165,6 +165,7 @@ class PackagingTests(unittest.TestCase):
 
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
+                    patch.object(_LAUNCHER, "_source_checkout", return_value=False),
                     patch("tivu.runtime.main") as run,
                 ):
                     _LAUNCHER.main()
@@ -179,3 +180,30 @@ class PackagingTests(unittest.TestCase):
                     self.assertEqual(sys.argv[1:], expected)
                     self.assertEqual(sys.path, path)
                     run.assert_called_once_with()
+
+    def test_source_bootstrap(self):
+        local = self._home / ".tivu/config.toml"
+
+        with (
+            patch.object(sys, "argv", ["python -m tivu"]),
+            patch.object(Path, "cwd", return_value=self._home),
+            patch("tivu.runtime.main", side_effect=lambda: load_config(
+                sys.argv[sys.argv.index("--config") + 1] if "--config" in sys.argv else None,
+            )),
+        ):
+            _LAUNCHER.main()
+
+        self.assertEqual(local.read_text(), (_ROOT / "src/tivu/config.toml").read_text())
+        self.assertFalse((self._home / "config/tivu/config.toml").exists())
+
+    def test_source_explicit_config(self):
+        custom = self._home / "custom/config.toml"
+
+        with (
+            patch.object(sys, "argv", ["python -m tivu", "--config", str(custom)]),
+            patch("tivu.runtime.main") as run,
+        ):
+            _LAUNCHER.main()
+            self.assertEqual(sys.argv[1:], ["--config", str(custom)])
+
+        run.assert_called_once_with()

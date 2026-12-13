@@ -8,6 +8,8 @@
   --border: #bdc8d8;
   --accent: #2555a4;
   --accent-hover: #3469bf;
+  --encoding-accent: #147d52;
+  --verification-accent: #a45b08;
   --highlight: #174e97;
   --warning: #963c17;
   --error-background: #fce3df;
@@ -29,6 +31,8 @@
     --muted: #aebbd0;
     --border: #46536a;
     --highlight: #9dc8ff;
+    --encoding-accent: #57d69a;
+    --verification-accent: #ffba62;
     --warning: #ffbb9c;
     --error-background: #5c242a;
   }
@@ -42,6 +46,8 @@
   --muted: #aebbd0;
   --border: #46536a;
   --highlight: #9dc8ff;
+  --encoding-accent: #57d69a;
+  --verification-accent: #ffba62;
   --warning: #ffbb9c;
   --error-background: #5c242a;
 }
@@ -234,7 +240,9 @@ button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px;
 a { color: var(--highlight); }
 code { overflow-wrap: anywhere; }
 .warning { color: var(--warning); }
-progress { display: block; width: 100%; margin-top: 10px; }
+progress { display: block; width: 100%; margin-top: 10px; accent-color: var(--accent); }
+progress.encoding-progress { accent-color: var(--encoding-accent); }
+progress.verification-progress { accent-color: var(--verification-accent); }
 
 
 #error {
