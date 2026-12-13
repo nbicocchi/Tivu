@@ -65,6 +65,29 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self._driver.select("\n".join([_HEADER, _ROWS[0]]), "Film", 2), [1])
         self._generate.assert_called_once()
 
+    def test_log_each_call(self):
+        with self.assertLogs("tivu.llm", level="INFO") as logs:
+            self._driver.select(_GUIDE, "private preferences", 2)
+
+        started = [line for line in logs.output if "LLM call started:" in line]
+        completed = [line for line in logs.output if "LLM call completed:" in line]
+        self.assertEqual(len(started), self._generate.call_count)
+        self.assertEqual(len(completed), self._generate.call_count)
+        self.assertTrue(all("duration=" in line for line in completed))
+        self.assertNotIn("private preferences", "\n".join(logs.output))
+
+    def test_log_failed_call(self):
+        self._generate.side_effect = LlmUnavailable("offline")
+
+        with (
+            self.assertLogs("tivu.llm", level="INFO") as logs,
+            self.assertRaises(RuntimeError),
+        ):
+            self._driver.select("\n".join([_HEADER, _ROWS[0]]), "Film", 2)
+
+        self.assertTrue(any("LLM call failed:" in line for line in logs.output))
+        self.assertFalse(any("LLM call completed:" in line for line in logs.output))
+
     def test_global_ranking(self):
         self._generate.side_effect = lambda messages, output: {
             "ids": [row[0] for row in reversed(_rows(messages))][:2],

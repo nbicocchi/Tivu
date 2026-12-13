@@ -3,6 +3,7 @@ const STATE_PATH = "/api/state";
 const REFRESH_PATH = "/api/refresh";
 const RESET_PATH = "/api/reset";
 const RECORDINGS_PATH = "/api/recordings";
+const STOP_RECORDING_PATH = "/api/recordings/stop";
 const PLAY_PATH = "/api/play";
 const LIVE_PATH = "/api/live";
 const CHANNEL_STATE_PATH = "/api/channels/state";
@@ -63,6 +64,10 @@ export class RecorderAPI {
 
   cancel(id) {
     return this.#request(`${RECORDINGS_PATH}/${id}/cancel`, METHOD.POST, {});
+  }
+
+  stopRecording(payload) {
+    return this.#request(STOP_RECORDING_PATH, METHOD.POST, payload);
   }
 
   clearRecordings(group) {

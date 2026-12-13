@@ -109,13 +109,13 @@ After restarting, use **Refresh guide** in **Stats** or launch with `--refresh`.
 
 ### Encode recordings
 
-`ffmpeg` and `ffprobe` must be on `PATH`.
-Encoding is disabled when `[encoding]` is omitted:
+`ffmpeg` and `ffprobe` 5.1+ must be on `PATH`.
+Encoding is disabled by default and when `[encoding]` is omitted:
 
 ```toml
 [encoding]
 enabled = false
-encoder = "hevc_nvenc"
+encoder = "libx264"
 quality = 26
 ```
 
@@ -134,6 +134,8 @@ Encoding failures retain the original; interlaced input is currently rejected.
 Interrupted or failed captures, including cancelled attempts, are deleted.
 Finished encoding jobs leave no database history. Interrupted encoding retries
 after restart; disabling encoding pauses pending jobs.
+**Stop** in **Recording now** cancels the selected capture or encoding job and
+deletes its original, temporary files and output after stopping its processes.
 
 ### Enable AI
 

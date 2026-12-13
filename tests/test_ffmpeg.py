@@ -11,11 +11,14 @@ import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from tivu.capture_driver import CaptureDriver
 from tivu.configuration import load_config
 from tivu.domain import Status
 from tivu.recorder import Recorder
+from tivu.scheduler import Scheduler
+from tivu.storage import Store
 
 _ROOT = files("tivu")
 _RECORDING_COUNT = 2
@@ -28,6 +31,47 @@ _POLL_SECONDS = 0.05
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools are required")
 class FFmpegTests(unittest.TestCase):
+    def test_buffered_completion(self):
+        for container in ("ts", "mkv"):
+            with self.subTest(container=container):
+                self._check_buffered(container)
+
+    def _check_buffered(self, container):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture = root / "fixture.ts"
+            subprocess.run([
+                shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi",
+                "-i", "testsrc2=s=64x64:r=25", "-t", str(_FIXTURE_SECONDS),
+                "-c:v", "mpeg2video", "-f", "mpegts", str(fixture),
+            ], check=True, timeout=_TEST_TIMEOUT_SECONDS)
+            settings = {"container": container, "max_parallel": 1, "reconnect_attempts": 3}
+            store = Store(root / "queue.sqlite")
+            directory = root / "recordings"
+            captures = CaptureDriver(settings, directory, "UTC")
+            scheduler = Scheduler(
+                settings, store, captures, Mock(), threading.Lock(), threading.Event(),
+                {"enabled": False}, Mock(),
+            )
+            now = time.time()
+            identifier = store.add_recording(
+                "Buffered", str(fixture), now, now + _FIXTURE_SECONDS, now,
+            )
+            # A local fixture delivers buffered video before its wall-clock deadline.
+            scheduler._launch_due(now)
+            capture = scheduler._active[identifier][1]
+            self.addCleanup(capture.stop, Status.INTERRUPTED)
+            deadline = time.monotonic() + _TEST_TIMEOUT_SECONDS
+
+            while scheduler._active and time.monotonic() < deadline:
+                scheduler._poll_active(time.time())
+                time.sleep(_POLL_SECONDS)
+
+            self.assertFalse(scheduler._active)
+            self.assertEqual(store.recording(identifier)["status"], Status.COMPLETED)
+            self.assertEqual(len(list(directory.glob(f"*.{container}"))), 1)
+            self.assertEqual(scheduler._attempts, {})
+
     def test_parallel_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

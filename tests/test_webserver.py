@@ -71,6 +71,29 @@ class WebserverTests(unittest.TestCase):
 
         self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
 
+    def test_post_access_is_debug(self):
+        request = urllib.request.Request(
+            self._base + "/api/ai/query", data=b'{"query":"private preferences"}',
+            headers={"Content-Type": _JSON_TYPE}, method="POST",
+        )
+
+        with (
+            self.assertLogs("tivu", level="DEBUG") as logs,
+            urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response,
+        ):
+            response.read()
+
+        self.assertEqual([record.levelno for record in logs.records], [logging.DEBUG])
+        self.assertIn('"POST /api/ai/query HTTP/1.1" 200', logs.output[0])
+        self.assertNotIn("private preferences", logs.output[0])
+
+    def test_access_hidden_at_info(self):
+        with (
+            self.assertNoLogs("tivu", level="INFO"),
+            urllib.request.urlopen(self._base + "/health", timeout=_REQUEST_TIMEOUT) as response,
+        ):
+            response.read()
+
     def test_missing_route_is_debug(self):
         with self.assertLogs("tivu", level="DEBUG") as logs:
             with self.assertRaises(urllib.error.HTTPError) as error:
@@ -132,6 +155,7 @@ class WebserverTests(unittest.TestCase):
             ("/api/live", "play_live", channel, (channel,)),
             ("/api/channels/state", "set_channel_state", channel, (channel,)),
             ("/api/files/delete", "delete_file", video, (video,)),
+            ("/api/recordings/stop", "stop_recording", {"source": "video.ts"}, ({"source": "video.ts"},)),
             ("/api/series/7/delete", "delete_series", {}, (7,)),
             ("/api/recordings/7/cancel", "cancel", {}, (7,)),
             ("/api/recordings/clear", "clear_recordings", group, (group,)),

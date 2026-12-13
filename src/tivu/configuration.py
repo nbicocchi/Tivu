@@ -21,6 +21,7 @@ _DEFAULT_PLAYER = ["mpv"]
 _DEFAULT_REFRESH_MINUTES = 720
 _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
+_MAX_PORT = 65535
 _SECTION_KEYS = {
     "server": {"host", "port"},
     "storage": {"database", "recordings_directory", "cache_directory", "max_recordings_gb"},
@@ -51,6 +52,22 @@ def _finite(value):
         not isinstance(value, bool) and isinstance(value, (int, float))
         and math.isfinite(value)
     )
+
+
+def _check_url(value, key):
+    if not isinstance(value, str) or any(char.isspace() for char in value):
+        raise ValueError(f"{key} must be an HTTP or HTTPS URL")
+
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise ValueError(f"Invalid {key}") from None
+
+    if parts.scheme not in HTTP_SCHEMES or not parts.hostname or port == 0:
+        raise ValueError(f"Invalid {key}")
+
+    return parts
 
 
 def _load_encoding(config):
@@ -143,17 +160,11 @@ def _check_endpoint(endpoint):
     if not isinstance(url, str):
         raise ValueError("LLM endpoint.base_url is required")
 
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        raise ValueError("Invalid LLM endpoint.base_url") from None
+    parts = _check_url(url, "LLM endpoint.base_url")
 
     if (
-        parts.scheme not in HTTP_SCHEMES or not parts.hostname
-        or parts.username is not None or parts.password is not None
-        or parts.query or parts.fragment or any(char.isspace() for char in url)
-        or port == 0
+        parts.username is not None or parts.password is not None
+        or parts.query or parts.fragment
     ):
         raise ValueError("Invalid LLM endpoint.base_url")
 
@@ -242,11 +253,24 @@ def load_config(path=None):
     sources.setdefault("disable_channels", [])
     minutes = sources.setdefault("refresh_minutes", _DEFAULT_REFRESH_MINUTES)
 
+    for key in ("channels_url", "epg_url"):
+        _check_url(sources[key], f"sources.{key}")
+
+    patterns = sources["disable_channels"]
+
+    if not isinstance(patterns, list) or any(not isinstance(value, str) for value in patterns):
+        raise ValueError("sources.disable_channels must be an array of strings")
+
     if not _finite(minutes) or minutes <= 0:
         raise ValueError("sources.refresh_minutes must be a positive finite number")
 
     if config["server"]["host"] not in LOOPBACK_HOSTS:
         raise ValueError("This unauthenticated dashboard must listen on localhost")
+
+    port = config["server"]["port"]
+
+    if type(port) is not int or not 1 <= port <= _MAX_PORT:
+        raise ValueError(f"server.port must be an integer from 1 to {_MAX_PORT}")
 
     _load_llm(config)
     _load_encoding(config)

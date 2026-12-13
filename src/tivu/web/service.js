@@ -12,7 +12,8 @@ export const RecordingGroup = Object.freeze({
 });
 export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
 export const EncodingPhase = Object.freeze({
-  PENDING: "pending", ENCODING: "encoding", VERIFYING: "verifying", READY: "ready", PAUSED: "paused"
+  PENDING: "pending", ENCODING: "encoding", VERIFYING: "verifying", READY: "ready",
+  PAUSED: "paused", CANCELLING: "cancelling"
 });
 export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
 const UPCOMING_WINDOW_SECONDS = 60 * 60;
@@ -74,6 +75,10 @@ export class RecorderService {
 
   cancel(id) {
     return this.#api.cancel(id);
+  }
+
+  stopRecording(payload) {
+    return this.#api.stopRecording(payload);
   }
 
   clearRecordings(group) {

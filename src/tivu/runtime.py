@@ -18,6 +18,7 @@ _LOG = logging.getLogger(__name__)
 
 
 def _serve(config, desktop=None, refresh=RefreshMode.DELAYED):
+    _LOG.info("Tivu starting")
     recorder = Recorder(config)
     server = make_server(config["server"], recorder)
 
@@ -48,10 +49,12 @@ def _serve(config, desktop=None, refresh=RefreshMode.DELAYED):
         else:
             desktop.run(recorder.stop)
     finally:
+        _LOG.info("Tivu stopping")
         recorder.stop()
         server.shutdown()
         server.server_close()
         scheduler.join()
+        _LOG.info("Tivu stopped")
 
 
 def main():
@@ -93,7 +96,7 @@ def main():
     if not shutil.which(FFMPEG_COMMAND):
         parser.error("ffmpeg was not found in PATH")
 
-    if config["encoding"]["enabled"] and not shutil.which(FFPROBE_COMMAND):
+    if not shutil.which(FFPROBE_COMMAND):
         parser.error("ffprobe was not found in PATH")
 
     try:

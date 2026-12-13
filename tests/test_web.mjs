@@ -26,6 +26,7 @@ test("service sends API commands with their payloads", async context => {
     ["schedule", [PROGRAMME], "/api/recordings", PROGRAMME],
     ["deleteSeries", [1], "/api/series/1/delete", {}],
     ["cancel", [1], "/api/recordings/1/cancel", {}],
+    ["stopRecording", [{source: name}], "/api/recordings/stop", {source: name}],
     ["saveAiQuery", [query], "/api/ai/query", {query}],
     ["runAi", [], "/api/ai/run", {}],
     ["discoverAi", [query], "/api/ai/discover", {query}],
@@ -384,6 +385,7 @@ test("recording progress resets for encoding in the same section", async context
   }];
   await poll();
   assert.match(element("active").innerHTML, /Recording · 50%/);
+  assert.match(element("active").innerHTML, /data-stop="test.ts" data-recording-id="1">Stop/);
   assert.doesNotMatch(element("active").innerHTML, /encoding-progress/);
   state.recordings = [];
   state.encoding = [{
@@ -393,11 +395,13 @@ test("recording progress resets for encoding in the same section", async context
   await poll();
   const active = element("active").innerHTML;
   assert.match(active, /Encoding · 0%/);
+  assert.match(active, /data-stop="test.ts">Stop/);
   assert.match(active, /class="encoding-progress"[^>]*value="0"/);
   assert.equal((active.match(/class="item"/g) ?? []).length, 1);
   state.encoding[0].phase = "verifying";
   await poll();
   assert.match(element("active").innerHTML, /Verifying · 0%/);
+  assert.match(element("active").innerHTML, /data-stop="test.ts">Stop/);
   assert.match(element("active").innerHTML, /class="verification-progress"/);
   state.recordings = [{
     ...PROGRAMME, id: 2, name: "Another recording", status: Status.RECORDING
@@ -578,8 +582,8 @@ test("active recordings share scheduled channel details and retain controls", as
   assert.match(active, /<strong>Running<\/strong>/);
   assert.match(active, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33/);
   assert.match(active, /<progress max="100" value="50"><\/progress>/);
-  assert.match(active, /data-cancel="1">Stop<\/button>/);
-  assert.doesNotMatch(active, /running\.ts/);
+  assert.match(active, /data-stop="running.ts" data-recording-id="1">Stop<\/button>/);
+  assert.doesNotMatch(active, /<div class="meta">running\.ts/);
   assert.match(active, /<div class="warning">Capture warning<\/div>/);
   assert.doesNotMatch(active, /Download/);
 
@@ -634,6 +638,59 @@ test("manual queue clearing requires confirmation and leaves AI schedules", asyn
   assert.equal(clearButton.disabled, true);
   assert.equal(element("clear-ai-scheduled").disabled, false);
   assert.equal(elements.has("clear-series"), false);
+});
+
+test("Stop confirms deletion and targets only the selected recording", async context => {
+  const {element, listeners, state, response, poll} = await dashboard(context);
+  const requests = [];
+  const button = {dataset: {stop: "capture.ts", recordingId: "7"}, disabled: false};
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return response;
+    }
+
+    assert.equal(path, "/api/recordings/stop");
+    assert.equal(button.disabled, true);
+    requests.push(JSON.parse(options.body));
+    return {ok: true, json: async () => ({ok: true})};
+  });
+  globalThis.confirm = message => {
+    assert.match(message, /permanently delete/);
+    return false;
+  };
+  await listeners.get("click")({target: {closest: () => button}});
+  assert.deepEqual(requests, []);
+  assert.equal(button.disabled, false);
+
+  globalThis.confirm = () => true;
+  await listeners.get("click")({target: {closest: () => button}});
+  assert.deepEqual(requests, [{source: "capture.ts", id: 7}]);
+  assert.equal(button.disabled, false);
+
+  for (const phase of ["pending", "encoding", "verifying", "ready", "paused"]) {
+    button.dataset = {stop: `${phase}.ts`};
+    await listeners.get("click")({target: {closest: () => button}});
+    assert.deepEqual(requests.at(-1), {source: `${phase}.ts`});
+  }
+
+  state.encoding = [{
+    source: "pending.ts", encoder: "libx264", quality: 26, phase: "cancelling", progress: null
+  }];
+  await poll();
+  assert.match(element("active").innerHTML, /Stopping/);
+  assert.match(element("active").innerHTML, /data-stop="pending.ts" disabled>Stop/);
+});
+
+test("Stop failures restore controls and report the error", async context => {
+  const {element, listeners} = await dashboard(context);
+  const button = {dataset: {stop: "video.ts"}, disabled: false};
+  context.mock.method(globalThis, "fetch", async () => ({
+    ok: false, json: async () => ({error: "Cannot stop process"})
+  }));
+  await listeners.get("click")({target: {closest: () => button}});
+  assert.equal(button.disabled, false);
+  assert.equal(element("error").hidden, false);
+  assert.equal(element("error").textContent, "Cannot stop process");
 });
 
 test("file deletion requires confirmation and refreshes the library", async context => {

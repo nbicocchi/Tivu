@@ -23,10 +23,10 @@ start_padding_seconds = 0
 end_padding_seconds = 0
 
 [encoding]
-enabled = true
+enabled = false
 # List available video encoders: ffmpeg -hide_banner -encoders | grep '^ V'
 # Supported: libx264, libx265, libsvtav1, h264_nvenc, hevc_nvenc, av1_nvenc.
-encoder = "hevc_nvenc"
+encoder = "libx264"
 # Maps to CRF for software encoders, CQ for NVENC.
 quality = 26
 
@@ -46,7 +46,7 @@ timeout_seconds = 30
 # LMStudio
 # [[llm.endpoints]]
 # driver = "openai-compatible"
-# base_url = "http://192.168.1.157:1234/v1"
+# base_url = "http://localhost:1234/v1"
 # model = "google/gemma-4-12b"
 # timeout_seconds = 120
 # max_input_tokens = 20000

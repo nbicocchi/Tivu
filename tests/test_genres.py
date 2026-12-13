@@ -27,7 +27,7 @@ class GenreTests(unittest.TestCase):
         self._driver = Mock()
         self._driver.available.return_value = True
         self._driver.normalize.return_value = _MAPPING
-        self._service = GenreNormalizer(self._settings, self._driver)
+        self._service = GenreNormalizer(self._driver)
         self._programmes = [
             {"title": "First", "categories": ["Movie", "Film", "Comedy"]},
             {"title": "Second", "categories": ["Romantic comedy", "Comedy"]},
@@ -123,7 +123,7 @@ class GenreTests(unittest.TestCase):
         with (
             patch("tivu.guide.parse_epg", return_value=self._programmes),
             patch("tivu.guide.Recommender") as recommender,
-            self.assertLogs("tivu", level="INFO") as logs,
+            self.assertLogs("tivu", level="DEBUG") as logs,
         ):
             recommender.return_value.select.return_value = []
             instance.refresh(Source.EPG)

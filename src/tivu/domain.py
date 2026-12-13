@@ -17,6 +17,7 @@ class EncodingState(str, Enum):
     PENDING = "pending"
     ENCODING = "encoding"
     READY = "ready"
+    CANCELLED = "cancelled"
 
 
 class EncodingPhase(str, Enum):
@@ -25,6 +26,7 @@ class EncodingPhase(str, Enum):
     VERIFYING = "verifying"
     READY = "ready"
     PAUSED = "paused"
+    CANCELLING = "cancelling"
 
 
 PERCENT_MAX = 100

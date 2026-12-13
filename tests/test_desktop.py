@@ -97,6 +97,19 @@ class TrayTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_capture_requires_ffprobe(self):
+        with (
+            patch.object(sys, "argv", ["recorder.py", "--daemon"]),
+            patch.object(recorder.logging, "basicConfig"),
+            patch.object(recorder, "load_config", return_value={"encoding": {"enabled": False}}),
+            patch.object(recorder.shutil, "which", side_effect=["/usr/bin/ffmpeg", None]),
+            patch.object(sys, "stderr"),
+            self.assertRaises(SystemExit) as error,
+        ):
+            recorder.main()
+
+        self.assertNotEqual(error.exception.code, 0)
+
     def test_headless_needs_no_qt(self):
         with (
             patch.object(sys, "argv", ["recorder.py", "--daemon"]),

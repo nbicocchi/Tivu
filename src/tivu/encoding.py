@@ -28,6 +28,10 @@ class EncodingService:
             row["phase"] = EncodingPhase.PENDING if self._settings["enabled"] else EncodingPhase.PAUSED
             row["progress"] = None
 
+            if row["state"] == EncodingState.CANCELLED:
+                row["phase"] = EncodingPhase.CANCELLING
+                continue
+
             if row["state"] == EncodingState.READY:
                 row.update(phase=EncodingPhase.READY, progress=PERCENT_MAX)
                 continue
@@ -37,8 +41,36 @@ class EncodingService:
 
         return rows
 
+    def cancel(self, source):
+        self._store.cancel_encoding(source)
+        self._cancel(source)
+
+    def _cancel(self, source):
+        if self._active is not None and self._active["source"] == source:
+            self._driver.stop()
+            self._active = None
+
+        self._driver.delete(source)
+        self._store.remove_encoding(source)
+        _LOG.info("Encoding cancelled: source=%s", source)
+
     def tick(self):
         jobs = self._store.encoding_jobs()
+
+        # Persisted cancellations take priority, including while encoding is paused.
+        for job in jobs:
+            if job["state"] != EncodingState.CANCELLED:
+                continue
+
+            try:
+                self._cancel(job["source"])
+            except OSError:
+                _LOG.exception("Could not cancel encoding %s; cleanup will retry", job["source"])
+
+                if self._active is not None and self._active["source"] == job["source"]:
+                    return
+
+        jobs = [job for job in jobs if job["state"] != EncodingState.CANCELLED]
 
         if not jobs:
             return
@@ -50,6 +82,7 @@ class EncodingService:
             if job["state"] == EncodingState.READY:
                 self._driver.publish(source)
                 self._store.remove_encoding(source)
+                _LOG.info("Encoding published: source=%s", source)
                 return
 
             if not self._settings["enabled"]:
@@ -59,6 +92,7 @@ class EncodingService:
                 self._driver.start(job)
                 self._active = job
                 self._store.set_encoding_state(source, EncodingState.ENCODING)
+                _LOG.info("Encoding started: source=%s", source)
                 return
 
             if self._driver.poll(self._active) is None:
@@ -67,6 +101,7 @@ class EncodingService:
             # Persist verification before publishing, so cleanup survives a restart.
             self._store.set_encoding_state(source, EncodingState.READY)
             self._active = None
+            _LOG.info("Encoding completed: source=%s", source)
         except Exception:
             _LOG.exception("Encoding failed for %s; original retained", source)
             self._driver.stop()
@@ -89,6 +124,15 @@ class EncodingService:
 
         if self._active is not None:
             source = self._active["source"]
+
+            if any(
+                job["source"] == source and job["state"] == EncodingState.CANCELLED
+                for job in self._store.encoding_jobs()
+            ):
+                self._active = None
+                return
+
             self._driver.discard(source)
             self._store.set_encoding_state(source, EncodingState.PENDING)
             self._active = None
+            _LOG.info("Encoding paused for shutdown: source=%s", source)

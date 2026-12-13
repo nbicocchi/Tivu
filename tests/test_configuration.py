@@ -102,6 +102,38 @@ class SourceConfigTests(unittest.TestCase):
             ):
                 self._load(f"refresh_minutes = {value}")
 
+    def test_invalid_source_values(self):
+        invalid = {
+            "channels_url": ('"file:///playlist"', "42", '"http://["', '"https://"'),
+            "epg_url": ('"relative.xml"', "false", '"https://host:bad/guide"'),
+            "disable_channels": ('"Sky"', "[42]", "[true]"),
+        }
+
+        for key, values in invalid.items():
+            for value in values:
+                text = "\n".join(
+                    f"{key} = {value}" if line.startswith(f"{key} = ") else line
+                    for line in self._base.splitlines()
+                )
+                self._path.write_text(text)
+
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    load_config(self._path)
+
+    def test_invalid_server_port(self):
+        for value in ('"17863"', "-1", "0", "65536", "true", "1.5"):
+            self._path.write_text(self._base.replace("port = 17863", f"port = {value}"))
+
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "server.port"):
+                load_config(self._path)
+
+    def test_portable_template(self):
+        self._path.write_text(self._base)
+        config = load_config(self._path)
+
+        self.assertFalse(config["encoding"]["enabled"])
+        self.assertEqual(config["encoding"]["encoder"], "libx264")
+
 
 class RecordingConfigTests(unittest.TestCase):
     def setUp(self):

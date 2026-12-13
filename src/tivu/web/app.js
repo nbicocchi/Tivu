@@ -4,7 +4,7 @@ import {createView} from "./view.js";
 
 const GUIDE_PAGE_SIZE = 100;
 const REFRESH_INTERVAL_MS = 10_000;
-const RESET_MESSAGE = "Delete the entire database, including the guide, schedules, recurring rules and AI preferences? Configuration and video files are kept.";
+const RESET_MESSAGE = "Clear the guide, schedules, recurring rules and AI preferences? Configuration, video files and encoding jobs are kept.";
 const TAB_SELECTOR = "[data-tab]";
 const TAB_KEYS = Object.freeze({
   LEFT: "ArrowLeft", RIGHT: "ArrowRight", FIRST: "Home", LAST: "End"
@@ -166,6 +166,32 @@ async function cancelRecording(id) {
   await service.cancel(id);
   $("error").hidden = true;
   await refresh();
+}
+
+async function stopRecording(button) {
+  if (!confirm("Stop and permanently delete this recording?")) {
+    return;
+  }
+
+  const payload = {};
+
+  if (button.dataset.stop) {
+    payload.source = button.dataset.stop;
+  }
+
+  if (button.dataset.recordingId) {
+    payload.id = Number(button.dataset.recordingId);
+  }
+
+  button.disabled = true;
+
+  try {
+    await service.stopRecording(payload);
+    $("error").hidden = true;
+    await refresh();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function clearRecordings(button) {
@@ -350,6 +376,11 @@ async function recordingAction(event) {
 
     if (button.dataset.cancel) {
       await cancelRecording(button.dataset.cancel);
+      return;
+    }
+
+    if (button.dataset.stop !== undefined) {
+      await stopRecording(button);
       return;
     }
 

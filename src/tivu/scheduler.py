@@ -9,7 +9,6 @@ _LOG = logging.getLogger(__name__)
 _SCHEDULER_POLL_SECONDS = 0.5
 _SHUTDOWN_POLL_SECONDS = 0.1
 _RETRY_DELAY_SECONDS = 5
-_FINISH_TOLERANCE_SECONDS = 2
 _CLEAN_EXIT = 0
 _STOPPED_ERROR = "Daemon stopped; partial file removed"
 _CAPACITY_ERROR = "Recording start missed: parallel recording limit reached"
@@ -51,6 +50,34 @@ class Scheduler:
             self._attempts.clear()
             self._retry_at.clear()
 
+    def stop_recording(self, recording_id, source):
+        # Serialize Stop with completion/publication so no later encoding can escape it.
+        with self._lock:
+            row = self._store.recording(recording_id) if recording_id is not None else None
+
+            if row is None and source is not None:
+                row = next((row for row in self._store.recordings() if row["file"] == source), None)
+
+            if row is not None:
+                recording_id = row["id"]
+
+            if row and recording_id in self._active:
+                if row["status"] != Status.CANCELLED:
+                    self._store.cancel(recording_id)
+
+                self._active[recording_id][1].stop(Status.CANCELLED)
+                return
+
+            if row and row["status"] in (Status.SCHEDULED, Status.RECORDING):
+                self._store.cancel(recording_id)
+                return
+
+            if row and row["file"]:
+                source = row["file"]
+
+            if source is not None:
+                self._encoder.cancel(source)
+
     def _launch(self, row):
         filename = self._captures.filename(row)
 
@@ -65,6 +92,7 @@ class Scheduler:
                 raise
 
             self._active[row["id"]] = (row["end"], capture)
+            _LOG.info("Recording started: id=%s end=%s", row["id"], row["end"])
 
     def _stop_reason(self, recording_id, end, now):
         row = self._store.recording(recording_id)
@@ -87,7 +115,8 @@ class Scheduler:
 
             return capture.reason
 
-        if now >= end - _FINISH_TOLERANCE_SECONDS and code == _CLEAN_EXIT:
+        # The capture driver verifies requested media duration before reporting success.
+        if code == _CLEAN_EXIT:
             return Status.COMPLETED
 
         self._attempts[recording_id] = self._attempts.get(recording_id, 0) + 1
@@ -144,6 +173,22 @@ class Scheduler:
         if status != Status.COMPLETED and row["file"]:
             self._discard(row["file"])
 
+        # Report transitions once, not on every scheduler poll.
+        level = logging.INFO
+
+        if status == Status.SCHEDULED:
+            level = logging.WARNING
+        elif status == Status.FAILED:
+            level = logging.ERROR
+
+        _LOG.log(level, "Recording finished: id=%s status=%s", recording_id, status.value)
+
+        if status == Status.SCHEDULED:
+            _LOG.warning(
+                "Recording retry scheduled: id=%s attempt=%s retry_at=%s",
+                recording_id, self._attempts[recording_id], self._retry_at[recording_id],
+            )
+
     def _launch_due(self, now):
         self._store.expire(now)
 
@@ -152,6 +197,7 @@ class Scheduler:
                 # Reject missed starts; reconnects already captured the beginning.
                 if row["id"] not in self._attempts:
                     self._store.finish(row["id"], Status.MISSED, _CAPACITY_ERROR)
+                    _LOG.warning("Recording missed: id=%s reason=%s", row["id"], _CAPACITY_ERROR)
 
                 continue
 
@@ -161,7 +207,7 @@ class Scheduler:
             try:
                 self._launch(row)
             except OSError as error:
-                _LOG.exception("Could not start FFmpeg")
+                _LOG.exception("Could not start recording: id=%s", row["id"])
                 self._store.finish(row["id"], Status.FAILED, str(error))
 
     def scheduler_loop(self):

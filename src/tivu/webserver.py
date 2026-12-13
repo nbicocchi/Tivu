@@ -31,6 +31,7 @@ _RESET_PATH = "/api/reset"
 _HEALTH_PATH = "/health"
 _RECORDINGS_PATH = "/api/recordings"
 _CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
+_STOP_RECORDING_PATH = "/api/recordings/stop"
 _AI_QUERY_PATH = "/api/ai/query"
 _AI_RUN_PATH = "/api/ai/run"
 _AI_DISCOVER_PATH = "/api/ai/discover"
@@ -38,7 +39,6 @@ _PLAY_PATH = "/api/play"
 _LIVE_PATH = "/api/live"
 _CHANNEL_STATE_PATH = "/api/channels/state"
 _DELETE_FILE_PATH = "/api/files/delete"
-_DOWNLOAD_ROUTE = re.compile(r"/recordings/(\d+)/download")
 _CANCEL_ROUTE = re.compile(r"/api/recordings/(\d+)/cancel")
 _DELETE_SERIES_ROUTE = re.compile(r"/api/series/(\d+)/delete")
 
@@ -135,19 +135,7 @@ def handler_for(recorder):
             if path in _STATIC_FILES:
                 return self._file(_WEB_ROOT / _STATIC_FILES[path], {})
 
-            match = _DOWNLOAD_ROUTE.fullmatch(path)
-
-            if not match:
-                return self.send_error(HTTPStatus.NOT_FOUND)
-
-            try:
-                file = recorder.recording_file(int(match[1]))
-            except FileNotFoundError:
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            except PermissionError:
-                return self.send_error(HTTPStatus.FORBIDDEN)
-
-            return self._file(file, {"Content-Disposition": "attachment"})
+            return self.send_error(HTTPStatus.NOT_FOUND)
 
         def _payload(self):
             length = int(self.headers.get("Content-Length", "0"))
@@ -223,6 +211,10 @@ def handler_for(recorder):
 
                 if path == _CLEAR_RECORDINGS_PATH:
                     recorder.clear_recordings(payload)
+                    return self._json(HTTPStatus.OK, {"ok": True})
+
+                if path == _STOP_RECORDING_PATH:
+                    recorder.stop_recording(payload)
                     return self._json(HTTPStatus.OK, {"ok": True})
 
                 match = _DELETE_SERIES_ROUTE.fullmatch(path)

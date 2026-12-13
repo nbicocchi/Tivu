@@ -412,10 +412,10 @@ class AiRecordingTests(unittest.TestCase):
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG, _EPG]),
         ):
             recommender.return_value.select.return_value = [self._programme]
-            self._recorder.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.CHANNELS)
             recommender.assert_not_called()
-            self._recorder.refresh(Source.EPG)
-            self._recorder.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.EPG)
             self.assertEqual(recommender.return_value.select.call_count, 2)
 
         self.assertEqual(len(self._store.recordings()), 1)
@@ -425,8 +425,8 @@ class AiRecordingTests(unittest.TestCase):
             patch("tivu.guide.Recommender") as recommender,
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
-            self._recorder.refresh(Source.CHANNELS)
-            self._recorder.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.EPG)
             recommender.assert_not_called()
 
     def test_llm_error_keeps_guide(self):
@@ -439,10 +439,10 @@ class AiRecordingTests(unittest.TestCase):
             patch("tivu.recorder.SourceReader.fetch", side_effect=[_PLAYLIST, _EPG]),
         ):
             recommender.return_value.select.side_effect = RuntimeError("Unavailable")
-            self._recorder.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.CHANNELS)
 
             with self.assertLogs("tivu", level="ERROR") as logs:
-                self._recorder.refresh(Source.EPG)
+                self._recorder._guide.refresh(Source.EPG)
 
         self.assertEqual(
             logs.output,
@@ -462,5 +462,5 @@ class AiRecordingTests(unittest.TestCase):
             patch("tivu.recorder.SourceReader.fetch", side_effect=OSError("Offline")),
             self.assertLogs("tivu", level="ERROR"),
         ):
-            self._recorder.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.EPG)
             recommender.assert_not_called()

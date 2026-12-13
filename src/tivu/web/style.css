@@ -1,18 +1,18 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   font: 16px system-ui, sans-serif;
-  --background: #f3f6fa;
-  --surface: #ffffff;
-  --text: #172235;
-  --muted: #526078;
-  --border: #bdc8d8;
+  --background: light-dark(#f3f6fa, #10151e);
+  --surface: light-dark(#ffffff, #19212e);
+  --text: light-dark(#172235, #e6edf7);
+  --muted: light-dark(#526078, #aebbd0);
+  --border: light-dark(#bdc8d8, #46536a);
   --accent: #2555a4;
   --accent-hover: #3469bf;
-  --encoding-accent: #147d52;
-  --verification-accent: #a45b08;
-  --highlight: #174e97;
-  --warning: #963c17;
-  --error-background: #fce3df;
+  --encoding-accent: light-dark(#147d52, #57d69a);
+  --verification-accent: light-dark(#a45b08, #ffba62);
+  --highlight: light-dark(#174e97, #9dc8ff);
+  --warning: light-dark(#963c17, #ffbb9c);
+  --error-background: light-dark(#fce3df, #5c242a);
   --button-text: #ffffff;
   --radius: 6px;
   --button-width: 7rem;
@@ -21,35 +21,13 @@
   color: var(--text);
 }
 
-/* Use the system palette before the saved preference is loaded. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --background: #10151e;
-    --surface: #19212e;
-    --text: #e6edf7;
-    --muted: #aebbd0;
-    --border: #46536a;
-    --highlight: #9dc8ff;
-    --encoding-accent: #57d69a;
-    --verification-accent: #ffba62;
-    --warning: #ffbb9c;
-    --error-background: #5c242a;
-  }
+/* Use one palette; follow the system until a preference is selected. */
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --background: #10151e;
-  --surface: #19212e;
-  --text: #e6edf7;
-  --muted: #aebbd0;
-  --border: #46536a;
-  --highlight: #9dc8ff;
-  --encoding-accent: #57d69a;
-  --verification-accent: #ffba62;
-  --warning: #ffbb9c;
-  --error-background: #5c242a;
 }
 
 [hidden] { display: none !important; }

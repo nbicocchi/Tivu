@@ -61,7 +61,7 @@ class RecorderTests(unittest.TestCase):
         self._config["sources"]["disable_channels"] = ["*sKy*"]
 
         with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
-            self._recorder.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.CHANNELS)
 
         channels = self._recorder.state()["channels"]
         self.assertEqual(
@@ -81,7 +81,7 @@ class RecorderTests(unittest.TestCase):
         self._config["sources"]["disable_channels"] = ["*"]
 
         with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
-            self._recorder.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.CHANNELS)
 
         channels = self._recorder.state()["channels"]
         self.assertEqual(len(channels), 2)
@@ -198,6 +198,37 @@ class RecorderTests(unittest.TestCase):
             "start": now + _FUTURE_START_SECONDS, "end": now + _FUTURE_END_SECONDS,
         })
 
+    def test_log_recording_commands(self):
+        with self.assertLogs("tivu", level="INFO") as logs:
+            recording_id = self._schedule()
+            self._recorder.cancel(recording_id)
+            self._recorder.save_ai_query({"query": "private preferences"})
+            self._recorder.reset_guide()
+
+        text = "\n".join(logs.output)
+        self.assertIn(f"Recording scheduled: id={recording_id}", text)
+        self.assertIn(f"Recording cancelled: id={recording_id}", text)
+        self.assertIn("AI preferences saved", text)
+        self.assertIn("Guide reset", text)
+        self.assertNotIn(_STREAM_URL, text)
+        self.assertNotIn("private preferences", text)
+
+    def test_log_capture_lifecycle(self):
+        recording_id = self._schedule()
+        capture = Mock(reason=Status.COMPLETED)
+        capture.poll.return_value = 0
+
+        with (
+            patch.object(self._recorder._captures, "start", return_value=capture),
+            self.assertLogs("tivu", level="INFO") as logs,
+        ):
+            self._recorder._scheduler._launch(self._store.recording(recording_id))
+            self._recorder._scheduler._poll_active(time.time())
+
+        text = "\n".join(logs.output)
+        self.assertIn(f"Recording started: id={recording_id}", text)
+        self.assertIn(f"Recording finished: id={recording_id} status=completed", text)
+
     def test_reset_guide(self):
         self._schedule()
         self._store.save_source(Source.CHANNELS, [{
@@ -289,10 +320,35 @@ class RecorderTests(unittest.TestCase):
         self._guide([episode, later])
         self._guide([episode, later])
         rows = self._store.recordings()
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(
-            sum(row["status"] == Status.SCHEDULED for row in rows), 2,
-        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["programme_start"], later["start"])
+
+    def test_series_keeps_airing_ids(self):
+        episode = self._episode()
+        self._guide([episode])
+        self._series(episode)
+        row, = self._store.recordings()
+        self._store.finish(row["id"], Status.COMPLETED)
+        self._store.prune_recordings()
+        self._store = Store(self._config["storage"]["database"])
+        self._guide([episode])
+
+        self.assertEqual(self._store.recordings(), [])
+
+    def test_reset_keeps_encoding(self):
+        identifier = self._schedule()
+
+        with self._store.claim(identifier, "video.ts"):
+            pass
+
+        self._store.finish(identifier, Status.COMPLETED, encoding={
+            "enabled": True, "encoder": "libx264", "quality": 26,
+        })
+        before = self._store.encoding_jobs()
+        self._recorder.reset_guide()
+
+        self.assertEqual(self._store.encoding_jobs(), before)
+        self.assertEqual(self._store.recordings(), [])
 
     def test_delete_series(self):
         episode = self._episode()
@@ -598,10 +654,10 @@ class RecorderTests(unittest.TestCase):
 
     def test_failed_refresh(self):
         with patch.object(self._reader, "fetch", return_value=_PLAYLIST.encode()):
-            self._recorder.refresh(Source.CHANNELS)
+            self._recorder._guide.refresh(Source.CHANNELS)
 
         with patch.object(self._reader, "fetch", return_value=_EPG):
-            self._recorder.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.EPG)
 
         before = self._recorder.state()["programmes"]
 
@@ -609,7 +665,7 @@ class RecorderTests(unittest.TestCase):
             patch.object(self._reader, "fetch", side_effect=OSError("Offline")),
             self.assertLogs("tivu", level="ERROR"),
         ):
-            self._recorder.refresh(Source.EPG)
+            self._recorder._guide.refresh(Source.EPG)
 
         self.assertEqual(self._recorder.state()["programmes"], before)
         sources = self._recorder.state()["sources"]

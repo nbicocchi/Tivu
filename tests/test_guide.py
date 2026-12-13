@@ -28,6 +28,21 @@ class RefreshLoopTests(unittest.TestCase):
             [(Source.CHANNELS,), (Source.EPG,)],
         )
 
+    def test_manual_refresh_failure(self):
+        reader = Mock()
+        reader.fetch.side_effect = OSError("Offline")
+        store = Mock()
+        instance = GuideService(
+            {"sources": {}, "llm": {}}, store, reader, Mock(),
+            threading.Lock(), threading.Event(),
+        )
+
+        with self.assertLogs("tivu", level="ERROR"), self.assertRaisesRegex(RuntimeError, "Offline"):
+            instance.refresh_sources()
+
+        self.assertEqual(reader.fetch.call_count, len(Source))
+        self.assertEqual(store.fail_source.call_count, len(Source))
+
     def _run_loop(self, *args):
         clock = [0]
         stop = Mock()

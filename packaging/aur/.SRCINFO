@@ -1,6 +1,6 @@
 pkgbase = tivu-git
 	pkgdesc = AI-enabled IPTV viewer and recorder
-	pkgver = r9.348814d
+	pkgver = r21.90aca20
 	pkgrel = 1
 	url = https://github.com/nbicocchi/Tivu
 	arch = any

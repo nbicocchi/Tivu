@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .domain import (
+    DEFAULT_ENCODING,
     ChannelState,
     EncodingState,
     RecordingGroup,
@@ -22,7 +23,7 @@ _AI_START_ERROR = "AI recording start elapsed while daemon was stopped"
 _AI_QUERY_KEY = "ai_query"
 _WRITE_TRANSACTION = "BEGIN IMMEDIATE"
 _RESET_TABLES = (
-    "recordings", "series", "programmes", "channels",
+    "recordings", "series_airings", "series", "programmes", "channels",
     "disabled_channels", "preferences", "source_status", "ai_exclusions",
 )
 _RECORDINGS_SCHEMA = f"""
@@ -129,6 +130,10 @@ class Store:
                     title TEXT NOT NULL, channel TEXT NOT NULL,
                     start_padding REAL NOT NULL, end_padding REAL NOT NULL,
                     UNIQUE(title,channel)
+                );
+                CREATE TABLE IF NOT EXISTS series_airings (
+                    series_id INTEGER NOT NULL, start REAL NOT NULL, end REAL NOT NULL,
+                    PRIMARY KEY(series_id,start)
                 );
             """)
 
@@ -293,13 +298,18 @@ class Store:
             if not result.rowcount:
                 raise ValueError("Recurring recording not found")
 
+            db.execute("DELETE FROM series_airings WHERE series_id=?", (series_id,))
             db.execute(
                 "UPDATE recordings SET status=? WHERE series_id=? AND status=?",
                 (Status.CANCELLED, series_id, Status.SCHEDULED),
             )
 
     def _schedule_series(self, db, now):
-        # Match episode identity: another episode's padding must not hide this one.
+        # Retain airing identities after pruning history, until their window expires.
+        db.execute(
+            "DELETE FROM series_airings WHERE end<=? OR series_id NOT IN (SELECT id FROM series)",
+            (now,),
+        )
         db.execute(
             "INSERT OR IGNORE INTO recordings"
             "(name,url,start,end,created,series_id,programme_start) "
@@ -307,10 +317,18 @@ class Store:
             "FROM programmes p JOIN series s ON p.title=s.title AND p.channel=s.channel "
             "WHERE p.end>? AND p.end>p.start "
             "AND p.channel NOT IN (SELECT name FROM disabled_channels) AND NOT EXISTS ("
+            "SELECT 1 FROM series_airings a WHERE a.series_id=s.id AND a.start=p.start) "
+            "AND NOT EXISTS ("
             "SELECT 1 FROM recordings r WHERE r.name=p.title AND r.url=p.url "
             "AND r.start<=p.start AND r.end>=p.end "
             "AND (r.series_id IS NULL OR r.programme_start=p.start))",
             (now, now),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO series_airings "
+            "SELECT series_id,programme_start,end FROM recordings "
+            "WHERE series_id IN (SELECT id FROM series) AND programme_start IS NOT NULL AND end>?",
+            (now,),
         )
 
     def recording(self, recording_id):
@@ -379,6 +397,15 @@ class Store:
     def set_encoding_state(self, source, state):
         with self._connect() as db:
             db.execute("UPDATE encoding_jobs SET state=? WHERE source=?", (state, source))
+
+    def cancel_encoding(self, source):
+        # Keep deletion pending even if publication won the race with Stop.
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO encoding_jobs VALUES(?,?,?,?) "
+                "ON CONFLICT(source) DO UPDATE SET state=excluded.state",
+                (source, DEFAULT_ENCODING["encoder"], DEFAULT_ENCODING["quality"], EncodingState.CANCELLED),
+            )
 
     def remove_encoding(self, source):
         with self._connect() as db:

@@ -1,6 +1,6 @@
 # Maintainer: Nicola Bicocchi <nbicocchi@unimore.it>
 pkgname=tivu-git
-pkgver=r9.348814d
+pkgver=r21.90aca20
 pkgrel=1
 pkgdesc='AI-enabled IPTV viewer and recorder'
 arch=('any')

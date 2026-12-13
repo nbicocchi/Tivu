@@ -100,12 +100,17 @@ class Recorder:
                 "start": self._config["recording"]["start_padding_seconds"],
                 "end": self._config["recording"]["end_padding_seconds"],
             }
-            return self._store.add_series(name, payload.get("channel"), padding, time.time())
+            series_id = self._store.add_series(name, payload.get("channel"), padding, time.time())
+            _LOG.info("Series scheduled: id=%s", series_id)
+            return series_id
 
-        return self._store.add_recording(name, url, start, end, time.time())
+        recording_id = self._store.add_recording(name, url, start, end, time.time())
+        _LOG.info("Recording scheduled: id=%s start=%s end=%s", recording_id, start, end)
+        return recording_id
 
     def delete_series(self, series_id):
         self._store.delete_series(series_id)
+        _LOG.info("Series deleted: id=%s", series_id)
 
     def clear_recordings(self, payload):
         group = RecordingGroup(payload.get("group"))
@@ -113,9 +118,32 @@ class Recorder:
         # Finish any ongoing recommendation update before clearing its queue.
         with self._source_lock:
             self._store.clear_recordings(group)
+            _LOG.info("Recordings cleared: group=%s", group.value)
 
     def cancel(self, recording_id):
         self._store.cancel(recording_id)
+        _LOG.info("Recording cancelled: id=%s", recording_id)
+
+    def stop_recording(self, payload):
+        recording_id = payload.get("id")
+        source = payload.get("source")
+
+        if recording_id is not None and (
+            not isinstance(recording_id, int) or isinstance(recording_id, bool) or recording_id <= 0
+        ):
+            raise ValueError("Invalid recording ID")
+
+        if source is not None and (
+            not isinstance(source, str) or not source.endswith((".ts", ".mkv"))
+            or any(character in source for character in ("/", "\\", "\0"))
+        ):
+            raise ValueError("Invalid recording filename")
+
+        if recording_id is None and source is None:
+            raise ValueError("Choose a recording to stop")
+
+        self._scheduler.stop_recording(recording_id, source)
+        _LOG.info("Recording stop requested: id=%s source=%s", recording_id, source)
 
     def save_ai_query(self, payload):
         query = payload.get("query")
@@ -125,6 +153,7 @@ class Recorder:
 
         with self._source_lock:
             self._store.save_ai_query(query)
+            _LOG.info("AI preferences saved")
 
     def run_ai(self):
         self._guide.run_ai()
@@ -146,14 +175,7 @@ class Recorder:
 
         state = ChannelState(payload.get("state"))
         self._store.set_channel_state(name, state, time.time())
-
-    def recording_file(self, recording_id):
-        row = self._store.recording(recording_id)
-
-        if not row or not row["file"]:
-            raise FileNotFoundError("Recording file not found")
-
-        return self._captures.resolve(row["file"])
+        _LOG.info("Channel state changed: channel=%s state=%s", name, state.value)
 
     def play(self, payload):
         filename = payload.get("name")
@@ -162,6 +184,7 @@ class Recorder:
             raise ValueError("Enter a video filename")
 
         self._library.play(filename)
+        _LOG.info("Recording playback started: file=%s", filename)
 
     def play_live(self, payload):
         name = payload.get("channel")
@@ -176,6 +199,7 @@ class Recorder:
             raise ValueError("Channel unavailable")
 
         self._player.play(channel["url"])
+        _LOG.info("Live playback started: channel=%s", name)
 
     def delete_file(self, payload):
         filename = payload.get("name")
@@ -189,6 +213,7 @@ class Recorder:
                 raise ValueError("Stop the recording or wait for encoding before deleting its file")
 
             self._library.delete(filename)
+            _LOG.info("Recording file deleted: file=%s", filename)
 
     def refresh_sources(self):
         self._guide.refresh_sources()
@@ -197,9 +222,7 @@ class Recorder:
         # Finish guide updates before taking the capture reset lock.
         with self._source_lock:
             self._scheduler.reset()
-
-    def refresh(self, name):
-        self._guide.refresh(name)
+            _LOG.info("Guide reset")
 
     def refresh_loop(self, mode=RefreshMode.DELAYED):
         self._guide.refresh_loop(mode)

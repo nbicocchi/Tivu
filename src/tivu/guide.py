@@ -18,7 +18,7 @@ class GuideService:
         self._store = store
         self._reader = reader
         self._llm = llm
-        self._genres = GenreNormalizer(config["llm"], llm=llm)
+        self._genres = GenreNormalizer(llm)
         self._lock = lock
         self._stop_event = stop_event
 
@@ -36,8 +36,16 @@ class GuideService:
 
     def refresh_sources(self):
         # Publish channels before resolving guide entries against them.
+        errors = []
+
         for source in Source:
-            self.refresh(source)
+            error = self.refresh(source)
+
+            if error is not None:
+                errors.append(f"{source.value}: {error}")
+
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     def refresh(self, name):
         source = Source(name)
@@ -46,8 +54,9 @@ class GuideService:
             attempted = time.time()
 
             try:
+                _LOG.info("Source refresh started: source=%s", source.value)
                 data = self._reader.fetch(source)
-                _LOG.info("Downloaded %s", source.value)
+                _LOG.debug("Downloaded %s", source.value)
                 channels, programmes = self._source_snapshot(source, data, attempted)
 
                 if source == Source.EPG:
@@ -55,11 +64,14 @@ class GuideService:
 
                 self._reader.cache(source, data)
                 self._store.save_source(source, channels, programmes, attempted)
-                _LOG.info("Refreshed %s", source.value)
+                _LOG.info(
+                    "Refreshed %s: channels=%d programmes=%d",
+                    source.value, len(channels), len(programmes),
+                )
             except Exception as error:
                 _LOG.exception("Could not refresh %s", source.value)
                 self._store.fail_source(source, attempted, str(error))
-                return
+                return str(error)
 
             if source == Source.EPG and self._llm.available():
                 self._refresh_ai()
@@ -72,6 +84,7 @@ class GuideService:
             _LOG.error("Could not refresh AI recordings: %s", error)
 
     def _schedule_ai(self):
+        _LOG.info("AI scheduling started")
         programmes = Recommender(self._config, store=self._store, llm=self._llm).select()
         recording = self._config["recording"]
         padding = {
@@ -79,6 +92,7 @@ class GuideService:
             "end": recording["end_padding_seconds"],
         }
         self._store.schedule_ai(programmes, padding, time.time())
+        _LOG.info("AI scheduling completed: selected=%d", len(programmes))
 
     def run_ai(self):
         # Manual scheduling shares the guide refresh and queue-clear lock.

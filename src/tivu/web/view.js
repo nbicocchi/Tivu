@@ -7,7 +7,8 @@ const ENCODING_LABELS = Object.freeze({
   [EncodingPhase.ENCODING]: "Encoding",
   [EncodingPhase.VERIFYING]: "Verifying",
   [EncodingPhase.READY]: "Finalizing",
-  [EncodingPhase.PAUSED]: "Paused"
+  [EncodingPhase.PAUSED]: "Paused",
+  [EncodingPhase.CANCELLING]: "Stopping"
 });
 const BYTES_PER_GB = 1_000_000_000;
 const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
@@ -60,8 +61,8 @@ export function createView(service, snapshot) {
       ${running ? `<div class="meta">Recording · ${Math.round(progress)}%</div>
         <progress max="${PERCENT_MAX}" value="${progress}"></progress>` : ""}
       </div></div><div class="actions">
-      ${row.file && !running ? `<a href="/recordings/${row.id}/download">Download</a>` : ""}
-      ${service.isPending(row) ? `<button data-cancel="${row.id}">${running ? "Stop" : "Cancel"}</button>` : ""}
+      ${running ? `<button data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}">Stop</button>` : ""}
+      ${scheduled ? `<button data-cancel="${row.id}">Cancel</button>` : ""}
       </div></div>`;
   }
 
@@ -100,7 +101,7 @@ export function createView(service, snapshot) {
       <div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>
       ${active ? `<progress class="${progressClass}" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
         aria-label="${escape(label)} ${escape(row.source)}"></progress>` : ""}
-      </div></div>`;
+      </div><div class="actions"><button data-stop="${escape(row.source)}"${row.phase === EncodingPhase.CANCELLING ? " disabled" : ""}>Stop</button></div></div>`;
   }
 
   function renderGuide() {

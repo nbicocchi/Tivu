@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -90,6 +91,21 @@ class EncodingQueueTests(unittest.TestCase):
         self._driver.publish.assert_called_once_with("video.ts")
         self.assertEqual(self._store.encoding_jobs(), [])
 
+    def test_log_lifecycle(self):
+        self._enqueue()
+
+        with self.assertLogs("tivu.encoding", level="INFO") as logs:
+            self._service.tick()
+            self._driver.poll.return_value = True
+            self._service.tick()
+            self._service.tick()
+
+        self.assertEqual([record.getMessage() for record in logs.records], [
+            "Encoding started: source=video.ts",
+            "Encoding completed: source=video.ts",
+            "Encoding published: source=video.ts",
+        ])
+
     def test_failure_prunes_job(self):
         self._enqueue()
         self._service.tick()
@@ -101,6 +117,97 @@ class EncodingQueueTests(unittest.TestCase):
         self._driver.publish.assert_not_called()
         self._driver.discard.assert_called_once_with("video.ts")
         self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_cancel_active_job(self):
+        self._enqueue()
+        self._service.tick()
+        self._driver.reset_mock()
+        self._service.cancel("video.ts")
+        self.assertEqual([call[0] for call in self._driver.mock_calls], ["stop", "delete"])
+        self._driver.delete.assert_called_once_with("video.ts")
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_cancel_queued_job(self):
+        self._enqueue("one.ts")
+        self._enqueue("two.ts")
+        self._service.tick()
+        self._service.cancel("two.ts")
+        self._driver.stop.assert_not_called()
+        self._driver.delete.assert_called_once_with("two.ts")
+        self.assertEqual(self._store.encoding_jobs()[0]["source"], "one.ts")
+        self._service.tick()
+        self._driver.poll.assert_called_once()
+
+    def test_cancel_error_keeps_other(self):
+        self._enqueue("one.ts")
+        self._enqueue("two.ts")
+        self._service.tick()
+        self._driver.delete.side_effect = OSError("Busy")
+
+        with self.assertRaises(OSError):
+            self._service.cancel("two.ts")
+
+        with self.assertLogs("tivu.encoding", level="ERROR"):
+            self._service.tick()
+
+        self._driver.stop.assert_not_called()
+        self._driver.poll.assert_called_once()
+        self.assertIn("two.ts", self._service.protected_files())
+
+    def test_cancel_ready_job(self):
+        self._enqueue()
+        self._store.set_encoding_state("video.ts", EncodingState.READY)
+        self._service.cancel("video.ts")
+        self._driver.publish.assert_not_called()
+        self._driver.delete.assert_called_once_with("video.ts")
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_cancel_survives_restart(self):
+        self._enqueue()
+        self._service.tick()
+        self._driver.delete.side_effect = OSError("Busy")
+
+        with self.assertRaises(OSError):
+            self._service.cancel("video.ts")
+
+        self._service.stop()
+        self.assertEqual(self._store.encoding_jobs()[0]["state"], EncodingState.CANCELLED)
+        driver = Mock()
+        service = EncodingService(
+            {**_SETTINGS, "enabled": False}, Store(self._directory / "queue.sqlite"), driver,
+        )
+        service.tick()
+        driver.delete.assert_called_once_with("video.ts")
+        driver.start.assert_not_called()
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_cancel_waits_for_stop(self):
+        self._enqueue()
+        self._service.tick()
+        self._driver.stop.side_effect = OSError("Cannot stop")
+
+        with self.assertRaises(OSError):
+            self._service.cancel("video.ts")
+
+        self._driver.delete.assert_not_called()
+        self.assertEqual(self._service.jobs()[0]["phase"], "cancelling")
+        self._driver.stop.side_effect = None
+        self._service.tick()
+        self._driver.delete.assert_called_once_with("video.ts")
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_shutdown_keeps_cancelled(self):
+        self._enqueue()
+        self._service.tick()
+        self._driver.stop.side_effect = OSError("Cannot stop")
+
+        with self.assertRaises(OSError):
+            self._service.cancel("video.ts")
+
+        self._driver.stop.side_effect = None
+        self._service.stop()
+        self._driver.discard.assert_not_called()
+        self.assertEqual(self._store.encoding_jobs()[0]["state"], EncodingState.CANCELLED)
 
     def test_restart_retries_job(self):
         self._enqueue()
@@ -178,6 +285,7 @@ class EncodingDriverTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self._directory = Path(temporary.name)
         self._driver = EncodingDriver(self._directory)
+        self.addCleanup(self._driver.stop)
         self._job = {"source": "video.ts", **_SETTINGS}
         self._info = {
             "streams": [
@@ -192,10 +300,12 @@ class EncodingDriverTests(unittest.TestCase):
         for encoder, option in (("libx264", "-crf"), ("hevc_nvenc", "-cq")):
             with (
                 self.subTest(encoder=encoder),
-                patch.object(self._driver, "_probe", return_value=self._info),
+                patch("tivu.encoding_driver.MediaProbe", return_value=Mock(poll=Mock(return_value=self._info))),
                 patch.object(self._driver, "_spawn") as spawn,
             ):
-                self._driver.start({**self._job, "encoder": encoder})
+                job = {**self._job, "encoder": encoder}
+                self._driver.start(job)
+                self._driver.poll(job)
                 command = spawn.call_args.args[1]
                 self.assertEqual(command[command.index(option) + 1], "26")
                 self.assertEqual(command[command.index("-c:a") + 1], "copy")
@@ -203,15 +313,22 @@ class EncodingDriverTests(unittest.TestCase):
                 self.assertNotIn("-vf", command)
                 self.assertNotIn("-r", command)
 
+    def test_probe_does_not_block(self):
+        with patch("tivu.encoding_driver.subprocess.Popen") as launch:
+            launch.return_value.poll.return_value = None
+            self._driver.start(self._job)
+            self.assertIsNone(self._driver.poll(self._job))
+
     def test_reject_interlaced(self):
         self._info["streams"][0]["field_order"] = "tt"
 
         with (
-            patch.object(self._driver, "_probe", return_value=self._info),
+            patch("tivu.encoding_driver.MediaProbe", return_value=Mock(poll=Mock(return_value=self._info))),
             patch.object(self._driver, "_spawn") as spawn,
             self.assertRaisesRegex(ValueError, "Interlaced"),
         ):
             self._driver.start(self._job)
+            self._driver.poll(self._job)
 
         spawn.assert_not_called()
 
@@ -224,10 +341,9 @@ class EncodingDriverTests(unittest.TestCase):
 
             with (
                 self.subTest(key=key),
-                patch.object(self._driver, "_probe", return_value=changed),
                 self.assertRaises(ValueError),
             ):
-                self._driver._check_metadata("video.ts")
+                self._driver._check_metadata(changed)
 
     def test_verify_audio_duration(self):
         self._driver._source_info = self._info
@@ -241,10 +357,9 @@ class EncodingDriverTests(unittest.TestCase):
 
         for info in changes:
             with (
-                patch.object(self._driver, "_probe", return_value=info),
                 self.assertRaises(ValueError),
             ):
-                self._driver._check_metadata("video.ts")
+                self._driver._check_metadata(info)
 
     def test_publish_resumes(self):
         source = self._directory / "video.ts"
@@ -259,6 +374,35 @@ class EncodingDriverTests(unittest.TestCase):
         self.assertFalse(temporary.exists())
         self.assertEqual(output.read_bytes(), b"encoded")
 
+    def test_delete_all_outputs(self):
+        names = (
+            "video.ts", "video.ts.log", "video.ts.encoding",
+            "video.ts.encoding.log", "video.ts.encoded.mkv",
+        )
+
+        for name in names:
+            (self._directory / name).write_bytes(b"video")
+
+        unrelated = self._directory / "other.ts"
+        unrelated.write_bytes(b"other")
+        self._driver.delete("video.ts")
+        self._driver.delete("video.ts")
+        self.assertTrue(all(not (self._directory / name).exists() for name in names))
+        self.assertEqual(unrelated.read_bytes(), b"other")
+
+    def test_delete_rejects_symlink(self):
+        source = self._directory / "video.ts"
+        source.write_bytes(b"source")
+        other = self._directory / "other.ts"
+        other.write_bytes(b"other")
+        (self._directory / "video.ts.encoded.mkv").symlink_to(other)
+
+        with self.assertRaises(PermissionError):
+            self._driver.delete("video.ts")
+
+        self.assertTrue(source.exists())
+        self.assertEqual(other.read_bytes(), b"other")
+
     def test_reject_external_paths(self):
         for source in ("../video.ts", "/video.ts"):
             with self.subTest(source=source), self.assertRaises(PermissionError):
@@ -271,6 +415,23 @@ class EncodingDriverTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "No capable devices"):
             self._driver.poll(self._job)
+
+    def test_crash_names_signal(self):
+        self._driver._process = Mock()
+        self._driver._process.poll.return_value = -signal.SIGSEGV
+        (self._directory / "video.ts.encoding.log").touch()
+
+        with self.assertRaisesRegex(RuntimeError, "SIGSEGV"):
+            self._driver.poll(self._job)
+
+    def test_discard_keeps_log(self):
+        log = self._directory / "video.ts.encoding.log"
+        log.write_text("Encoder failure")
+        temporary = self._directory / "video.ts.encoding"
+        temporary.touch()
+        self._driver.discard("video.ts")
+        self.assertFalse(temporary.exists())
+        self.assertEqual(log.read_text(), "Encoder failure")
 
     def test_progress_chunks(self):
         reader, writer = os.pipe()
@@ -302,6 +463,47 @@ class EncodingDriverTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools required")
 class EncodingIntegrationTests(unittest.TestCase):
+    def test_cancel_running_phases(self):
+        for phase in ("encoding", "verifying"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                source = directory / "video.ts"
+                subprocess.run([
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25",
+                    "-t", "1", "-c:v", "mpeg2video", str(source),
+                ], check=True, timeout=_TIMEOUT)
+                store = Store(directory / "queue.sqlite")
+                identifier = store.add_recording("Video", "https://example.com", 0, 1, 0)
+
+                with store.claim(identifier, source.name):
+                    pass
+
+                store.finish(identifier, Status.COMPLETED, encoding=_SETTINGS)
+                driver = EncodingDriver(directory)
+                service = EncodingService(_SETTINGS, store, driver)
+
+                try:
+                    service.tick()
+                    deadline = time.monotonic() + _TIMEOUT
+
+                    while (
+                        (service.jobs()[0]["phase"] != phase or driver._process is None)
+                        and time.monotonic() < deadline
+                    ):
+                        service.tick()
+                        time.sleep(_POLL_SECONDS)
+
+                    self.assertEqual(service.jobs()[0]["phase"], phase)
+                    process = driver._process
+                    service.cancel(source.name)
+                    self.assertIsNotNone(process.poll())
+                    self.assertEqual(store.encoding_jobs(), [])
+                    self.assertFalse(source.exists())
+                    self.assertFalse((directory / "video.ts.encoding").exists())
+                    self.assertFalse((directory / "video.ts.encoding.log").exists())
+                finally:
+                    service.stop()
+
     def test_encode_and_delete(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -396,6 +598,92 @@ class CaptureCleanupTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self._recorder.delete_file({"name": path.name})
+
+    def test_early_complete_enqueues(self):
+        identifier, path = self._capture()
+        capture = Mock(reason=None)
+        capture.poll.return_value = 0
+        self._scheduler._active[identifier] = (time.time() + 60, capture)
+        self._scheduler._poll_active(time.time())
+        self.assertTrue(path.exists())
+        self.assertEqual(self._store.encoding_jobs()[0]["source"], path.name)
+
+    def test_empty_not_enqueued(self):
+        identifier, path = self._capture()
+        path.write_bytes(b"")
+        process = Mock()
+        process.poll.return_value = 0
+
+        with patch("tivu.capture_driver.subprocess.Popen", return_value=process):
+            capture = self._recorder._captures.start(self._store.recording(identifier), path.name)
+
+        self._scheduler._active[identifier] = (time.time(), capture)
+
+        with self.assertLogs("tivu.capture_driver", level="ERROR"):
+            self._scheduler._poll_active(time.time())
+
+        self.assertEqual(self._store.recording(identifier)["status"], Status.FAILED)
+        self.assertEqual(self._store.encoding_jobs(), [])
+        self.assertFalse(path.exists())
+
+    def test_stop_capture(self):
+        identifier, path = self._capture()
+        capture = Mock(reason=Status.CANCELLED)
+        capture.poll.return_value = None
+        self._scheduler._active[identifier] = (time.time() + 60, capture)
+        self._recorder.stop_recording({"id": identifier, "source": path.name})
+        capture.stop.assert_called_once_with(Status.CANCELLED)
+        self.assertTrue(path.exists())
+        self._scheduler._poll_active(time.time())
+        self.assertTrue(path.exists())
+        capture.poll.return_value = 0
+        self._scheduler._poll_active(time.time())
+        self.assertFalse(path.exists())
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_stop_capture_by_source(self):
+        identifier, path = self._capture()
+        capture = Mock(reason=Status.CANCELLED)
+        capture.poll.return_value = None
+        self._scheduler._active[identifier] = (time.time() + 60, capture)
+        self._recorder.stop_recording({"source": path.name})
+        capture.stop.assert_called_once_with(Status.CANCELLED)
+        self.assertTrue(path.exists())
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_repeat_stop_waits(self):
+        identifier, path = self._capture()
+        capture = Mock(reason=Status.CANCELLED)
+        capture.poll.return_value = None
+        self._scheduler._active[identifier] = (time.time() + 60, capture)
+        payload = {"id": identifier, "source": path.name}
+        self._recorder.stop_recording(payload)
+        self._recorder.stop_recording(payload)
+        self.assertTrue(path.exists())
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_stop_after_capture(self):
+        identifier, path = self._capture()
+        self._store.finish(identifier, Status.COMPLETED, encoding=_SETTINGS)
+        self._store.prune_recordings()
+        output = path.with_name(path.name + ".encoded.mkv")
+        output.write_bytes(b"encoded")
+        self._recorder.stop_recording({"id": identifier, "source": path.name})
+        self.assertFalse(path.exists())
+        self.assertFalse(output.exists())
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_stop_after_publication(self):
+        output = Path(self._config["storage"]["recordings_directory"]) / "video.ts.encoded.mkv"
+        output.write_bytes(b"encoded")
+        self._recorder.stop_recording({"source": "video.ts"})
+        self.assertFalse(output.exists())
+        self.assertEqual(self._store.encoding_jobs(), [])
+
+    def test_stop_rejects_bad_payload(self):
+        for payload in ({}, {"id": True}, {"id": "1"}, {"source": "../video.ts"}, {"source": []}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self._recorder.stop_recording(payload)
 
     def test_restart_cleans_partial(self):
         _, path = self._capture()

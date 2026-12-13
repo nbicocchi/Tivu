@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from enum import Enum
 
 from .domain import LlmDriverType
@@ -250,4 +251,25 @@ class LlmDriver:
         if budget is not None and _input_tokens(payload) > budget:
             raise RuntimeError("LLM request exceeds max_input_tokens")
 
-        return self._driver(settings).generate(payload["messages"], payload["output"])
+        # Log each inference, including batches, without exposing prompts or credentials.
+        task = payload["output"]["name"]
+        started = time.monotonic()
+        _LOG.info(
+            "LLM call started: driver=%s model=%s task=%s",
+            settings["driver"], settings["model"], task,
+        )
+
+        try:
+            result = self._driver(settings).generate(payload["messages"], payload["output"])
+        except Exception:
+            _LOG.warning(
+                "LLM call failed: driver=%s model=%s task=%s duration=%.3fs",
+                settings["driver"], settings["model"], task, time.monotonic() - started,
+            )
+            raise
+
+        _LOG.info(
+            "LLM call completed: driver=%s model=%s task=%s duration=%.3fs",
+            settings["driver"], settings["model"], task, time.monotonic() - started,
+        )
+        return result

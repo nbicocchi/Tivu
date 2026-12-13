@@ -1,22 +1,21 @@
 """FFmpeg encoding and verified, crash-safe output publication."""
 
-import json
 import math
 import subprocess
 from fractions import Fraction
 from os import SEEK_END, read, set_blocking
 from pathlib import Path
+from signal import Signals
 
 from .domain import (
     ENCODED_SUFFIX,
     FFMPEG_COMMAND,
-    FFPROBE_COMMAND,
     PERCENT_MAX,
     EncodingPhase,
 )
+from .probe_driver import MediaProbe
 
 _CLEAN_EXIT = 0
-_PROBE_TIMEOUT = 15
 _STOP_TIMEOUT = 5
 _DURATION_TOLERANCE = 2
 _DURATION_RATIO = 0.01
@@ -29,6 +28,16 @@ _MICROSECONDS_PER_SECOND = 1_000_000
 _PROGRESS_TARGET = "pipe:1"
 
 
+def _process_error(command, code, detail):
+    status = str(code)
+
+    if code < _CLEAN_EXIT:
+        status += f", {Signals(-code).name}"
+
+    detail = detail[-_ERROR_TAIL_BYTES:].decode("utf-8", errors="replace").strip()
+    return RuntimeError(f"{command} failed ({status}): {detail}")
+
+
 class EncodingDriver:
     def __init__(self, directory):
         self._directory = Path(directory).resolve()
@@ -38,6 +47,7 @@ class EncodingDriver:
         self._pipe = None
         self._buffer = b""
         self._elapsed = 0
+        self._probe = None
 
     def _path(self, name):
         path = self._directory / name
@@ -46,13 +56,6 @@ class EncodingDriver:
             raise PermissionError("Encoding file is outside the recording folder")
 
         return path
-
-    def _probe(self, path):
-        result = subprocess.run(
-            [FFPROBE_COMMAND, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-            check=True, capture_output=True, timeout=_PROBE_TIMEOUT,
-        )
-        return json.loads(result.stdout)
 
     def _spawn(self, source, command):
         self._elapsed = 0
@@ -124,7 +127,14 @@ class EncodingDriver:
             raise FileExistsError("Encoded output already exists")
 
         self.discard(source)
-        self._source_info = self._probe(path)
+        self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
+        self._source_info = None
+        self._verifying = False
+        self._probe = MediaProbe(path)
+
+    def _encode(self, job):
+        source = job["source"]
+        path = self._path(source)
         videos = self._streams(self._source_info, "video")
 
         if not videos:
@@ -152,8 +162,7 @@ class EncodingDriver:
     def _streams(self, info, kind):
         return [stream for stream in info["streams"] if stream["codec_type"] == kind]
 
-    def _check_metadata(self, source):
-        output = self._probe(self._path(source + _TEMP_SUFFIX))
+    def _check_metadata(self, output):
         original = self._source_info
 
         for kind in ("video", "audio"):
@@ -186,6 +195,23 @@ class EncodingDriver:
             raise ValueError("Encoded duration changed")
 
     def poll(self, job):
+        if self._probe is not None:
+            info = self._probe.poll()
+
+            if info is None:
+                return None
+
+            self._probe = None
+
+            if self._source_info is None:
+                self._source_info = info
+                self._encode(job)
+            else:
+                self._check_metadata(info)
+                self._verify(job["source"])
+
+            return None
+
         self._read_progress()
         code = self._process.poll()
 
@@ -200,15 +226,18 @@ class EncodingDriver:
             with self._path(job["source"] + _LOG_SUFFIX).open("rb") as log:
                 log.seek(0, SEEK_END)
                 log.seek(max(0, log.tell() - _ERROR_TAIL_BYTES))
-                detail = log.read().decode("utf-8", errors="replace").strip()
+                detail = log.read()
 
-            raise RuntimeError(f"FFmpeg encoding/verification failed ({code}): {detail}")
+            raise _process_error("FFmpeg encoding/verification", code, detail)
 
         if self._verifying:
             return True
 
         source = job["source"]
-        self._check_metadata(source)
+        self._probe = MediaProbe(self._path(source + _TEMP_SUFFIX))
+        return None
+
+    def _verify(self, source):
         self._verifying = True
         # Decode every output stream before publishing and deleting the original.
         self._spawn(source, [
@@ -232,10 +261,24 @@ class EncodingDriver:
         self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
 
     def discard(self, source):
+        # Remove partial media but retain diagnostics until the next attempt.
         self._path(source + _TEMP_SUFFIX).unlink(missing_ok=True)
-        self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
+
+    def delete(self, source):
+        # Resolve every path before deleting; the caller must first stop this job.
+        paths = [
+            self._path(source + suffix)
+            for suffix in ("", _TEMP_SUFFIX, ENCODED_SUFFIX, ".log", _LOG_SUFFIX)
+        ]
+
+        for path in paths:
+            path.unlink(missing_ok=True)
 
     def stop(self):
+        if self._probe is not None:
+            self._probe.stop()
+            self._probe = None
+
         if self._process is None:
             self._close_pipe()
             return

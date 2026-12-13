@@ -2,14 +2,11 @@
 
 import logging
 
-from .llm import LlmDriver
-
 _LOG = logging.getLogger(__name__)
 
 
 class GenreNormalizer:
-    def __init__(self, settings, llm=None):
-        self._settings = settings
+    def __init__(self, llm):
         self._llm = llm
 
     def normalize(self, programmes):
@@ -23,7 +20,7 @@ class GenreNormalizer:
 
         # Validate the whole mapping before replacing any original category.
         try:
-            driver = self._llm if self._llm is not None else LlmDriver(self._settings)
+            driver = self._llm
 
             if not driver.available():
                 return

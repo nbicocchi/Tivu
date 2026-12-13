@@ -6,9 +6,6 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .llm import LlmDriver
-from .storage import Store
-
 _LOG = logging.getLogger(__name__)
 _MAX_DESCRIPTION_CHARS = 500
 _COLUMNS = [
@@ -48,21 +45,19 @@ def _guide(snapshot, zone):
 
 
 class Recommender:
-    def __init__(self, config, store=None, llm=None):
+    def __init__(self, config, store, llm):
         self._config = config
         self._store = store
         self._llm = llm
 
     def select(self, query=None):
         settings = self._config["llm"]
-        llm = self._llm if self._llm is not None else LlmDriver(settings)
+        llm = self._llm
 
         if not llm.available():
             raise RuntimeError("Configure an LLM endpoint or sign in with --chatgpt-login")
 
-        store = self._store if self._store is not None else Store(
-            self._config["storage"]["database"],
-        )
+        store = self._store
         # Discovery supplies transient preferences without reading or changing saved ones.
         if query is None:
             query = store.ai_query()
