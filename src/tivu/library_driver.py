@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .domain import (
     BYTES_PER_GB,
-    PART_MARK,
     STORAGE_HIGH_WATER,
     STORAGE_LOW_WATER,
 )
@@ -51,9 +50,6 @@ class LibraryDriver:
         rows = []
 
         for entry in self._directory.iterdir():
-            if entry.stem.endswith(PART_MARK):
-                continue
-
             try:
                 path = self._resolve(entry.name)
                 stat = path.stat()
@@ -68,7 +64,7 @@ class LibraryDriver:
         # Only regular archive files may participate in automatic deletion.
         return [
             path for path in self._directory.iterdir()
-            if not path.stem.endswith(PART_MARK) and path.suffix.lower() in _VIDEO_SUFFIXES
+            if path.suffix.lower() in _VIDEO_SUFFIXES
             and not path.is_symlink() and path.is_file()
         ]
 

@@ -5,10 +5,17 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _SOURCE = _ROOT / "src/tivu"
 _SERVICE_MODULES = {
-    "archive", "chatgpt", "encoding", "genres", "guide", "llm", "planning",
+    "archive", "chatgpt", "genres", "guide", "llm", "pipeline", "planning",
     "recommendations", "recorder", "scheduler", "sources",
 }
-_IO_MODULES = {"sqlite3", "subprocess", "socket", "urllib.request", "fcntl"}
+_IO_MODULES = {"sqlite3", "subprocess", "socket", "urllib.request", "fcntl", "uvicorn"}
+
+
+def _raw_imports(module):
+    return {
+        name for name in _imports(module)
+        if any(name == raw or name.startswith(raw + ".") for raw in _IO_MODULES)
+    }
 
 
 def _imports(module):
@@ -49,14 +56,10 @@ class StructureTests(unittest.TestCase):
                         for value in defaults
                     ))
 
-    def test_services_hide_raw_io(self):
-        for module in sorted(_SERVICE_MODULES):
+    def test_raw_io_stays_in_drivers(self):
+        for module in sorted(_SERVICE_MODULES | {"webserver", "desktop"}):
             with self.subTest(module=module):
-                blocked = {
-                    name for name in _imports(module)
-                    if any(name == raw or name.startswith(raw + ".") for raw in _IO_MODULES)
-                }
-                self.assertEqual(blocked, set())
+                self.assertEqual(_raw_imports(module), set())
 
     def test_layer_boundaries(self):
         transport = {"webserver", "desktop"}
@@ -64,6 +67,7 @@ class StructureTests(unittest.TestCase):
         transport_blocked = (_SERVICE_MODULES - {"recorder"}) | drivers | {"storage", "oauth", "credentials"}
         boundaries = {
             **dict.fromkeys(transport, transport_blocked),
+            "webserver": transport_blocked - {"http_driver"},
             **dict.fromkeys(_SERVICE_MODULES, transport | {"runtime"}),
             "storage": _SERVICE_MODULES | transport,
         }

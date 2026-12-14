@@ -2,6 +2,7 @@
 
 import math
 import tomllib
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -9,13 +10,13 @@ from zoneinfo import ZoneInfo
 from .domain import (
     DEFAULT_ENCODING,
     DEFAULT_MAX_GB,
+    DEFAULT_SERVER_HOST,
     HTTP_SCHEMES,
-    LOOPBACK_HOSTS,
+    LOCALHOST,
     VIDEO_QUALITY_LIMITS,
     LlmDriverType,
 )
 
-CONTAINERS = ("ts", "mkv")
 CONFIG_TEXT_KEY = "_source_text"
 _DEFAULT_PLAYER = ["mpv"]
 _DEFAULT_REFRESH_MINUTES = 720
@@ -23,11 +24,11 @@ _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
 _MAX_PORT = 65535
 _SECTION_KEYS = {
-    "server": {"host", "port"},
+    "server": {"hosts", "port"},
     "storage": {"database", "recordings_directory", "cache_directory", "max_recordings_gb"},
     "sources": {"channels_url", "epg_url", "refresh_minutes", "disable_channels"},
     "recording": {
-        "container", "max_parallel", "reconnect_attempts",
+        "max_parallel", "reconnect_attempts",
         "start_padding_seconds", "end_padding_seconds",
     },
     "playback": {"command"},
@@ -186,6 +187,37 @@ def _ensure_config(path):
     return path
 
 
+def _load_hosts(server):
+    hosts = server.get("hosts", [DEFAULT_SERVER_HOST])
+    if not isinstance(hosts, list) or not hosts:
+        raise ValueError("server.hosts must be a non-empty array")
+
+    # Normalize addresses before checking for duplicate sockets.
+    normalized = []
+    addresses = set()
+    for host in hosts:
+        try:
+            address = ip_address(DEFAULT_SERVER_HOST if host == LOCALHOST else host)
+        except ValueError:
+            address = None
+
+        if (
+            not isinstance(host, str) or address is None or "%" in host
+            or address.is_unspecified or address.is_multicast
+            or (address.version == 6 and (address.ipv4_mapped or address.is_link_local))
+            or (address.version == 4 and address.is_reserved)
+        ):
+            raise ValueError("server.hosts must contain explicit unicast IP addresses or localhost")
+
+        if address in addresses:
+            raise ValueError("server.hosts contains duplicate addresses")
+
+        addresses.add(address)
+        normalized.append(LOCALHOST if host == LOCALHOST else str(address))
+
+    server["hosts"] = normalized
+
+
 def load_config(path=None):
     if path is None:
         path = _ensure_config(Path.cwd() / _LOCAL_DIRECTORY / _CONFIG_FILE)
@@ -235,9 +267,6 @@ def load_config(path=None):
 
     recording = config["recording"]
 
-    if recording["container"] not in CONTAINERS:
-        raise ValueError("recording.container must be ts or mkv")
-
     # Counts must be integers; booleans and non-finite padding are not limits.
     for key, minimum in (("max_parallel", 1), ("reconnect_attempts", 0)):
         if type(recording[key]) is not int or recording[key] < minimum:
@@ -264,9 +293,7 @@ def load_config(path=None):
     if not _finite(minutes) or minutes <= 0:
         raise ValueError("sources.refresh_minutes must be a positive finite number")
 
-    if config["server"]["host"] not in LOOPBACK_HOSTS:
-        raise ValueError("This unauthenticated dashboard must listen on localhost")
-
+    _load_hosts(config["server"])
     port = config["server"]["port"]
 
     if type(port) is not int or not 1 <= port <= _MAX_PORT:

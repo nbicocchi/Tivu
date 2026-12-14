@@ -71,6 +71,38 @@ class ConfigValueTests(unittest.TestCase):
         self._path.write_text(self._base.replace("refresh_minutes = 720", value))
         return load_config(self._path)["sources"]
 
+    def _server(self, setting):
+        _, _, rest = self._base.partition("\n\n")
+        self._path.write_text(f"[server]\n{setting}\nport = 17863\n\n{rest}")
+        return load_config(self._path)["server"]
+
+    def test_server_hosts(self):
+        for setting, hosts in (
+            ('hosts = ["127.0.0.1", "192.168.1.20"]', ["127.0.0.1", "192.168.1.20"]),
+            ('hosts = ["192.168.1.20"]', ["192.168.1.20"]),
+            ("", ["127.0.0.1"]),
+        ):
+            with self.subTest(setting=setting):
+                self.assertEqual(self._server(setting)["hosts"], hosts)
+
+    def test_bad_server_hosts(self):
+        for setting in (
+            'hosts = []', 'hosts = "127.0.0.1"', 'hosts = [1]', 'hosts = ["tivu.example"]',
+            'hosts = ["0.0.0.0"]', 'hosts = ["::"]', 'hosts = ["ff02::1"]',
+            'hosts = ["localhost", "127.0.0.1"]', 'hosts = ["::1", "0:0:0:0:0:0:0:1"]',
+        ):
+            with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "server.hosts"):
+                self._server(setting)
+
+    def test_removed_settings(self):
+        for section, setting in (("server", 'host = "::1"'), ("recording", 'container = "mkv"')):
+            with self.subTest(section=section):
+                header = f"[{section}]"
+                text = self._base.replace(header, f"{header}\n{setting}")
+                self._path.write_text(text)
+                with self.assertRaisesRegex(ValueError, f"Unknown {section} settings"):
+                    load_config(self._path)
+
     def test_default_interval(self):
         self.assertEqual(self._load("")["refresh_minutes"], 720)
 

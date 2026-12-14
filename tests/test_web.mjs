@@ -159,17 +159,16 @@ test("service keeps files protected by recording or encoding", async () => {
     deleteFile: async name => { deleted.push(name); }
   });
   const files = [
-    {name: "Finished.ts"}, {name: "Active.ts"}, {name: "Failed.ts"},
-    {name: "Encoding.ts"}, {name: "Encoded.mkv"}
+    {name: "Finished.mkv"}, {name: "Active.mkv"}, {name: "Archived.mkv"},
+    {name: "Encoding.mkv"}
   ];
   const recordings = [
-    {file: "Active.ts", status: Status.RECORDING},
-    {file: "Finished.ts", status: "completed"}
+    {file: "Active.mkv", status: Status.RECORDING}
   ];
 
-  const encoding = [{source: "Encoding.ts", output: "Encoded.mkv"}];
+  const encoding = [{source: "Encoding.mkv", output: "Encoding.mkv"}];
   await service.deleteFiles(files, recordings, encoding);
-  assert.deepEqual(deleted, ["Finished.ts", "Failed.ts"]);
+  assert.deepEqual(deleted, ["Finished.mkv", "Archived.mkv"]);
   await service.deleteFiles([], recordings, encoding);
   assert.equal(deleted.length, 2);
 });
@@ -314,36 +313,30 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   assert.equal(element("ai-query").value, "Unsaved query");
 });
 
-test("dashboard shows only active encoding", async context => {
+test("activity shows active processing", async context => {
   const {element, state, poll} = await dashboard(context);
   state.encoding = [
-    {source: "<video>.ts", output: "<video>.ts.encoded.mkv",
-      encoder: "libx264", quality: 26, phase: "encoding", progress: 35.5},
-    {source: "next.ts", output: "next.ts.encoded.mkv",
-      encoder: "hevc_nvenc", quality: 26, phase: "pending", progress: null}
+    {source: "<video>.mkv", output: "<video>.mkv",
+      encoder: "libx264", quality: 26, phase: "encoding", progress: 35.5}
   ];
   await poll();
-  assert.equal(element("active").innerHTML, "<p>No recordings.</p>");
-  const html = element("encoding").innerHTML;
-  assert.match(html, /&lt;video&gt;\.ts/);
+  const html = element("activity").innerHTML;
+  assert.match(html, /&lt;video&gt;\.mkv/);
   assert.doesNotMatch(html, /<video>/);
   assert.match(html, /Encoding · 36%/);
   assert.match(html, /libx264 · quality 26/);
   assert.match(html, /<progress[^>]*value="35.5"/);
   assert.match(html, /class="encoding-progress"/);
   assert.doesNotMatch(html, /No recordings/);
-  assert.doesNotMatch(html, /Queued|next\.ts/);
-  assert.match(html, /data-encoding-stop>Stop/);
+  assert.match(html, /data-stop="&lt;video&gt;\.mkv">Stop/);
   assert.equal((html.match(/<progress/g) ?? []).length, 1);
-  state.files = [{name: "<video>.ts", modified: 1500, size: 100}];
+  state.files = [{name: "<video>.mkv", modified: 1500, size: 100}];
   await poll();
-  assert.match(element("history").innerHTML, /data-file-delete="&lt;video&gt;\.ts" disabled/);
+  assert.match(element("history").innerHTML, /data-file-delete="&lt;video&gt;\.mkv" disabled/);
   assert.equal(element("delete-files").disabled, true);
-  for (const phase of ["verifying", "ready", "paused", "cancelling"]) {
-    state.encoding[0].phase = phase;
-    await poll();
-    assert.equal(element("encoding").innerHTML, "<p>No video processing.</p>");
-  }
+  state.encoding = [];
+  await poll();
+  assert.equal(element("activity").innerHTML, "<p>No activity.</p>");
 });
 
 test("archive shows nonempty file sizes without rounding to zero", async context => {
@@ -366,33 +359,28 @@ test("archive shows nonempty file sizes without rounding to zero", async context
   }
 });
 
-test("recording and video processing have separate sections", async context => {
+test("activity lists concurrent downloads, verification and encoding", async context => {
   const {element, state, poll} = await dashboard(context);
   state.recordings = [{
-    ...PROGRAMME, name: "Test recording", status: Status.RECORDING, file: "test.ts"
+    ...PROGRAMME, name: "Test recording", status: Status.RECORDING, file: "test.mkv"
   }];
+  state.encoding = [
+    {...PROGRAMME, name: "Film to check", source: "verify.mkv", phase: "verifying", progress: null},
+    {...PROGRAMME, name: "Film to encode", source: "encode.mkv", output: "encode.mkv",
+      encoder: "libx264", quality: 26, phase: "encoding", progress: 0}
+  ];
   await poll();
-  assert.doesNotMatch(element("active").innerHTML, /Recording ·|50%/);
-  assert.match(element("active").innerHTML, /data-stop="test.ts" data-recording-id="1">Stop/);
-  assert.doesNotMatch(element("active").innerHTML, /encoding-progress/);
-  state.recordings = [];
-  state.encoding = [{
-    source: "test.ts", output: "test.ts.encoded.mkv",
-    encoder: "libx264", quality: 26, phase: "encoding", progress: 0
-  }];
-  await poll();
-  const active = element("encoding").innerHTML;
-  assert.match(active, /Encoding · 0%/);
-  assert.match(active, /data-stop="test.ts" data-encoding-stop>Stop/);
-  assert.match(active, /class="encoding-progress"[^>]*value="0"/);
-  assert.equal((active.match(/class="item"/g) ?? []).length, 1);
-  state.recordings = [{
-    ...PROGRAMME, id: 2, name: "Another recording", status: Status.RECORDING
-  }];
-  await poll();
-  assert.match(element("active").innerHTML, /Another recording/);
-  assert.doesNotMatch(element("active").innerHTML, /Encoding/);
-  assert.match(element("encoding").innerHTML, /Encoding · 0%/);
+  const html = element("activity").innerHTML;
+  assert.match(html, /Downloading · 50%/);
+  assert.match(html, /Film to check/);
+  assert.match(html, /Film to encode/);
+  assert.match(html, /Encoding · 0%/);
+  assert.match(html, /data-stop="test\.mkv" data-recording-id="1">Stop/);
+  assert.match(html, /data-stop="encode\.mkv">Stop/);
+  assert.match(html, /<progress class="verifying-progress" max="100"\s+aria-label="Verifying · Film to check">/);
+  assert.match(html, /class="encoding-progress"[^>]*value="0"/);
+  assert.equal((html.match(/Logo channel · 1 Jan 1970/g) ?? []).length, 3);
+  assert.equal((html.match(/<progress/g) ?? []).length, 3);
 });
 
 test("dashboard renders logos, programme filters and expired guide rows", async context => {
@@ -552,7 +540,7 @@ test("recorded files display sizes in GB", async context => {
   assert.doesNotMatch(element("history").innerHTML, /bytes/);
 });
 
-test("active recordings show channel and times without a status suffix", async context => {
+test("downloads show channel, times and progress", async context => {
   const {element, state, poll} = await dashboard(context);
   state.recordings = [{
     ...PROGRAMME, name: "Running", status: Status.RECORDING,
@@ -560,16 +548,15 @@ test("active recordings show channel and times without a status suffix", async c
   }];
   await poll();
 
-  const active = element("active").innerHTML;
+  const active = element("activity").innerHTML;
   assert.match(active, /class="channel-details"/);
   assert.match(active, /src="https:\/\/example.com\/logo.png\?a=1&amp;b=&quot;2&quot;"/);
   assert.match(active, /<strong>Running<\/strong>/);
   assert.match(active, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
-  assert.match(active, /<progress max="100" value="50" aria-label="Recording progress"><\/progress>/);
+  assert.match(active, /<progress class="recording-progress" max="100" value="50"\s+aria-label="Downloading · Running">/);
   assert.match(active, /data-stop="running.ts" data-recording-id="1">Stop<\/button>/);
   assert.doesNotMatch(active, /<div class="meta">running\.ts/);
   assert.match(active, /<div class="warning">Capture warning<\/div>/);
-  assert.doesNotMatch(active, /Download/);
 
   // Missing channel metadata must not hide active captures or their controls.
   state.recordings.push(
@@ -578,7 +565,7 @@ test("active recordings show channel and times without a status suffix", async c
   );
   await poll();
 
-  const fallback = element("active").innerHTML;
+  const fallback = element("activity").innerHTML;
   assert.equal((fallback.match(/<img /g) ?? []).length, 1);
   assert.match(fallback, /No logo · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
   assert.match(fallback, /Unknown channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
@@ -651,9 +638,9 @@ test("Stop confirms deletion and targets only the selected recording", async con
   assert.deepEqual(requests, [{source: "capture.ts", id: 7}]);
   assert.equal(button.disabled, false);
 
-  button.dataset = {stop: "video.ts", encodingStop: ""};
+  button.dataset = {stop: "video.ts"};
   globalThis.confirm = message => {
-    assert.match(message, /keep the original/);
+    assert.match(message, /permanently delete/);
     return true;
   };
   await listeners.get("click")({target: {closest: () => button}});

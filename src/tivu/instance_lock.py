@@ -1,12 +1,13 @@
-"""Single-daemon lock for a recording database."""
+"""Single-daemon lock for a shared resource."""
 
 import fcntl
 from pathlib import Path
 
 
 class InstanceLock:
-    def __init__(self, database):
-        self._path = Path(database + ".lock")
+    def __init__(self, path, resource="database"):
+        self._path = Path(f"{path}.lock")
+        self._resource = resource
         self._stream = None
 
     def __enter__(self):
@@ -17,7 +18,7 @@ class InstanceLock:
             fcntl.flock(self._stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             self._stream.close()
-            raise RuntimeError("Another daemon is already using this database")
+            raise RuntimeError(f"Another daemon is already using this {self._resource}")
 
         return self
 

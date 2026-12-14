@@ -11,14 +11,11 @@ import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from tivu.capture_driver import CaptureDriver
 from tivu.configuration import load_config
 from tivu.domain import Status
 from tivu.recorder import Recorder
-from tivu.scheduler import Scheduler
-from tivu.storage import Store
 
 _ROOT = files("tivu")
 _RECORDING_COUNT = 2
@@ -29,48 +26,67 @@ _PROBE_TIMEOUT_SECONDS = 10
 _JOIN_TIMEOUT_SECONDS = 15
 _POLL_SECONDS = 0.05
 
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools are required")
 class FFmpegTests(unittest.TestCase):
+    def _serve(self, directory):
+        handler = functools.partial(_QuietHandler, directory=directory)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join, _JOIN_TIMEOUT_SECONDS)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/fixture.ts"
+
     def test_buffered_completion(self):
-        for container in ("ts", "mkv"):
-            with self.subTest(container=container):
-                self._check_buffered(container)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run([
+            shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi",
+            "-i", "testsrc2=s=64x64:r=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", str(_FIXTURE_SECONDS), "-c:v", "mpeg2video", "-c:a", "mp2", str(root / "fixture.ts"),
+        ], check=True, timeout=_TEST_TIMEOUT_SECONDS)
+        url = self._serve(root)
+        config = load_config(_ROOT / "config.toml")
+        for key in ("database", "recordings_directory", "cache_directory"):
+            config["storage"][key] = str(root / key)
 
-    def _check_buffered(self, container):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            fixture = root / "fixture.ts"
-            subprocess.run([
-                shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi",
-                "-i", "testsrc2=s=64x64:r=25", "-t", str(_FIXTURE_SECONDS),
-                "-c:v", "mpeg2video", "-f", "mpegts", str(fixture),
-            ], check=True, timeout=_TEST_TIMEOUT_SECONDS)
-            settings = {"container": container, "max_parallel": 1, "reconnect_attempts": 3}
-            store = Store(root / "queue.sqlite")
-            directory = root / "recordings"
-            captures = CaptureDriver(settings, directory)
-            scheduler = Scheduler(
-                settings, store, captures, Mock(), threading.Lock(), threading.Event(),
-                Mock(),
-            )
-            now = time.time()
-            identifier = store.add_recording(
-                "Buffered", str(fixture), now, now + _FIXTURE_SECONDS, now,
-            )
-            # A local fixture delivers buffered video before its wall-clock deadline.
-            scheduler._launch_due(now)
-            capture = scheduler._active[identifier][1]
-            self.addCleanup(capture.stop, Status.INTERRUPTED)
-            deadline = time.monotonic() + _TEST_TIMEOUT_SECONDS
+        config["encoding"].update(enabled=True, encoder="libx264")
+        recorder = Recorder(config)
+        now = time.time()
+        recorder.schedule({"name": "Buffered", "url": url, "start": now, "end": now + _FIXTURE_SECONDS})
+        workers = [threading.Thread(target=target) for target in (
+            recorder.scheduler_loop, recorder.verify_loop, recorder.encode_loop,
+        )]
+        for worker in workers:
+            worker.start()
+            self.addCleanup(worker.join, _JOIN_TIMEOUT_SECONDS)
 
-            while scheduler._active and time.monotonic() < deadline:
-                scheduler._poll_active(time.time())
-                time.sleep(_POLL_SECONDS)
+        self.addCleanup(recorder.stop)
+        deadline = time.monotonic() + _TEST_TIMEOUT_SECONDS
+        directory = Path(config["storage"]["recordings_directory"])
+        while time.monotonic() < deadline:
+            files = recorder.state()["files"]
+            if files:
+                break
 
-            self.assertFalse(scheduler._active)
-            self.assertEqual(store.recording(identifier)["status"], Status.COMPLETED)
-            self.assertEqual(len(list(directory.glob(f"*_complete.{container}"))), 1)
-            self.assertEqual(scheduler._attempts, {})
+            time.sleep(_POLL_SECONDS)
+
+        row, = files
+        self.assertRegex(row["name"], r"^Buffered_\d+\.mkv$")
+        result = subprocess.run([
+            shutil.which("ffprobe"), "-v", "error", "-show_entries", "stream=codec_name",
+            "-of", "csv=p=0", str(directory / row["name"]),
+        ], check=True, capture_output=True, timeout=_PROBE_TIMEOUT_SECONDS)
+        self.assertEqual(result.stdout.splitlines(), [b"h264", b"mp2"])
+
+        for stage in ("downloading", "to_verify", "to_encode"):
+            self.assertEqual(list((directory / stage).iterdir()), [])
 
     def test_parallel_files(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -81,10 +97,6 @@ class FFmpegTests(unittest.TestCase):
                 "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10",
                 "-t", str(_FIXTURE_SECONDS), "-c:v", "mpeg2video", "-f", "mpegts", str(fixture),
             ], check=True, timeout=_TEST_TIMEOUT_SECONDS)
-
-            class _QuietHandler(SimpleHTTPRequestHandler):
-                def log_message(self, *args):
-                    pass
 
             server = ThreadingHTTPServer(
                 ("127.0.0.1", 0), functools.partial(_QuietHandler, directory=temporary),
@@ -112,17 +124,21 @@ class FFmpegTests(unittest.TestCase):
                     "name": f"Parallel {index}", "url": f"http://127.0.0.1:{server.server_port}/fixture.ts",
                     "start": time.time() - 1, "end": end,
                 })
-            scheduler = threading.Thread(target=recorder.scheduler_loop)
-            scheduler.start()
+            workers = [threading.Thread(target=target) for target in (
+                recorder.scheduler_loop, recorder.verify_loop, recorder.encode_loop,
+            )]
+            for worker in workers:
+                worker.start()
             saw_parallel = False
             try:
                 deadline = time.monotonic() + _TEST_TIMEOUT_SECONDS
 
                 while time.monotonic() < deadline:
-                    rows = recorder.state()["recordings"]
+                    state = recorder.state()
+                    rows = state["recordings"]
                     saw_parallel |= sum(row["status"] == Status.RECORDING for row in rows) == _RECORDING_COUNT
 
-                    if all(row["status"] not in (Status.SCHEDULED, Status.RECORDING) for row in rows):
+                    if len(state["files"]) == _RECORDING_COUNT:
                         break
 
                     time.sleep(_POLL_SECONDS)
@@ -142,8 +158,9 @@ class FFmpegTests(unittest.TestCase):
                     self.assertIn(b"mpeg2video", result.stdout)
             finally:
                 recorder.stop()
-                scheduler.join(timeout=_JOIN_TIMEOUT_SECONDS)
+                for worker in workers:
+                    worker.join(timeout=_JOIN_TIMEOUT_SECONDS)
                 server.shutdown()
                 server.server_close()
                 http_thread.join()
-            self.assertFalse(scheduler.is_alive())
+            self.assertFalse(any(worker.is_alive() for worker in workers))

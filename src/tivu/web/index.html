@@ -28,14 +28,9 @@
     <p id="ai-login" role="status" hidden>Configure an LLM endpoint or sign in with <code>--chatgpt-login</code> to use AI.
       Login enables automatic AI guide updates and sends metadata to OpenAI.</p>
     <section>
-      <h2>Recording now</h2>
-      <div id="active" class="results-scroll" role="region" tabindex="0"
-        aria-label="Active recordings"></div>
-    </section>
-    <section>
-      <h2>Encoding now</h2>
-      <div id="encoding" class="results-scroll" role="region" tabindex="0"
-        aria-label="Video processing"></div>
+      <h2 id="activity-heading">Activity</h2>
+      <div id="activity" class="results-scroll" role="region" tabindex="0"
+        aria-labelledby="activity-heading"></div>
     </section>
     <div class="dashboard-toolbar">
       <nav class="tabs" role="tablist" aria-label="Dashboard">

@@ -3,6 +3,8 @@
 import os
 from importlib import import_module
 
+from .domain import server_url
+
 _SIGNAL_POLL_MS = 250
 
 
@@ -28,9 +30,7 @@ class TrayDriver:
         if not widgets.QSystemTrayIcon.isSystemTrayAvailable():
             raise RuntimeError("System tray unavailable; GNOME needs an AppIndicator extension")
 
-        host = server["host"]
-        host = f"[{host}]" if ":" in host else host
-        url = core.QUrl(f"http://{host}:{server['port']}")
+        url = core.QUrl(server_url(server["hosts"][0], server["port"]))
         self._menu = widgets.QMenu()
         show = self._menu.addAction("Show dashboard")
         show.triggered.connect(lambda: gui.QDesktopServices.openUrl(url))

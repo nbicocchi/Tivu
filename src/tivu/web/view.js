@@ -6,6 +6,11 @@ const BYTES_PER_GB = 1_000_000_000;
 const BYTES_PER_MB = 1_000_000;
 const BYTES_PER_KB = 1_000;
 const ProgrammeSource = Object.freeze({GUIDE: "programme", AI: "ai-programme"});
+const PHASE_LABEL = Object.freeze({
+  [Status.RECORDING]: "Downloading",
+  [EncodingPhase.VERIFYING]: "Verifying",
+  [EncodingPhase.ENCODING]: "Encoding"
+});
 const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
   {name: "epg", label: "EPG"}
@@ -53,27 +58,24 @@ export function createView(service, snapshot) {
     return `<img class="channel-icon" src="${escape(channel.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
   }
 
-  function recordingHTML(row) {
+  function recordingDetails(row, extra = "") {
     const {state} = snapshot();
-    const running = row.status === Status.RECORDING;
-    const scheduled = row.status === Status.SCHEDULED;
     const channel = state.channels.find(channel => channel.url === row.url);
-    const progress = Math.max(0, Math.min(
-      PERCENT_MAX,
-      PERCENT_MAX * (Date.now() / MILLISECONDS_PER_SECOND - row.start) / (row.end - row.start)
-    ));
+    const times = row.start != null && row.end != null
+      ? `<div class="meta">${escape(channel?.name || "Unknown channel")} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>` : "";
 
-    // Both lists show channel and times; active recordings also show progress.
-    return `<div class="item"><div class="channel-details">${channelIcon(channel)}
-      <div class="details"><strong>${escape(row.name)}</strong>
-      <div class="meta">${escape(channel?.name || "Unknown channel")} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
-      ${row.file && !running ? `<div class="meta">${escape(row.file)}</div>` : ""}
+    return `<div class="channel-details">${channelIcon(channel)}
+      <div class="details"><strong>${escape(row.name || row.source)}</strong>
+      ${times}${extra}
       ${row.error ? `<div class="warning">${escape(row.error)}</div>` : ""}
-      </div></div><div class="actions">
-      ${running ? `<button data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}">Stop</button>` : ""}
-      ${scheduled ? `<button data-cancel="${row.id}">Cancel</button>` : ""}
-      </div>
-      ${running ? `<progress max="${PERCENT_MAX}" value="${progress}" aria-label="Recording progress"></progress>` : ""}
+      </div></div>`;
+  }
+
+  function recordingHTML(row) {
+    const file = row.file ? `<div class="meta">${escape(row.file)}</div>` : "";
+
+    return `<div class="item">${recordingDetails(row, file)}
+      <div class="actions"><button data-cancel="${row.id}">Cancel</button></div>
       </div>`;
   }
 
@@ -97,18 +99,36 @@ export function createView(service, snapshot) {
       </div></div><button data-${source}="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
   }
 
-  function encodingHTML(row) {
+  function activityHTML(row) {
+    const label = PHASE_LABEL[row.phase];
     const progress = Number.isFinite(row.progress)
       ? Math.max(0, Math.min(PERCENT_MAX, row.progress)) : null;
-    const label = "Encoding";
+    const phase = `<div class="meta">${label}${progress !== null ? ` · ${Math.round(progress)}%` : ""}</div>`;
+    const encoder = row.encoder ? `<div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>` : "";
+    let stop = "";
 
-    return `<div class="item"><div class="details"><strong>${escape(row.source)}</strong>
-      <div class="meta">${label}${progress !== null ? ` · ${Math.round(progress)}%` : ""}</div>
-      ${row.encoder ? `<div class="meta">${escape(row.encoder)} · quality ${escape(row.quality)}</div>` : ""}
-      </div><div class="actions">
-        <button data-stop="${escape(row.source)}" data-encoding-stop>Stop</button></div>
-      <progress class="encoding-progress" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
-        aria-label="${label} · ${escape(row.source)}"></progress></div>`;
+    if (row.phase === Status.RECORDING) {
+      stop = `<button data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}">Stop</button>`;
+    } else if (row.can_stop || row.phase === EncodingPhase.ENCODING) {
+      stop = `<button data-stop="${escape(row.source)}">Stop</button>`;
+    }
+
+    return `<div class="item">${recordingDetails(row, phase + encoder)}
+      <div class="actions">${stop}</div>
+      <progress class="${row.phase}-progress" max="${PERCENT_MAX}"${progress === null ? "" : ` value="${progress}"`}
+        aria-label="${label} · ${escape(row.name || row.source)}"></progress></div>`;
+  }
+
+  function renderActivity(state) {
+    const now = Date.now() / MILLISECONDS_PER_SECOND;
+    const downloads = state.recordings.filter(row => row.status === Status.RECORDING).map(row => ({
+      ...row, phase: Status.RECORDING, progress: PERCENT_MAX * (now - row.start) / (row.end - row.start)
+    }));
+    const processing = state.encoding.filter(row =>
+      row.phase === EncodingPhase.VERIFYING || row.phase === EncodingPhase.ENCODING);
+
+    $("activity").innerHTML = [...downloads, ...processing].map(activityHTML).join("") ||
+      "<p>No activity.</p>";
   }
 
   function renderGuide() {
@@ -180,7 +200,6 @@ export function createView(service, snapshot) {
     }).join("");
 
     const groups = [
-      ["active", row => row.status === Status.RECORDING],
       [RecordingGroup.MANUAL, row => service.isSingleScheduled(row)],
       [RecordingGroup.AI, row => service.isAiScheduled(row)]
     ];
@@ -189,18 +208,15 @@ export function createView(service, snapshot) {
       const rows = state.recordings.filter(predicate);
       const hasRules = id === RecordingGroup.MANUAL && state.series.length > 0;
 
-      if (id !== "active") {
-        rows.sort((a, b) => a.start - b.start);
-        $(`clear-${id}`).disabled = (id !== RecordingGroup.AI && !rows.length && !hasRules) ||
-          clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
-      }
+      rows.sort((a, b) => a.start - b.start);
+      $(`clear-${id}`).disabled = (id !== RecordingGroup.AI && !rows.length && !hasRules) ||
+        clearingGroups.has(id) || (id === RecordingGroup.AI && aiQueryBusy);
 
       $(id).innerHTML = rows.map(recordingHTML).join("") ||
         (hasRules ? "" : "<p>No recordings.</p>");
     }
 
-    const processing = state.encoding.filter(row => row.phase === EncodingPhase.ENCODING);
-    $("encoding").innerHTML = processing.map(encodingHTML).join("") || "<p>No video processing.</p>";
+    renderActivity(state);
     // Keep inputs and published outputs protected until their job leaves the queue.
     const protectedFiles = service.protectedFiles(state.recordings, state.encoding);
     $("delete-files").disabled = deletingFiles || !state.files.some(row => !protectedFiles.has(row.name));

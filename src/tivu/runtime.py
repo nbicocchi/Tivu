@@ -9,12 +9,13 @@ from pathlib import Path
 
 from .chatgpt import ChatGPTSession
 from .configuration import load_config
-from .domain import FFMPEG_COMMAND, FFPROBE_COMMAND
+from .domain import FFMPEG_COMMAND, FFPROBE_COMMAND, server_url
 from .instance_lock import InstanceLock
 from .recorder import Recorder
 from .webserver import make_server
 
 _LOG = logging.getLogger(__name__)
+_RECORDINGS_LOCK = ".tivu"
 
 
 def _serve(config, desktop=None):
@@ -31,20 +32,17 @@ def _serve(config, desktop=None):
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
-    scheduler = threading.Thread(target=recorder.scheduler_loop, name="scheduler")
-    periodic = threading.Thread(target=recorder.refresh_loop, name="periodic")
-    threads = [
-        scheduler,
-        periodic,
-        threading.Thread(target=server.serve_forever, name="http", daemon=True),
-    ]
+    workers = [threading.Thread(target=target, name=name) for name, target in (
+        ("scheduler", recorder.scheduler_loop), ("verify", recorder.verify_loop),
+        ("encode", recorder.encode_loop), ("periodic", recorder.refresh_loop),
+    )]
+    http = threading.Thread(target=server.serve_forever, name="http", daemon=True)
 
-    for thread in threads:
+    for thread in [*workers, http]:
         thread.start()
 
-    host = config["server"]["host"]
-    host = f"[{host}]" if ":" in host else host
-    _LOG.info("Dashboard: http://%s:%s", host, config["server"]["port"])
+    for host in config["server"]["hosts"]:
+        _LOG.info("Dashboard: %s", server_url(host, config["server"]["port"]))
 
     try:
         if desktop is None:
@@ -56,8 +54,8 @@ def _serve(config, desktop=None):
         recorder.stop()
         server.shutdown()
         server.server_close()
-        scheduler.join()
-        periodic.join()
+        for worker in workers:
+            worker.join()
         _LOG.info("Tivu stopped")
 
 
@@ -100,8 +98,11 @@ def main():
     if not shutil.which(FFPROBE_COMMAND):
         parser.error("ffprobe was not found in PATH")
 
+    storage = config["storage"]
+    recordings = Path(storage["recordings_directory"]) / _RECORDINGS_LOCK
     try:
-        with InstanceLock(config["storage"]["database"]):
+        # A second database must not reset queues used by a running daemon.
+        with InstanceLock(storage["database"]), InstanceLock(recordings, "recordings folder"):
             desktop = None
 
             if not args.daemon:
@@ -112,5 +113,5 @@ def main():
                     desktop = TrayDriver(config["server"])
 
             _serve(config, desktop)
-    except RuntimeError as error:
+    except (OSError, RuntimeError) as error:
         parser.error(str(error))

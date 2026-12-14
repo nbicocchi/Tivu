@@ -11,11 +11,35 @@ from .domain import FFPROBE_COMMAND
 
 _CLEAN_EXIT = 0
 _PROBE_TIMEOUT = 15
+_PROBE_POLL_SECONDS = 0.2
 _ERROR_TAIL_BYTES = 4096
 
 
 class ProbeFailed(RuntimeError):
     """FFprobe ran but rejected the input."""
+
+
+class InvalidVideo(ValueError):
+    """The probe completed and rejected the video."""
+
+
+def verify_video(path, stop):
+    probe = MediaProbe(path)
+
+    try:
+        while not stop.is_set():
+            info = probe.poll()
+            if info is not None:
+                check_video(info)
+                return True
+
+            stop.wait(_PROBE_POLL_SECONDS)
+    except (ProbeFailed, ValueError, KeyError, TypeError) as error:
+        raise InvalidVideo(str(error)) from error
+    finally:
+        probe.stop()
+
+    return False
 
 
 def check_video(info):

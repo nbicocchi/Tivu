@@ -16,19 +16,20 @@ _STORAGE_POLL_SECONDS = 10
 
 
 class Scheduler:
-    def __init__(self, settings, store, captures, storage, lock, stop_event, encoder):
+    def __init__(self, settings, store, captures, storage, lock, stop_event, pipeline):
         self._settings = settings
         self._store = store
         self._captures = captures
         self._storage = storage
         self._lock = lock
         self._stop_event = stop_event
-        self._encoder = encoder
+        self._pipeline = pipeline
         self._storage_due = 0
         self._active = {}
         self._attempts = {}
         self._retry_at = {}
         now = time.time()
+        self._captures.discard_parts()
 
         # A previous daemon may have died before disposing its last capture attempt.
         for row in self._store.recordings():
@@ -38,7 +39,6 @@ class Scheduler:
             if not self._discard(row["file"]):
                 raise OSError("Could not clean interrupted recording")
 
-        self._captures.discard_parts()
         self._store.recover(now)
         self._store.expire(now)
         self._prune_recordings()
@@ -75,8 +75,7 @@ class Scheduler:
                 self._store.cancel(recording_id)
                 return
 
-            if recording_id is None and source is not None:
-                self._encoder.stop_job(source)
+            if recording_id is None and source is not None and self._pipeline.stop_job(source):
                 return
 
             raise ValueError("Recording not found or no longer active")
@@ -118,7 +117,7 @@ class Scheduler:
 
             return capture.reason
 
-        # Finished captures are checked by the archive worker.
+        # Finished captures are checked by the verification worker.
         if code == _CLEAN_EXIT:
             return Status.COMPLETED
 
@@ -255,7 +254,7 @@ class Scheduler:
 
     def protected_files(self):
         # Cancellation updates SQLite before FFmpeg stops writing.
-        return self._encoder.protected_files() | {
+        return {
             row["file"] for row in self._store.recordings()
             if row["file"] and (row["status"] == Status.RECORDING or row["id"] in self._active)
         }

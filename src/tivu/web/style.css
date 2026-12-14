@@ -9,6 +9,7 @@
   --accent: #2555a4;
   --accent-hover: #3469bf;
   --encoding-accent: light-dark(#147d52, #57d69a);
+  --verification-accent: light-dark(#9a5700, #ffba62);
   --highlight: light-dark(#174e97, #9dc8ff);
   --warning: light-dark(#963c17, #ffbb9c);
   --error-background: light-dark(#fce3df, #5c242a);
@@ -218,16 +219,24 @@ a { color: var(--highlight); }
 code { overflow-wrap: anywhere; }
 .warning { color: var(--warning); }
 
-/* Align progress tracks even if only one list scrolls. */
-#active, #encoding { scrollbar-gutter: stable; }
-:is(#active, #encoding) .item {
+#activity { scrollbar-gutter: stable; }
+#activity .item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   row-gap: 0;
 }
 
-progress { display: block; grid-column: 1 / -1; width: 100%; margin-top: 10px; accent-color: var(--accent); }
+/* Include native borders so the track fits its row. */
+progress {
+  display: block;
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 10px;
+  accent-color: var(--accent);
+}
 progress.encoding-progress { accent-color: var(--encoding-accent); }
+progress.verifying-progress { accent-color: var(--verification-accent); }
 
 
 #error {
@@ -253,6 +262,6 @@ dialog::backdrop { background: #000a; }
 @media(max-width: 650px) {
   body { padding: 12px; }
   .item { align-items: start; flex-direction: column; }
-  :is(#active, #encoding) .item { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  :is(#active, #encoding) progress { margin-top: 0; }
+  #activity .item { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  #activity progress { margin-top: 0; }
 }

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from tivu import desktop
 from tivu import runtime as recorder
 
-_SERVER = {"host": "127.0.0.1", "port": 8000}
+_SERVER = {"hosts": ["127.0.0.1"], "port": 8000}
 
 
 class TrayTests(unittest.TestCase):
@@ -49,7 +49,7 @@ class TrayTests(unittest.TestCase):
         self._core.QTimer.return_value.stop.assert_called_once()
 
     def test_ipv6_dashboard(self):
-        desktop.TrayDriver({"host": "::1", "port": 8000})
+        desktop.TrayDriver({"hosts": ["::1"], "port": 8000})
         self._core.QUrl.assert_called_once_with("http://[::1]:8000")
 
     def test_kde_icon(self):
@@ -111,7 +111,10 @@ class LauncherTests(unittest.TestCase):
         self.assertNotEqual(error.exception.code, 0)
 
     def test_launch_modes(self):
-        config = {"server": _SERVER, "storage": {"database": "/unused"}}
+        config = {
+            "server": _SERVER,
+            "storage": {"database": "/unused", "recordings_directory": "/unused"},
+        }
         cases = (
             ([], {}, None),
             ([], {"DISPLAY": ":0"}, "tray"),
@@ -164,7 +167,7 @@ class LauncherTests(unittest.TestCase):
                     recorder._serve({"server": _SERVER}, tray)
             elif mode == "headless":
                 with self.assertLogs("tivu.runtime", level="INFO") as logs:
-                    recorder._serve({"server": {**_SERVER, "host": "::1"}})
+                    recorder._serve({"server": {**_SERVER, "hosts": ["::1"]}})
                 self.assertIn(f"Dashboard: http://[::1]:{_SERVER['port']}", "\n".join(logs.output))
             else:
                 recorder._serve({"server": _SERVER}, tray)
@@ -172,7 +175,7 @@ class LauncherTests(unittest.TestCase):
             service.return_value.stop.assert_called()
             server.return_value.shutdown.assert_called_once()
             server.return_value.server_close.assert_called_once()
-            self.assertEqual(thread.return_value.join.call_count, 2)
+            self.assertEqual(thread.return_value.join.call_count, 4)
 
             if mode == "headless":
                 service.return_value.wait.assert_called_once()

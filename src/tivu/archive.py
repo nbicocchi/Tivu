@@ -1,28 +1,23 @@
-"""Verify and encode a snapshot of the finished archive."""
+"""Verify a snapshot of the finished archive."""
 
 import logging
 
-from .archive_driver import InvalidVideo
 from .domain import EncodingPhase
+from .probe_driver import InvalidVideo
 
 _LOG = logging.getLogger(__name__)
-_ENCODING_POLL_SECONDS = 0.2
 
 
 class ArchiveService:
-    def __init__(self, driver, encoder, lock, stop_event):
+    def __init__(self, driver, lock, stop_event, verify_gate):
         self._driver = driver
-        self._encoder = encoder
         self._lock = lock
         self._stop = stop_event
         self._checking = None
+        self._verify_gate = verify_gate
 
     def jobs(self):
-        rows = self._encoder.jobs()
-        if self._checking:
-            rows.insert(0, self._checking)
-
-        return rows
+        return [self._checking] if self._checking else []
 
     def _show_verification(self, video):
         with self._lock:
@@ -32,7 +27,7 @@ class ArchiveService:
 
     def _verify(self, videos):
         _LOG.info("Archive verification started: files=%d", len(videos))
-        valid = []
+        valid = 0
         removed = 0
 
         for video in videos:
@@ -55,10 +50,9 @@ class ArchiveService:
                 continue
 
             if readable and self._driver.unchanged(video):
-                valid.append(video)
+                valid += 1
 
-        _LOG.info("Archive verification finished: valid=%d removed=%d", len(valid), removed)
-        return valid
+        _LOG.info("Archive verification finished: valid=%d removed=%d", valid, removed)
 
     def _remove(self, video):
         with self._lock:
@@ -67,53 +61,15 @@ class ArchiveService:
 
             try:
                 self._driver.delete(video)
-                self._encoder.forget(video.name)
             except OSError:
                 _LOG.exception("Could not clean archive file %s", video.name)
 
             return not self._driver.unchanged(video)
 
-    def _encode(self, valid):
-        with self._lock:
-            remaining = {
-                video.name: video for video in valid if self._driver.unchanged(video)
-            }
-            self._encoder.queue(video.name for video in remaining.values() if video.is_capture)
-            pending = [name for name in self._encoder.pending() if name in remaining]
-
-        if not pending:
-            return
-
-        _LOG.info("Encoding batch started: files=%d", len(pending))
-
-        for source in pending:
-            if self._stop.is_set():
-                return
-
-            while not self._stop.is_set():
-                with self._lock:
-                    if not self._encoder.tick(source):
-                        break
-
-                self._stop.wait(_ENCODING_POLL_SECONDS)
-
-        if not self._stop.is_set():
-            _LOG.info("Encoding batch finished")
-
     def run(self):
-        try:
-            with self._lock:
-                protected = self._encoder.recover()
-
-            videos = [video for video in self._driver.videos() if video.name not in protected]
-            valid = self._verify(videos)
-
-            if not self._stop.is_set():
+        with self._verify_gate:
+            try:
+                self._verify(self._driver.videos())
+            finally:
                 with self._lock:
                     self._checking = None
-
-                self._encode(valid)
-        finally:
-            with self._lock:
-                self._checking = None
-                self._encoder.stop()

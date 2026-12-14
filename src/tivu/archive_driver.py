@@ -5,19 +5,7 @@ from os import stat_result
 from pathlib import Path
 from stat import S_ISREG
 
-from .domain import (
-    CAPTURE_SUFFIXES,
-    COMPLETE_MARK,
-    ENCODED_MARK,
-    capture_stamp,
-)
-from .probe_driver import MediaProbe, ProbeFailed, check_video
-
-_POLL_SECONDS = 0.2
-
-
-class InvalidVideo(ValueError):
-    """The probe completed and rejected the video."""
+from .probe_driver import verify_video
 
 
 @dataclass(frozen=True)
@@ -28,11 +16,6 @@ class _ArchiveVideo:
     @property
     def name(self):
         return self._path.name
-
-    @property
-    def is_capture(self):
-        return self._path.suffix in CAPTURE_SUFFIXES and self._path.stem.endswith(COMPLETE_MARK)
-
 
 class ArchiveDriver:
     def __init__(self, library, stop_event):
@@ -52,32 +35,12 @@ class ArchiveDriver:
             if not S_ISREG(stat.st_mode):
                 continue
 
-            stamp = (
-                capture_stamp(path.stem, COMPLETE_MARK)
-                or capture_stamp(path.stem, ENCODED_MARK)
-                or stat.st_mtime_ns
-            )
-            rows.append((stamp, _ArchiveVideo(path, stat)))
+            rows.append((stat.st_mtime_ns, _ArchiveVideo(path, stat)))
 
         return [video for _, video in sorted(rows, key=lambda row: (row[0], row[1].name))]
 
     def probe(self, video):
-        probe = MediaProbe(video._path)
-
-        try:
-            while not self._stop.is_set():
-                info = probe.poll()
-                if info is not None:
-                    check_video(info)
-                    return True
-
-                self._stop.wait(_POLL_SECONDS)
-        except (ProbeFailed, ValueError, KeyError, TypeError) as error:
-            raise InvalidVideo(str(error)) from error
-        finally:
-            probe.stop()
-
-        return False
+        return verify_video(video._path, self._stop)
 
     def unchanged(self, video):
         try:

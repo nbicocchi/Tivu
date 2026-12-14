@@ -1,11 +1,12 @@
 [server]
-host = "127.0.0.1"
+# Add the machine's LAN IP to accept connections from the network.
+hosts = ["127.0.0.1"]
 port = 17863
 
 [sources]
 channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
 epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
-# Periodic guide refresh, archive verification and encoding.
+# Periodic guide refresh and archive verification.
 refresh_minutes = 720
 disable_channels = ["*Sky*", "*blocked*"]
 
@@ -17,7 +18,6 @@ cache_directory = "data/cache"
 max_recordings_gb = 100
 
 [recording]
-container = "ts"
 max_parallel = 4
 reconnect_attempts = 3
 start_padding_seconds = 60

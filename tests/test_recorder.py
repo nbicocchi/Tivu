@@ -357,14 +357,15 @@ class RecorderTests(unittest.TestCase):
     def test_reset_keeps_encoding(self):
         identifier = self._schedule()
 
-        with self._store.claim(identifier, "video.ts"):
+        with self._store.claim(identifier, "video.mkv"):
             pass
 
-        self._store.queue_encoding(["video.ts"], self._config["encoding"])
-        before = self._store.encoding_jobs()
+        directory = Path(self._config["storage"]["recordings_directory"])
+        queued = directory / "to_encode/video.mkv"
+        queued.write_bytes(b"video")
         self._recorder.reset_guide()
 
-        self.assertEqual(self._store.encoding_jobs(), before)
+        self.assertEqual(queued.read_bytes(), b"video")
         self.assertEqual(self._store.recordings(), [])
 
     def test_delete_series(self):
@@ -595,7 +596,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_delete_protects_stopping(self):
         directory = Path(self._config["storage"]["recordings_directory"])
-        video = directory / "stopping.ts"
+        video = directory / "downloading/stopping.mkv"
         video.touch()
         recording_id = self._schedule()
 
@@ -688,36 +689,6 @@ class RecorderTests(unittest.TestCase):
         sources = self._recorder.state()["sources"]
         self.assertTrue(next(row["error"] for row in sources if row["name"] == Source.EPG))
 
-    def test_manual_archive_trigger(self):
-        started = threading.Event()
-        release = threading.Event()
-
-        for source in Source:
-            self._store.save_source(source, [], [], time.time())
-
-        def process():
-            started.set()
-            release.wait(_JOIN_TIMEOUT_SECONDS)
-
-        with (
-            patch.object(self._recorder._archive, "run", side_effect=process),
-            patch.object(self._reader, "fetch") as fetch,
-        ):
-            self.assertTrue(self._recorder.process_files())
-            self.assertFalse(self._recorder.process_files())
-            worker = threading.Thread(target=self._recorder.refresh_loop)
-            worker.start()
-            try:
-                self.assertTrue(started.wait(_JOIN_TIMEOUT_SECONDS))
-                self.assertFalse(self._recorder.process_files())
-                fetch.assert_not_called()
-            finally:
-                self._recorder.stop()
-                release.set()
-                worker.join(_JOIN_TIMEOUT_SECONDS)
-
-        self.assertFalse(worker.is_alive())
-
     def test_crash_recovery(self):
         recording_id = self._schedule()
 
@@ -727,7 +698,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(Recorder(self._config).state()["recordings"][0]["status"], Status.SCHEDULED)
 
     def test_http_recording_roundtrip(self):
-        server = make_server({"host": "127.0.0.1", "port": 0}, self._recorder)
+        server = make_server({"hosts": ["127.0.0.1"], "port": 0}, self._recorder)
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"

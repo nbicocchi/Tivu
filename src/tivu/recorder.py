@@ -12,19 +12,21 @@ from .archive_driver import ArchiveDriver
 from .capture_driver import CaptureDriver
 from .configuration import CONFIG_TEXT_KEY
 from .domain import (
-    CAPTURE_SUFFIXES,
+    CAPTURE_EXTENSION,
     HTTP_SCHEMES,
     MAX_NAME_LENGTH,
     SECONDS_PER_MINUTE,
     ChannelState,
+    RecordingFolder,
     RecordingGroup,
     RecordingMode,
 )
-from .encoding import EncodingService
 from .encoding_driver import EncodingDriver
 from .guide import GuideService
 from .library_driver import LibraryDriver, PlaybackDriver, StorageDriver
 from .llm import LlmDriver
+from .pipeline import Pipeline
+from .pipeline_driver import PipelineDriver
 from .scheduler import Scheduler
 from .source_driver import SourceReader
 from .storage import Store
@@ -40,13 +42,9 @@ class Recorder:
         self._reader = reader if reader is not None else SourceReader(
             config["sources"], config["storage"]["cache_directory"],
         )
-        self._captures = captures if captures is not None else CaptureDriver(
-            config["recording"], config["storage"]["recordings_directory"],
-        )
+        directory = config["storage"]["recordings_directory"]
+        self._captures = captures if captures is not None else CaptureDriver(directory)
         self._stop_event = threading.Event()
-        self._cycle_ready = threading.Condition()
-        self._cycle_busy = False
-        self._archive_requested = False
         self._player = PlaybackDriver(config["playback"]["command"])
         self._library = LibraryDriver(self._player, config["storage"]["recordings_directory"])
         self._storage = StorageDriver(
@@ -54,20 +52,22 @@ class Recorder:
         )
         self._source_lock = threading.Lock()
         self._file_lock = threading.Lock()
-        self._encoding = EncodingService(
-            config["encoding"], self._store,
-            EncodingDriver(config["storage"]["recordings_directory"]),
+        verify_gate = threading.Lock()
+        queues = PipelineDriver(directory)
+        self._pipeline = Pipeline(
+            queues, EncodingDriver(queues.directory(RecordingFolder.TO_ENCODE), library=directory),
+            config["encoding"], self._file_lock, self._stop_event, verify_gate,
         )
         self._archive = ArchiveService(
-            ArchiveDriver(self._library, self._stop_event), self._encoding,
-            self._file_lock, self._stop_event,
+            ArchiveDriver(self._library, self._stop_event),
+            self._file_lock, self._stop_event, verify_gate,
         )
         self._guide = GuideService(
             config, self._store, self._reader, self._llm, self._source_lock, self._stop_event,
         )
         self._scheduler = Scheduler(
             config["recording"], self._store, self._captures, self._storage,
-            self._file_lock, self._stop_event, self._encoding,
+            self._file_lock, self._stop_event, self._pipeline,
         )
 
         # Report login availability before starting background workers.
@@ -75,8 +75,6 @@ class Recorder:
 
     def stop(self):
         self._stop_event.set()
-        with self._cycle_ready:
-            self._cycle_ready.notify_all()
 
     def wait(self):
         self._stop_event.wait()
@@ -142,7 +140,7 @@ class Recorder:
             raise ValueError("Invalid recording ID")
 
         if source is not None and (
-            not isinstance(source, str) or not source.endswith(CAPTURE_SUFFIXES)
+            not isinstance(source, str) or not source.endswith(CAPTURE_EXTENSION)
             or any(character in source for character in ("/", "\\", "\0"))
         ):
             raise ValueError("Invalid recording filename")
@@ -244,46 +242,12 @@ class Recorder:
         except Exception:
             _LOG.exception("Startup guide refresh failed")
 
-        while True:
-            with self._cycle_ready:
-                self._cycle_ready.wait_for(self._wake_cycle, max(0, due - time.monotonic()))
-                if self._stop_event.is_set():
-                    return
-
-                manual = self._archive_requested
-                self._archive_requested = False
-                self._cycle_busy = True
-
-            try:
-                if manual:
-                    self._process_archive()
-                else:
-                    self._periodic_cycle()
-            finally:
-                with self._cycle_ready:
-                    self._cycle_busy = False
-
-            if manual:
-                continue
+        while not self._stop_event.wait(max(0, due - time.monotonic())):
+            self._periodic_cycle()
 
             # Keep the cadence, skipping ticks missed during a long cycle.
             elapsed = max(0, time.monotonic() - due)
             due += (elapsed // interval + 1) * interval
-
-    def _wake_cycle(self):
-        return self._archive_requested or self._stop_event.is_set()
-
-    def process_files(self):
-        # Send a manual request to the same worker that handles periodic jobs.
-        with self._cycle_ready:
-            if self._cycle_busy or self._wake_cycle():
-                return False
-
-            self._archive_requested = True
-            self._cycle_ready.notify()
-
-        _LOG.info("Manual archive processing requested")
-        return True
 
     def _process_archive(self):
         if self._stop_event.is_set():
@@ -307,10 +271,16 @@ class Recorder:
     def scheduler_loop(self):
         self._scheduler.scheduler_loop()
 
+    def verify_loop(self):
+        self._pipeline.verify_loop()
+
+    def encode_loop(self):
+        self._pipeline.encode_loop()
+
     def state(self):
         # Read in-memory progress under the same lock used to advance encoding jobs.
         with self._file_lock:
-            encoding = self._archive.jobs()
+            encoding = self._archive.jobs() + self._pipeline.activity()
 
         return {
             "version": version("tivu"),

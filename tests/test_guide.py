@@ -81,17 +81,15 @@ class RefreshLoopTests(unittest.TestCase):
         instance._config = config
         instance._guide = GuideService(config, store, reader, llm, threading.Lock(), stop)
         instance._stop_event = stop
-        instance._cycle_ready = threading.Condition()
-        instance._archive_requested = False
         ticks = []
         instance._periodic_cycle = lambda: ticks.append(clock[0])
 
-        def wait(predicate, seconds):
+        def wait(seconds):
             clock[0] += seconds
-            return predicate()
+            return stop.is_set()
 
         with (
-            patch.object(instance._cycle_ready, "wait_for", side_effect=wait),
+            patch.object(stop, "wait", side_effect=wait),
             patch("tivu.recorder.time.monotonic", side_effect=lambda: clock[0]),
             patch("tivu.guide.time.time", return_value=now),
         ):

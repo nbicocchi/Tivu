@@ -1,254 +1,305 @@
-"""HTTP transport; application operations go through Recorder."""
+"""FastAPI transport for Recorder."""
 
-import json
 import logging
-import mimetypes
-import re
-import shutil
-import socket
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
+from ipaddress import ip_address
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlparse
 
-from .domain import LOOPBACK_HOSTS
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, WithJsonSchema
+from starlette.exceptions import HTTPException
+
+from .domain import (
+    DEFAULT_SERVER_HOST,
+    LOCALHOST,
+    LOOPBACK_HOSTS,
+    ChannelState,
+    RecordingGroup,
+    RecordingMode,
+)
+from .http_driver import bind_app
 
 _LOG = logging.getLogger(__name__)
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _JSON_TYPE = "application/json"
-_ORIGIN_SCHEME = "http"
-_BINARY_TYPE = "application/octet-stream"
 _MAX_REQUEST_BYTES = 65_536
-_STATIC_FILES = {
-    "/": "index.html", "/app.js": "app.js", "/style.css": "style.css",
-    "/api.js": "api.js", "/service.js": "service.js", "/theme.js": "theme.js",
-    "/view.js": "view.js",
-    "/icon.svg": "icon.svg",
-}
-_STATE_PATH = "/api/state"
-_REFRESH_PATH = "/api/refresh"
-_RESET_PATH = "/api/reset"
-_HEALTH_PATH = "/health"
-_RECORDINGS_PATH = "/api/recordings"
-_CLEAR_RECORDINGS_PATH = "/api/recordings/clear"
-_STOP_RECORDING_PATH = "/api/recordings/stop"
-_AI_QUERY_PATH = "/api/ai/query"
-_AI_RUN_PATH = "/api/ai/run"
-_AI_DISCOVER_PATH = "/api/ai/discover"
-_PLAY_PATH = "/api/play"
-_LIVE_PATH = "/api/live"
-_CHANNEL_STATE_PATH = "/api/channels/state"
-_DELETE_FILE_PATH = "/api/files/delete"
-_PROCESS_FILES_PATH = "/api/files/process"
-_CANCEL_ROUTE = re.compile(r"/api/recordings/(\d+)/cancel")
-_DELETE_SERIES_ROUTE = re.compile(r"/api/series/(\d+)/delete")
+_ASSETS = ("app.js", "api.js", "service.js", "theme.js", "view.js", "style.css", "icon.svg")
+_DOCS_PATH = "/docs"
+_SWAGGER_JS = "swagger-ui-bundle.js"
+_SWAGGER_CSS = "swagger-ui.css"
 
 
-class _IPv6Server(ThreadingHTTPServer):
-    address_family = socket.AF_INET6
+class _Ok(BaseModel):
+    ok: bool
 
 
-def _handler_for(recorder):
-    class _Handler(BaseHTTPRequestHandler):
-        # Keep access logs and missing routes quiet; retain warnings for other errors.
-        def log_message(self, message, *args):
-            _LOG.debug(message, *args)
+class _Error(BaseModel):
+    error: str
 
-        def log_error(self, message, *args):
-            status = args[0] if args else None
 
-            # Access logging already records missing routes at DEBUG.
-            if status == HTTPStatus.NOT_FOUND:
-                return
+class _RecordingId(BaseModel):
+    id: int
 
-            _LOG.log(
-                logging.WARNING, "%s %s: " + message,
-                getattr(self, "command", None), getattr(self, "path", None), *args,
-            )
 
-        def _json(self, status, payload):
-            data = json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", _JSON_TYPE)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
+def _object_schema(required=(), **properties):
+    return WithJsonSchema({
+        "type": "object", "properties": properties, "required": list(required),
+    })
 
-        def _file(self, path):
-            if not path.is_file():
-                return self.send_error(HTTPStatus.NOT_FOUND)
 
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or _BINARY_TYPE)
-            self.send_header("Content-Length", str(path.stat().st_size))
-            self.send_header("X-Content-Type-Options", "nosniff")
+def _choice(values):
+    return {"type": "string", "enum": [value.value for value in values]}
 
-            self.end_headers()
 
-            try:
-                with path.open("rb") as source:
-                    shutil.copyfileobj(source, self.wfile)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+# Document fields without coercing payloads before Recorder validates them.
+_Text = {"type": "string"}
+_Epoch = {"type": "number", "description": "Unix timestamp in seconds"}
+_Empty = Annotated[dict, _object_schema()]
+_Query = Annotated[dict, _object_schema(("query",), query=_Text)]
+_Video = Annotated[dict, _object_schema(("name",), name=_Text)]
+_Channel = Annotated[dict, _object_schema(("channel",), channel=_Text)]
+_ChannelChange = Annotated[dict, _object_schema(
+    ("channel", "state"), channel=_Text, state=_choice(ChannelState),
+)]
+_Group = Annotated[dict, _object_schema(("group",), group=_choice(RecordingGroup))]
+_Stop = Annotated[dict, _object_schema(
+    id={"type": "integer", "minimum": 1}, source=_Text,
+)]
+_Schedule = Annotated[dict, _object_schema(
+    ("name", "url", "start", "end"), name=_Text, url={"type": "string", "format": "uri"},
+    start=_Epoch, end=_Epoch, channel=_Text, mode=_choice(RecordingMode),
+)]
 
-        def _local_host(self):
-            # Reject rebound domains even when their address resolves to loopback.
-            try:
-                host = urlparse("//" + self.headers.get("Host", "")).hostname
-            except ValueError:
-                return False
 
-            return host in LOOPBACK_HOSTS
+def _error(status, detail, headers=None):
+    return JSONResponse({"error": detail}, status_code=status, headers=headers)
 
-        def _same_origin(self):
-            origin = self.headers.get("Origin")
 
-            if not origin:
-                return True
+def _check_request(request, allowed):
+    headers = request.headers
+    host = headers.get("host", "")
+    try:
+        authority = urlparse("//" + host)
+        name = authority.hostname
+        if name != LOCALHOST:
+            name = str(ip_address(name))
+    except ValueError:
+        name = None
 
-            try:
-                address = urlparse(origin)
-            except ValueError:
-                return False
+    if name not in allowed:
+        return _error(HTTPStatus.FORBIDDEN, "Use a configured server address")
 
-            return (
-                address.scheme == _ORIGIN_SCHEME
-                and address.netloc == self.headers.get("Host")
-            )
+    if request.method != "POST":
+        return None
 
-        def do_GET(self):
-            if not self._local_host():
-                return self._json(HTTPStatus.FORBIDDEN, {"error": "Use a localhost address"})
+    # Keep writes same-origin and bounded before FastAPI reads the body.
+    origin = headers.get("origin")
+    if origin:
+        try:
+            address = urlparse(origin)
+        except ValueError:
+            return _error(HTTPStatus.FORBIDDEN, "Cross-origin requests are not allowed")
 
-            path = urlparse(self.path).path
+        if address.scheme != "http" or address.netloc != host:
+            return _error(HTTPStatus.FORBIDDEN, "Cross-origin requests are not allowed")
 
-            # Keep liveness independent of storage and background services.
-            if path == _HEALTH_PATH:
-                return self._json(HTTPStatus.OK, {"ok": True})
+    media_type = headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != _JSON_TYPE:
+        return _error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Use application/json")
 
-            if path == _STATE_PATH:
-                return self._json(HTTPStatus.OK, recorder.state())
+    length = headers.get("content-length", "").lstrip("0")
+    if (
+        not length.isascii() or not length.isdecimal() or len(length) > len(str(_MAX_REQUEST_BYTES))
+        or not 0 < int(length) <= _MAX_REQUEST_BYTES or "transfer-encoding" in headers
+    ):
+        return _error(HTTPStatus.BAD_REQUEST, "Invalid request size")
 
-            if path in _STATIC_FILES:
-                return self._file(_WEB_ROOT / _STATIC_FILES[path])
+    return None
 
-            return self.send_error(HTTPStatus.NOT_FOUND)
 
-        def _payload(self):
-            length = int(self.headers.get("Content-Length", "0"))
+def _create_app(recorder, hosts):
+    allowed = set(hosts)
+    if allowed.intersection(LOOPBACK_HOSTS):
+        allowed.add(LOCALHOST)
 
-            if not 0 < length <= _MAX_REQUEST_BYTES:
-                raise ValueError("Invalid request size")
+    app = FastAPI(
+        title="Tivu API", version=version("tivu"), redirect_slashes=False,
+        docs_url=None, redoc_url=None,
+        responses={
+            "4XX": {"model": _Error, "description": "Invalid request or access denied"},
+            HTTPStatus.SERVICE_UNAVAILABLE: {"model": _Error, "description": "Operation unavailable"},
+        },
+    )
 
-            payload = json.loads(self.rfile.read(length))
+    @app.middleware("http")
+    async def check_requests(request, call_next):
+        response = _check_request(request, allowed)
+        if response is None:
+            response = await call_next(request)
 
-            if not isinstance(payload, dict):
-                raise ValueError("Expected a JSON object")
+        if response.headers.get("content-type", "").startswith(_JSON_TYPE):
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
 
-            return payload
+        status = response.status_code
+        level = logging.WARNING if status >= HTTPStatus.BAD_REQUEST and status != HTTPStatus.NOT_FOUND else logging.DEBUG
+        _LOG.log(level, '"%s %s HTTP/%s" %s', request.method, request.url.path, request.scope["http_version"], status)
+        return response
 
-        def do_POST(self):
-            if not self._local_host():
-                return self._json(HTTPStatus.FORBIDDEN, {"error": "Use a localhost address"})
+    @app.exception_handler(HTTPException)
+    async def http_error(_request, failure):
+        return _error(failure.status_code, failure.detail, failure.headers)
 
-            # JSON and same-origin checks prevent browser CSRF.
-            if not self._same_origin():
-                return self._json(
-                    HTTPStatus.FORBIDDEN, {"error": "Cross-origin requests are not allowed"},
-                )
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(_request, _failure):
+        return _error(HTTPStatus.BAD_REQUEST, "Expected a JSON object")
 
-            if self.headers.get_content_type() != _JSON_TYPE:
-                return self._json(
-                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Use application/json"},
-                )
+    async def command_error(_request, failure):
+        status = HTTPStatus.BAD_REQUEST
+        if isinstance(failure, PermissionError):
+            status = HTTPStatus.FORBIDDEN
+        elif isinstance(failure, RuntimeError):
+            status = HTTPStatus.SERVICE_UNAVAILABLE
 
-            try:
-                payload = self._payload()
-                path = urlparse(self.path).path
+        return _error(status, str(failure))
 
-                if path == _REFRESH_PATH:
-                    recorder.refresh_sources()
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    for failure in (ValueError, TypeError, OSError, RuntimeError):
+        app.add_exception_handler(failure, command_error)
 
-                if path == _RESET_PATH:
-                    recorder.reset_guide()
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    _routes(app, recorder)
+    _docs(app)
+    return app
 
-                if path == _AI_QUERY_PATH:
-                    recorder.save_ai_query(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
 
-                if path == _AI_RUN_PATH:
-                    recorder.run_ai()
-                    return self._json(HTTPStatus.OK, {"ok": True})
+def _routes(app, recorder):
+    @app.get("/health", tags=["System"])
+    def health() -> _Ok:
+        """Check liveness without reading storage."""
+        return {"ok": True}
 
-                if path == _AI_DISCOVER_PATH:
-                    programmes = recorder.discover_ai(payload)
-                    return self._json(HTTPStatus.OK, {"programmes": programmes})
+    @app.get("/api/state", tags=["System"])
+    def state() -> dict:
+        """Read the guide, schedules, activity, archive and configuration."""
+        return recorder.state()
 
-                if path == _PLAY_PATH:
-                    recorder.play(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/refresh", tags=["Guide"])
+    def refresh(_payload: _Empty) -> _Ok:
+        """Refresh channels and guide data."""
+        recorder.refresh_sources()
+        return {"ok": True}
 
-                if path == _LIVE_PATH:
-                    recorder.play_live(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/reset", tags=["Guide"])
+    def reset(_payload: _Empty) -> _Ok:
+        """Clear guide data, schedules, series and AI preferences."""
+        recorder.reset_guide()
+        return {"ok": True}
 
-                if path == _CHANNEL_STATE_PATH:
-                    recorder.set_channel_state(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/channels/state", tags=["Guide"])
+    def channel_state(payload: _ChannelChange) -> _Ok:
+        """Enable or disable a channel."""
+        recorder.set_channel_state(payload)
+        return {"ok": True}
 
-                if path == _DELETE_FILE_PATH:
-                    recorder.delete_file(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/recordings", status_code=HTTPStatus.CREATED, tags=["Recordings"])
+    def schedule(payload: _Schedule) -> _RecordingId:
+        """Schedule one recording or a recurring series."""
+        return {"id": recorder.schedule(payload)}
 
-                if path == _PROCESS_FILES_PATH:
-                    if recorder.process_files():
-                        return self._json(HTTPStatus.ACCEPTED, {"ok": True})
+    @app.post("/api/recordings/clear", tags=["Recordings"])
+    def clear(payload: _Group) -> _Ok:
+        """Clear the selected group of schedules."""
+        recorder.clear_recordings(payload)
+        return {"ok": True}
 
-                    return self._json(HTTPStatus.CONFLICT, {"error": "Archive processing already scheduled or running"})
+    @app.post("/api/recordings/stop", tags=["Recordings"])
+    def stop(payload: _Stop) -> _Ok:
+        """Stop and discard a recording by ID or source filename."""
+        recorder.stop_recording(payload)
+        return {"ok": True}
 
-                if path == _RECORDINGS_PATH:
-                    recording_id = recorder.schedule(payload)
-                    return self._json(HTTPStatus.CREATED, {"id": recording_id})
+    @app.post("/api/recordings/{recording_id:int}/cancel", tags=["Recordings"])
+    def cancel(recording_id: int, _payload: _Empty) -> _Ok:
+        """Cancel a recording by ID."""
+        recorder.cancel(recording_id)
+        return {"ok": True}
 
-                if path == _CLEAR_RECORDINGS_PATH:
-                    recorder.clear_recordings(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/series/{series_id:int}/delete", tags=["Recordings"])
+    def delete_series(series_id: int, _payload: _Empty) -> _Ok:
+        """Delete a recurring recording rule."""
+        recorder.delete_series(series_id)
+        return {"ok": True}
 
-                if path == _STOP_RECORDING_PATH:
-                    recorder.stop_recording(payload)
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/ai/query", tags=["AI"])
+    def save_query(payload: _Query) -> _Ok:
+        """Save AI recording preferences."""
+        recorder.save_ai_query(payload)
+        return {"ok": True}
 
-                match = _DELETE_SERIES_ROUTE.fullmatch(path)
+    @app.post("/api/ai/run", tags=["AI"])
+    def run_ai(_payload: _Empty) -> _Ok:
+        """Find and schedule programmes using saved preferences."""
+        recorder.run_ai()
+        return {"ok": True}
 
-                if match:
-                    recorder.delete_series(int(match[1]))
-                    return self._json(HTTPStatus.OK, {"ok": True})
+    @app.post("/api/ai/discover", tags=["AI"])
+    def discover(payload: _Query) -> dict[str, list[dict]]:
+        """Find programmes without saving preferences or scheduling recordings."""
+        return {"programmes": recorder.discover_ai(payload)}
 
-                match = _CANCEL_ROUTE.fullmatch(path)
+    @app.post("/api/play", tags=["Library"])
+    def play(payload: _Video) -> _Ok:
+        """Play a recorded video."""
+        recorder.play(payload)
+        return {"ok": True}
 
-                if not match:
-                    return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+    @app.post("/api/live", tags=["Library"])
+    def live(payload: _Channel) -> _Ok:
+        """Play a live channel."""
+        recorder.play_live(payload)
+        return {"ok": True}
 
-                recorder.cancel(int(match[1]))
-                return self._json(HTTPStatus.OK, {"ok": True})
-            except (ValueError, TypeError) as error:
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-            except PermissionError as error:
-                return self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
-            except OSError as error:
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-            except RuntimeError as error:
-                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)})
+    @app.post("/api/files/delete", tags=["Library"])
+    def delete_file(payload: _Video) -> _Ok:
+        """Delete a video from the archive."""
+        recorder.delete_file(payload)
+        return {"ok": True}
 
-    return _Handler
+    async def asset(request: Request):
+        name = request.url.path.lstrip("/") or "index.html"
+        return FileResponse(_WEB_ROOT / name)
+
+    for path in ("/", *(f"/{name}" for name in _ASSETS)):
+        app.add_api_route(path, asset, methods=["GET"], include_in_schema=False)
+
+
+def _docs(app):
+    # Keep both the UI and schema validation local.
+    @app.get(_DOCS_PATH, include_in_schema=False)
+    async def docs():
+        return get_swagger_ui_html(
+            openapi_url=app.openapi_url, title=app.title,
+            swagger_js_url=f"{_DOCS_PATH}/{_SWAGGER_JS}",
+            swagger_css_url=f"{_DOCS_PATH}/{_SWAGGER_CSS}",
+            swagger_favicon_url="/icon.svg", swagger_ui_parameters={"validatorUrl": None},
+        )
+
+    async def asset(request: Request):
+        name = request.url.path.removeprefix(f"{_DOCS_PATH}/")
+        return FileResponse(_WEB_ROOT / "swagger" / name)
+
+    for name in (_SWAGGER_JS, _SWAGGER_CSS):
+        app.add_api_route(f"{_DOCS_PATH}/{name}", asset, methods=["GET"], include_in_schema=False)
 
 
 def make_server(settings, recorder):
-    # Match the socket family to the validated loopback configuration.
-    server = _IPv6Server if settings["host"] == "::1" else ThreadingHTTPServer
-    return server(
-        (settings["host"], settings["port"]), _handler_for(recorder),
-    )
+    hosts = [
+        DEFAULT_SERVER_HOST if host == LOCALHOST else str(ip_address(host))
+        for host in settings["hosts"]
+    ]
+    return bind_app(_create_app(recorder, hosts), hosts, settings["port"])

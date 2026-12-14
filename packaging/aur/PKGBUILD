@@ -6,7 +6,10 @@ pkgdesc='AI-enabled IPTV viewer and recorder'
 arch=('any')
 url='https://github.com/nbicocchi/Tivu'
 license=('MIT')
-depends=('python' 'ffmpeg' 'tzdata' 'python-pyjwt' 'python-cryptography')
+depends=(
+  'python' 'ffmpeg' 'tzdata' 'python-fastapi' 'python-pydantic'
+  'python-pyjwt' 'python-cryptography' 'uvicorn'
+)
 makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('nodejs')
 optdepends=(
@@ -37,26 +40,30 @@ pkgver() {
 build() {
   cd "$srcdir/tivu"
   # Build the wheel from the source archive, excluding stale build modules.
-  python -m build --no-isolation
+  local dist="$srcdir/tivu-dist"
+  mkdir -p "$dist"
+  rm -f -- "$dist"/tivu-*.whl
+  python -m build --no-isolation --outdir "$dist"
 }
 
-check() {
+check() (
   cd "$srcdir/tivu"
 
   # Test the installed wheel, not modules imported from the checkout.
-  local testdir="$srcdir/check"
-  local site_packages
+  local testdir site_packages
+  testdir="$(mktemp -d "$srcdir/tivu-check.XXXXXXXX")"
+  trap 'rm -rf -- "$testdir"' EXIT
   site_packages="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
-  python -m installer --destdir="$testdir" dist/*.whl
+  python -m installer --destdir="$testdir" "$srcdir"/tivu-dist/tivu-*.whl
   PYTHONPATH="$testdir$site_packages" python -m unittest discover --buffer -s tests
   node --test tests/*.mjs
-}
+)
 
 package() {
   cd "$srcdir/tivu"
 
   # Install the same wheel used by pipx; launchers create per-user writable paths.
-  python -m installer --destdir="$pkgdir" dist/*.whl
+  python -m installer --destdir="$pkgdir" "$srcdir"/tivu-dist/tivu-*.whl
   # Register the app icon for desktop menus independently of the active theme.
   install -Dm644 src/tivu/web/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/tivu.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

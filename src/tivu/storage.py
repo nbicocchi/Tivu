@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .domain import (
     ChannelState,
-    EncodingState,
     RecordingGroup,
     RecordingOrigin,
     Source,
@@ -98,10 +97,6 @@ class Store:
         with self._connect() as db:
             db.execute(_RECORDINGS_SCHEMA)
             db.executescript("""
-                CREATE TABLE IF NOT EXISTS encoding_jobs (
-                    source TEXT PRIMARY KEY, encoder TEXT NOT NULL, quality INTEGER NOT NULL,
-                    state TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS channels (
                     id INTEGER PRIMARY KEY, name TEXT, epg_id TEXT, alias TEXT, url TEXT,
                     icon TEXT NOT NULL DEFAULT ''
@@ -424,25 +419,6 @@ class Store:
                 "UPDATE recordings SET status=?,error=? WHERE id=? AND status!=?",
                 (status, error, recording_id, Status.CANCELLED),
             )
-
-    def encoding_jobs(self):
-        return self._rows("SELECT * FROM encoding_jobs ORDER BY rowid")
-
-    def queue_encoding(self, sources, settings):
-        with self._connect() as db:
-            db.executemany(
-                "INSERT OR IGNORE INTO encoding_jobs VALUES(?,?,?,?)",
-                [(source, settings["encoder"], settings["quality"], EncodingState.PENDING)
-                 for source in sources],
-            )
-
-    def set_encoding_state(self, source, state):
-        with self._connect() as db:
-            db.execute("UPDATE encoding_jobs SET state=? WHERE source=?", (state, source))
-
-    def remove_encoding(self, source):
-        with self._connect() as db:
-            db.execute("DELETE FROM encoding_jobs WHERE source=?", (source,))
 
     def channels(self):
         return self._rows(

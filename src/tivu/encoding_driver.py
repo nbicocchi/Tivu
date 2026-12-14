@@ -9,9 +9,9 @@ from signal import Signals
 
 from .domain import (
     FFMPEG_COMMAND,
+    MATROSKA,
     PERCENT_MAX,
     EncodingPhase,
-    encoded_name,
 )
 from .probe_driver import MediaProbe, check_video, media_duration
 
@@ -38,8 +38,9 @@ def _process_error(command, code, detail):
 
 
 class EncodingDriver:
-    def __init__(self, directory):
+    def __init__(self, directory, *, library):
         self._directory = Path(directory).resolve()
+        self._library = Path(library).resolve()
         self._process = None
         self._source_info = None
         self._pipe = None
@@ -47,13 +48,17 @@ class EncodingDriver:
         self._elapsed = 0
         self._probe = None
 
-    def _path(self, name):
-        path = self._directory / name
+    def _path(self, name, directory=None):
+        directory = self._directory if directory is None else directory
+        path = directory / name
 
-        if Path(name).name != name or path.is_symlink() or path.resolve().parent != self._directory:
+        if Path(name).name != name or path.is_symlink() or path.resolve().parent != directory:
             raise PermissionError("Encoding file is outside the recording folder")
 
         return path
+
+    def _output(self, source):
+        return self._path(source, self._library)
 
     def _spawn(self, source, command):
         self._elapsed = 0
@@ -117,7 +122,7 @@ class EncodingDriver:
         source = job["source"]
         path = self._path(source)
 
-        if self._path(encoded_name(source)).exists():
+        if self._output(source).exists():
             raise FileExistsError("Encoded output already exists")
 
         self.discard(source)
@@ -135,7 +140,7 @@ class EncodingDriver:
 
         # Refuse unsupported interlacing rather than silently changing scan type.
         if any(video.get("field_order", "unknown") not in _PROGRESSIVE_FIELDS for video in videos):
-            raise ValueError("Interlaced encoding is not supported; original retained")
+            raise ValueError("Interlaced encoding is not supported")
 
         encoder = job["encoder"]
         quality = str(job["quality"])
@@ -148,8 +153,9 @@ class EncodingDriver:
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
             "-i", str(path), "-map", "0:v", "-map", "0:a?",
             "-c:v", encoder, *options, "-c:a", "copy", "-fps_mode", "passthrough",
-            "-f", "matroska", str(self._path(source + _TEMP_SUFFIX)),
+            "-f", MATROSKA, str(self._path(source + _TEMP_SUFFIX)),
         ])
+        _LOG.info("FFmpeg encoding started: source=%s encoder=%s quality=%s", source, encoder, quality)
 
     def _streams(self, info, kind):
         return [stream for stream in info["streams"] if stream["codec_type"] == kind]
@@ -223,9 +229,9 @@ class EncodingDriver:
     def publish(self, source):
         original = self._path(source)
         temporary = self._path(source + _TEMP_SUFFIX)
-        output = self._path(encoded_name(source))
+        output = self._output(source)
 
-        # Persisted READY jobs can resume publication and either unlink after a crash.
+        # A retry can finish cleanup after the output link is created.
         if not output.exists():
             output.hardlink_to(temporary)
         elif original.exists() and (not temporary.exists() or not output.samefile(temporary)):
@@ -240,22 +246,17 @@ class EncodingDriver:
         # Remove partial media but retain diagnostics until the next attempt.
         self._path(source + _TEMP_SUFFIX).unlink(missing_ok=True)
 
-    def source_exists(self, source):
-        try:
-            self._path(source).stat()
-        except FileNotFoundError:
-            return False
+    def clean_orphans(self):
+        # A published video may outlive cleanup of its encoding sidecars.
+        for suffix in (_TEMP_SUFFIX, _LOG_SUFFIX):
+            for path in self._directory.glob(f"*{suffix}"):
+                name = path.name.removesuffix(suffix)
+                if path.is_file() and not path.is_symlink() and not self._path(name).exists():
+                    path.unlink(missing_ok=True)
 
-        return True
-
-    def delete(self, source):
-        # Resolve every path before deleting; the caller must first stop this job.
-        paths = [
-            self._path(source + suffix)
-            for suffix in ("", _TEMP_SUFFIX, ".log", _LOG_SUFFIX)
-        ]
-        paths.append(self._path(encoded_name(source)))
-
+    def reject(self, source):
+        # Remove the queue entry last so failed cleanup can be retried.
+        paths = [self._path(source + suffix) for suffix in (_TEMP_SUFFIX, ".log", _LOG_SUFFIX, "")]
         for path in paths:
             path.unlink(missing_ok=True)
 

@@ -12,6 +12,7 @@ export const RecordingGroup = Object.freeze({
 });
 export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
 export const EncodingPhase = Object.freeze({
+  VERIFYING: "verifying",
   ENCODING: "encoding"
 });
 export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});

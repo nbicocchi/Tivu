@@ -11,22 +11,30 @@ from unittest.mock import Mock, call
 from tivu.webserver import make_server
 
 _HOST = "127.0.0.1"
+_SECOND_HOST = "127.0.0.2"
 _REQUEST_TIMEOUT = 5
 _JSON_TYPE = "application/json"
-_SERVER_POLL_SECONDS = 0.01
 
 
 class WebserverTests(unittest.TestCase):
     @unittest.skipUnless(socket.has_ipv6, "IPv6 unavailable")
     def test_ipv6_server(self):
-        with make_server({"host": "::1", "port": 0}, Mock()) as server:
-            self.assertEqual(server.address_family, socket.AF_INET6)
-            self.assertEqual(server.server_address[0], "::1")
+        with make_server({"hosts": ["::1"], "port": 0}, Mock()) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                url = f"http://[::1]:{server.server_port}/health"
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(url, timeout=_REQUEST_TIMEOUT) as response:
+                    self.assertEqual(json.load(response), {"ok": True})
+            finally:
+                server.shutdown()
+                worker.join(_REQUEST_TIMEOUT)
 
     def setUp(self):
         self._recorder = Mock()
-        self._server = make_server({"host": _HOST, "port": 0}, self._recorder)
-        self._thread = threading.Thread(target=self._server.serve_forever, args=(_SERVER_POLL_SECONDS,))
+        self._server = make_server({"hosts": [_HOST, _SECOND_HOST], "port": 0}, self._recorder)
+        self._thread = threading.Thread(target=self._server.serve_forever)
         self._thread.start()
         self.addCleanup(self._close)
         self._base = f"http://{_HOST}:{self._server.server_port}"
@@ -57,6 +65,26 @@ class WebserverTests(unittest.TestCase):
                 self.assertEqual(json.loads(body), {"ok": True})
 
         self.assertEqual(self._recorder.mock_calls, [])
+
+    def test_second_listener(self):
+        base = f"http://{_SECOND_HOST}:{self._server.server_port}"
+        with urllib.request.urlopen(base + "/health", timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(json.load(response), {"ok": True})
+
+        request = urllib.request.Request(
+            base + "/api/refresh", data=b"{}", headers={"Content-Type": _JSON_TYPE, "Origin": base},
+        )
+        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(json.load(response), {"ok": True})
+
+        request.add_header("Origin", self._base)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+
+        with error.exception as response:
+            self.assertEqual(response.status, HTTPStatus.FORBIDDEN)
+
+        self._recorder.refresh_sources.assert_called_once_with()
 
     def test_static_resources(self):
         for path in ("/", "/app.js", "/api.js", "/service.js", "/view.js", "/theme.js",
@@ -128,7 +156,7 @@ class WebserverTests(unittest.TestCase):
             ("/api/live", "play_live", channel, (channel,)),
             ("/api/channels/state", "set_channel_state", channel, (channel,)),
             ("/api/files/delete", "delete_file", video, (video,)),
-            ("/api/recordings/stop", "stop_recording", {"source": "video.ts"}, ({"source": "video.ts"},)),
+            ("/api/recordings/stop", "stop_recording", {"source": "video.mkv"}, ({"source": "video.mkv"},)),
             ("/api/series/7/delete", "delete_series", {}, (7,)),
             ("/api/recordings/7/cancel", "cancel", {}, (7,)),
             ("/api/recordings/clear", "clear_recordings", group, (group,)),
@@ -160,18 +188,37 @@ class WebserverTests(unittest.TestCase):
                 self.assertEqual(response.status, status)
                 self.assertEqual(json.load(response), {"error": "Unavailable"})
 
-    def test_process_files(self):
-        self._recorder.process_files.side_effect = [True, False]
-        with self._post("/api/files/process", {}) as response:
-            self.assertEqual(response.status, HTTPStatus.ACCEPTED)
-
+    def test_no_process_endpoint(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
             self._post("/api/files/process", {})
 
         with error.exception as response:
-            self.assertEqual(response.status, HTTPStatus.CONFLICT)
+            self.assertEqual(response.status, HTTPStatus.NOT_FOUND)
 
-        self._recorder.refresh_sources.assert_not_called()
+        self.assertEqual(self._recorder.mock_calls, [])
+
+    def test_openapi(self):
+        with urllib.request.urlopen(self._base + "/openapi.json", timeout=_REQUEST_TIMEOUT) as response:
+            paths = json.load(response)["paths"]
+
+        self.assertIn("get", paths["/health"])
+        self.assertIn("get", paths["/api/state"])
+        self.assertIn("post", paths["/api/recordings/{recording_id}/cancel"])
+        self.assertNotIn("/api/files/process", paths)
+        schema = paths["/api/recordings"]["post"]["requestBody"]["content"][_JSON_TYPE]["schema"]
+        self.assertEqual(schema["required"], ["name", "url", "start", "end"])
+
+        with urllib.request.urlopen(self._base + "/docs", timeout=_REQUEST_TIMEOUT) as response:
+            page = response.read()
+
+        self.assertIn(b"/openapi.json", page)
+        self.assertNotIn(b"https://", page)
+        for asset in ("swagger-ui.css", "swagger-ui-bundle.js"):
+            self.assertIn(f"/docs/{asset}".encode(), page)
+            with urllib.request.urlopen(self._base + f"/docs/{asset}", timeout=_REQUEST_TIMEOUT) as response:
+                self.assertTrue(response.read(1))
+
+        self.assertEqual(self._recorder.mock_calls, [])
 
     def test_invalid_origin(self):
         for origin in ("http://[", "https://untrusted.example"):
@@ -183,11 +230,31 @@ class WebserverTests(unittest.TestCase):
 
         self._recorder.refresh_sources.assert_not_called()
 
+    def test_invalid_payloads(self):
+        cases = (
+            (b"[]", _JSON_TYPE, HTTPStatus.BAD_REQUEST),
+            (b"{", _JSON_TYPE, HTTPStatus.BAD_REQUEST),
+            (b"{}", "text/plain", HTTPStatus.UNSUPPORTED_MEDIA_TYPE),
+            (b" " * 65_537, _JSON_TYPE, HTTPStatus.BAD_REQUEST),
+        )
+        for data, media_type, status in cases:
+            request = urllib.request.Request(
+                self._base + "/api/refresh", data=data, headers={"Content-Type": media_type},
+            )
+            with self.subTest(status=status), self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+
+            with error.exception as response:
+                self.assertEqual(response.status, status)
+                self.assertIn("error", json.load(response))
+
+        self.assertEqual(self._recorder.mock_calls, [])
+
     def test_untrusted_host(self):
         # A rebound domain must not read local data or invoke recorder actions.
         self._recorder.state.return_value = {}
 
-        for path, data in (("/api/state", None), ("/api/refresh", b"{}")):
+        for path, data in (("/api/state", None), ("/docs", None), ("/api/refresh", b"{}")):
             request = urllib.request.Request(
                 self._base + path, data=data,
                 headers={"Host": "attacker.example", "Content-Type": _JSON_TYPE},

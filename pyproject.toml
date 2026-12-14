@@ -11,7 +11,10 @@ requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "fastapi>=0.115,<1",
+    "pydantic>=2.9,<3",
     "PyJWT[crypto]>=2.10,<3",
+    "uvicorn>=0.34,<1",
 ]
 
 [project.optional-dependencies]
@@ -29,7 +32,7 @@ package-dir = {"" = "src"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-tivu = ["config.toml", "web/*.js", "web/*.html", "web/*.css", "web/*.svg"]
+tivu = ["config.toml", "web/*.js", "web/*.html", "web/*.css", "web/*.svg", "web/swagger/*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

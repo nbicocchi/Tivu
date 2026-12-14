@@ -26,6 +26,14 @@ pipx ensurepath
 pipx install .              # Or: pipx install '.[desktop]' for the tray
 ```
 
+### Source checkout
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -e .
+.venv/bin/python -m tivu --daemon
+```
+
 ### Arch Linux · AUR packaging
 
 Install `base-devel` and `git`; add `pyside6` for the tray and `mpv` for playback.
@@ -41,6 +49,17 @@ The package builds from GitHub and is not published on AUR.
 
 Run `tivu --daemon` for headless mode or `tivu` for the tray.
 Open [the dashboard](http://127.0.0.1:17863).
+
+To also listen on the LAN, add the machine's LAN address under `[server]`:
+
+```toml
+[server]
+hosts = ["127.0.0.1", "192.168.1.20"]
+port = 17863
+```
+
+Restart Tivu after changing the list. LAN clients can use the dashboard
+and API without authentication.
 
 ## Configure
 
@@ -60,10 +79,17 @@ The template enables `hevc_nvenc`, which requires NVIDIA hardware and drivers.
 For CPU encoding, use `encoder = "libx264"` under `[encoding]`. `quality` is
 CRF for CPU encoders and CQ for NVENC. Set `enabled = false` to disable encoding.
 
-Each periodic cycle (`sources.refresh_minutes`) checks finished videos and
-removes unreadable files. With encoding enabled, it encodes finished Tivu
-captures one at a time. Tivu verifies the MKV before replacing the original.
-**Stop** during encoding keeps the original.
+New recordings keep the same `.mkv` filename throughout:
+`downloading/ → to_verify/ → to_encode/ → recordings/`. Verification and
+encoding run independently, one video each. **Activity** shows progress.
+Restart clears `downloading/` and resumes the other queues.
+With encoding disabled, Tivu publishes the verified original.
+**Stop** and encoding failures discard the recording.
+
+### API
+
+Open `/docs` on the dashboard address for offline Swagger UI, or `/openapi.json`
+for the OpenAPI schema.
 
 ### Enable AI
 

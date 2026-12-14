@@ -85,6 +85,10 @@ check
             for name in ("tivu.service", "tivu-desktop.service", "tivu.desktop"):
                 (source / name).symlink_to(checkout / "packaging/aur" / name)
 
+            for dist in (checkout / "dist", source / "tivu-dist"):
+                dist.mkdir()
+                (dist / "tivu-0.0.0-py3-none-any.whl").touch()
+
             # Inspect installed files, not just the packaging recipe.
             subprocess.run(
                 ["bash", "-ec", 'source "$1"; build; package', "bash",
@@ -124,12 +128,12 @@ check
                 {path.name for path in app.glob("*.py")}, {path.name for path in source_app.glob("*.py")},
             )
             self.assertEqual(
-                {path.name for path in (app / "web").iterdir()},
-                {path.name for path in (source_app / "web").iterdir()},
+                {path.relative_to(app) for path in (app / "web").rglob("*") if path.is_file()},
+                {path.relative_to(source_app) for path in (source_app / "web").rglob("*") if path.is_file()},
             )
             self.assertTrue((app / "config.toml").is_file())
 
-            archive, = (checkout / "dist").glob("tivu-*.tar.gz")
+            archive, = (source / "tivu-dist").glob("tivu-*.tar.gz")
 
             with tarfile.open(archive) as stream:
                 names = stream.getnames()

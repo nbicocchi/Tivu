@@ -7,28 +7,30 @@ import time
 from pathlib import Path
 
 from .domain import (
-    CAPTURE_SUFFIXES,
-    COMPLETE_MARK,
+    CAPTURE_EXTENSION,
     FFMPEG_COMMAND,
-    PART_MARK,
+    MATROSKA,
+    RecordingFolder,
     Status,
-    capture_stamp,
 )
+from .pipeline_driver import PipelineDriver
 
 _STREAM_TIMEOUT_US = 15_000_000
 _STOP_TIMEOUT = 10
 _MIN_DURATION = 1
 _SLUG_LENGTH = 100
-_MUXERS = {"ts": "mpegts", "mkv": "matroska"}
 _CLEAN_EXIT = 0
 _ERROR_TAIL_BYTES = 4096
+_LOG_SUFFIX = ".log"
 _LOG = logging.getLogger(__name__)
 
 
 class Capture:
-    def __init__(self, process, output):
+    def __init__(self, process, output, queue, recording):
         self._process = process
         self._output = output
+        self._queue = queue
+        self._recording = recording
         self._reason = None
         self._stop_time = None
         self._result = None
@@ -81,21 +83,19 @@ class Capture:
         if self._output.stat().st_size == 0:
             raise ValueError("FFmpeg produced no recording data")
 
-        completed = self._output.with_stem(
-            self._output.stem.removesuffix(PART_MARK) + COMPLETE_MARK,
-        )
-        self._output.replace(completed)
+        name = self._output.name
+        self._queue.accept(name, self._recording)
 
         # Diagnostics are auxiliary; a failed move cannot undo publication.
-        log = self._output.with_suffix(self._output.suffix + ".log")
+        log = self._output.with_suffix(self._output.suffix + _LOG_SUFFIX)
         try:
-            log.replace(completed.with_suffix(completed.suffix + ".log"))
+            log.replace(self._queue.path(RecordingFolder.TO_VERIFY, log.name))
         except OSError:
             _LOG.warning("Could not move capture log: %s", log.name)
 
     def _log_failure(self, code):
         # Preserve the last diagnostic before the scheduler removes the attempt.
-        path = self._output.with_suffix(self._output.suffix + ".log")
+        path = self._output.with_suffix(self._output.suffix + _LOG_SUFFIX)
         try:
             with path.open("rb") as log:
                 log.seek(max(0, path.stat().st_size - _ERROR_TAIL_BYTES))
@@ -110,10 +110,9 @@ class Capture:
 
 
 class CaptureDriver:
-    def __init__(self, settings, directory):
-        self._settings = settings
+    def __init__(self, directory):
         self._directory = Path(directory)
-        self._directory.mkdir(parents=True, exist_ok=True)
+        self._queue = PipelineDriver(directory)
 
     @property
     def directory(self):
@@ -124,26 +123,20 @@ class CaptureDriver:
         # Leave room for timestamp, state and sidecars on byte-limited filesystems.
         slug = slug.encode()[:_SLUG_LENGTH].decode(errors="ignore")
         slug = slug.strip("._") or "recording"
-        return f"{slug}_{time.time_ns()}{PART_MARK}.{self._settings['container']}"
+        return f"{slug}_{time.time_ns()}{CAPTURE_EXTENSION}"
 
     def discard_parts(self):
-        # Remove unfinished captures left by a previous process.
-        for path in self._directory.iterdir():
-            if (
-                path.suffix in CAPTURE_SUFFIXES and not path.is_symlink() and path.is_file()
-                and capture_stamp(path.stem, PART_MARK) is not None
-            ):
-                self.discard(path.name)
+        self._queue.reset_downloads()
 
     def start(self, recording, filename):
-        output = self._directory / filename
-        log_file = output.with_suffix(output.suffix + ".log")
+        output = self._queue.path(RecordingFolder.DOWNLOADING, filename)
+        log_file = output.with_suffix(output.suffix + _LOG_SUFFIX)
         duration = max(_MIN_DURATION, recording["end"] - time.time())
         command = [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
             "-rw_timeout", str(_STREAM_TIMEOUT_US), "-i", recording["url"],
             "-t", str(duration), "-map", "0:v?", "-map", "0:a?",
-            "-c", "copy", "-f", _MUXERS[self._settings["container"]], str(output),
+            "-c", "copy", "-f", MATROSKA, str(output),
         ]
 
         # Preserve partial output and a separate log for every attempt.
@@ -152,17 +145,7 @@ class CaptureDriver:
                 command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
             )
 
-        return Capture(process, output)
+        return Capture(process, output, self._queue, recording)
 
     def discard(self, filename):
-        # Remove failed attempts and their logs without following external links.
-        path = self._directory / filename
-
-        if Path(filename).name != filename or path.is_symlink() or path.resolve().parent != self._directory.resolve():
-            raise PermissionError("Recording is outside the configured folder")
-
-        path.unlink(missing_ok=True)
-        log = path.with_suffix(path.suffix + ".log")
-
-        if not log.is_symlink():
-            log.unlink(missing_ok=True)
+        self._queue.discard_download(filename)
