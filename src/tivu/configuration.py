@@ -11,9 +11,10 @@ from .domain import (
     DEFAULT_ENCODING,
     DEFAULT_MAX_GB,
     DEFAULT_SERVER_HOST,
+    ENCODING_INPUT,
+    ENCODING_OUTPUT,
     HTTP_SCHEMES,
     LOCALHOST,
-    VIDEO_QUALITY_LIMITS,
     LlmDriverType,
 )
 
@@ -32,7 +33,7 @@ _SECTION_KEYS = {
         "start_padding_seconds", "end_padding_seconds",
     },
     "playback": {"command"},
-    "encoding": {"enabled", "encoder", "quality"},
+    "encoding": {"enabled", "command"},
     "time": {"timezone"},
     "llm": {"max_results", "max_programmes", "timeout_seconds", "endpoints"},
 }
@@ -75,21 +76,21 @@ def _load_encoding(config):
     settings = config.setdefault("encoding", {})
 
     for key, default in DEFAULT_ENCODING.items():
-        settings.setdefault(key, default)
+        settings.setdefault(key, default.copy() if isinstance(default, list) else default)
 
     if type(settings["enabled"]) is not bool:
         raise ValueError("encoding.enabled must be a boolean")
 
-    encoder = settings["encoder"]
+    command = settings["command"]
+    if not isinstance(command, list) or not command or any(
+        not isinstance(part, str) or not part.strip() or "\0" in part for part in command
+    ):
+        raise ValueError("encoding.command must be a non-empty array of strings")
 
-    if not isinstance(encoder, str) or encoder not in VIDEO_QUALITY_LIMITS:
-        raise ValueError("encoding.encoder must be one of: " + ", ".join(VIDEO_QUALITY_LIMITS))
-
-    quality = settings["quality"]
-    maximum = VIDEO_QUALITY_LIMITS[encoder]
-
-    if type(quality) is not int or not 0 <= quality <= maximum:
-        raise ValueError(f"encoding.quality must be an integer from 0 to {maximum}")
+    # Standalone placeholders keep paths intact, even when filenames contain braces.
+    for placeholder in (ENCODING_INPUT, ENCODING_OUTPUT):
+        if placeholder not in command[1:] or placeholder in command[0]:
+            raise ValueError(f"encoding.command requires {placeholder} as a separate argument")
 
 
 def _load_llm(config):

@@ -14,26 +14,40 @@ from .domain import (
     Status,
 )
 from .pipeline_driver import PipelineDriver
+from .probe_driver import MediaProbe
 
 _STREAM_TIMEOUT_US = 15_000_000
 _STOP_TIMEOUT = 10
 _MIN_DURATION = 1
 _SLUG_LENGTH = 100
 _CLEAN_EXIT = 0
+_FAILED_EXIT = 1
 _ERROR_TAIL_BYTES = 4096
 _LOG_SUFFIX = ".log"
 _LOG = logging.getLogger(__name__)
 
 
+def _video_rank(stream):
+    # HLS variants may expose bitrate as a tag rather than a stream field.
+    tags = {key.lower(): value for key, value in stream.get("tags", {}).items()}
+    try:
+        bitrate = int(tags.get("variant_bitrate") or stream.get("bit_rate") or 0)
+    except (TypeError, ValueError):
+        bitrate = 0
+
+    return stream["width"] * stream["height"], bitrate
+
+
 class Capture:
-    def __init__(self, process, output, queue, recording):
-        self._process = process
+    def __init__(self, output, queue, recording):
+        self._process = None
         self._output = output
         self._queue = queue
         self._recording = recording
         self._reason = None
         self._stop_time = None
         self._result = None
+        self._probe = MediaProbe(recording["url"])
 
     @property
     def reason(self):
@@ -49,6 +63,15 @@ class Capture:
         self._reason = reason
         self._stop_time = time.monotonic()
 
+        if self._probe is not None:
+            self._probe.stop()
+            self._probe = None
+            self._result = _FAILED_EXIT if reason == Status.COMPLETED else _CLEAN_EXIT
+            return
+
+        if self._process is None:
+            return
+
         try:
             self._process.stdin.write(b"q\n")
             self._process.stdin.flush()
@@ -58,6 +81,9 @@ class Capture:
     def poll(self):
         if self._result is not None:
             return self._result
+
+        if self._probe is not None:
+            return self._prepare()
 
         if self._stop_time and time.monotonic() - self._stop_time > _STOP_TIMEOUT:
             self._process.kill()
@@ -77,6 +103,50 @@ class Capture:
 
         self._result = code
         return self._result
+
+    def _prepare(self):
+        # Probe asynchronously so one slow stream cannot delay other captures.
+        try:
+            info = self._probe.poll()
+            if info is None:
+                return None
+
+            videos = [
+                stream for stream in info["streams"]
+                if stream.get("codec_type") == "video"
+                and stream.get("width", 0) > 0 and stream.get("height", 0) > 0
+                and not stream.get("disposition", {}).get("attached_pic")
+            ]
+            if not videos:
+                raise ValueError("Stream contains no readable video")
+
+            video = max(videos, key=_video_rank)
+            self._start(video["index"])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+            _LOG.error("Capture preparation failed for %s: %s", self._output.name, error)
+            self._result = _FAILED_EXIT
+        finally:
+            if self._result is not None or self._process is not None:
+                self._probe.stop()
+                self._probe = None
+
+        return self._result
+
+    def _start(self, index):
+        duration = max(_MIN_DURATION, self._recording["end"] - time.time())
+        command = [
+            FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
+            "-rw_timeout", str(_STREAM_TIMEOUT_US), "-i", self._recording["url"],
+            "-t", str(duration), "-map", f"0:{index}", "-map", "0:a?",
+            "-c", "copy", "-f", MATROSKA, str(self._output),
+        ]
+
+        # Preserve partial output and a separate log for every attempt.
+        log_file = self._output.with_suffix(self._output.suffix + _LOG_SUFFIX)
+        with log_file.open("ab") as log:
+            self._process = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
+            )
 
     def complete(self):
         # Expose the finished capture only after FFmpeg closes the file.
@@ -130,22 +200,7 @@ class CaptureDriver:
 
     def start(self, recording, filename):
         output = self._queue.path(RecordingFolder.DOWNLOADING, filename)
-        log_file = output.with_suffix(output.suffix + _LOG_SUFFIX)
-        duration = max(_MIN_DURATION, recording["end"] - time.time())
-        command = [
-            FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
-            "-rw_timeout", str(_STREAM_TIMEOUT_US), "-i", recording["url"],
-            "-t", str(duration), "-map", "0:v?", "-map", "0:a?",
-            "-c", "copy", "-f", MATROSKA, str(output),
-        ]
-
-        # Preserve partial output and a separate log for every attempt.
-        with log_file.open("ab") as log:
-            process = subprocess.Popen(
-                command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
-            )
-
-        return Capture(process, output, self._queue, recording)
+        return Capture(output, self._queue, recording)
 
     def discard(self, filename):
         self._queue.discard_download(filename)

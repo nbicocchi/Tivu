@@ -8,7 +8,7 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from tivu.configuration import load_config
-from tivu.domain import RecordingFolder
+from tivu.domain import DEFAULT_ENCODING, RecordingFolder
 from tivu.encoding_driver import EncodingDriver
 from tivu.recorder import Recorder
 
@@ -24,7 +24,7 @@ class PipelineTests(unittest.TestCase):
         for key in ("database", "cache_directory", "recordings_directory"):
             self._config["storage"][key] = str(root / key)
 
-        self._config["encoding"].update(enabled=True, encoder="libx264")
+        self._config["encoding"].update(enabled=True, command=DEFAULT_ENCODING["command"].copy())
         self._recorder = Recorder(self._config)
         self._directory = Path(self._config["storage"]["recordings_directory"])
         self._queued = self._directory / RecordingFolder.TO_ENCODE.value / _NAME
@@ -72,21 +72,29 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self._published.read_bytes(), b"encoded")
         self.assertEqual(list(self._queued.parent.iterdir()), [])
 
-    def test_failed_encode_discards(self):
+    def test_failure_keeps_input(self):
         self._queued.write_bytes(b"original")
-        self._queued.with_suffix(".mkv.encoding").write_bytes(b"partial")
-
+        temporary = self._queued.with_suffix(".mkv.encoding")
+        temporary.write_bytes(b"partial")
+        log = self._queued.with_suffix(".mkv.encoding.log")
+        log.write_text("diagnostic")
         with (
             patch.object(EncodingDriver, "start") as start,
             patch.object(EncodingDriver, "poll", side_effect=RuntimeError("Encoder failed")),
             self.assertLogs("tivu.pipeline", level="ERROR"),
-            self._encoder(),
         ):
-            self._wait_removed()
+            self._recorder._pipeline._encode(_NAME)
 
-        self.assertEqual(list(self._queued.parent.iterdir()), [])
+        self.assertEqual(self._queued.read_bytes(), b"original")
+        self.assertEqual(log.read_text(), "diagnostic")
+        self.assertFalse(temporary.exists())
         self.assertFalse(self._published.exists())
         start.assert_called_once()
+
+        # A failed recipe is retried only after restart.
+        with patch.object(EncodingDriver, "start") as start:
+            self._recorder._pipeline._encode(_NAME)
+        start.assert_not_called()
 
     def test_stop_discards_encode(self):
         self._queued.write_bytes(b"original")

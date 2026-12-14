@@ -21,15 +21,21 @@ class EncodingPhase(str, Enum):
 PERCENT_MAX = 100
 
 
-VIDEO_QUALITY_LIMITS = {
-    "libx264": 51, "libx265": 51, "libsvtav1": 63,
-    "h264_nvenc": 51, "hevc_nvenc": 51, "av1_nvenc": 51,
-}
-DEFAULT_ENCODING = {"enabled": False, "encoder": "libx264", "quality": 26}
 FFMPEG_COMMAND = "ffmpeg"
 FFPROBE_COMMAND = "ffprobe"
 CAPTURE_EXTENSION = ".mkv"
 MATROSKA = "matroska"
+ENCODING_INPUT = "{input}"
+ENCODING_OUTPUT = "{output}"
+DEFAULT_ENCODING = {
+    "enabled": False,
+    "command": [
+        FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+        "-i", ENCODING_INPUT, "-map", "0:v", "-map", "0:a?",
+        "-c:v", "libx264", "-crf", "26", "-c:a", "copy", "-fps_mode", "passthrough",
+        "-f", MATROSKA, ENCODING_OUTPUT,
+    ],
+}
 
 
 class RecordingFolder(str, Enum):

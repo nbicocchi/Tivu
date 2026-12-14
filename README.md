@@ -75,16 +75,38 @@ successful update within `sources.refresh_minutes`.
 
 ### Encode recordings
 
-The template enables `hevc_nvenc`, which requires NVIDIA hardware and drivers.
-For CPU encoding, use `encoder = "libx264"` under `[encoding]`. `quality` is
-CRF for CPU encoders and CQ for NVENC. Set `enabled = false` to disable encoding.
+`[encoding]` accepts only `enabled` and `command`, an argument array without
+a shell. `{input}` and `{output}` must be separate arguments; Tivu replaces
+them with absolute paths. Tivu supports FFmpeg; other commands are user-managed.
+FFmpeg progress flags are added automatically.
+
+The template uses `hevc_nvenc`, requiring NVIDIA hardware and drivers.
+For CPU encoding:
+
+```toml
+[encoding]
+enabled = true
+command = [
+  "ffmpeg", "-nostdin", "-n", "-i", "{input}",
+  "-map", "0:v", "-map", "0:a?",
+  "-c:v", "libx264", "-crf", "26", "-c:a", "copy",
+  "-f", "matroska", "{output}",
+]
+```
+
+Keep `-f matroska`: output retains its `.mkv` filename, but the temporary
+path has no media extension. Filters, codecs and stream selection are yours;
+output verification requires readable video, not unchanged properties.
+Replace the removed `encoder` and `quality` settings with `command`.
+Set `enabled = false` to publish without encoding.
 
 New recordings keep the same `.mkv` filename throughout:
 `downloading/ → to_verify/ → to_encode/ → recordings/`. Verification and
 encoding run independently, one video each. **Activity** shows progress.
 Restart clears `downloading/` and resumes the other queues.
 With encoding disabled, Tivu publishes the verified original.
-**Stop** and encoding failures discard the recording.
+**Stop** discards the recording. Encoding failures retain the original and
+diagnostics in `to_encode/`; correct the command and restart to retry.
 
 ### API
 

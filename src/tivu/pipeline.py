@@ -22,6 +22,7 @@ class Pipeline:
         self._encoding = None
         self._cancelled = None
         self._rejected = set()
+        self._failed = set()
 
     def activity(self):
         rows = []
@@ -110,9 +111,11 @@ class Pipeline:
                 self._publish_original(name)
                 return
 
+            if name in self._failed:
+                return
+
             self._encoding = {
                 **self._files.details(name), "source": name, "output": name, "can_stop": True,
-                "encoder": self._settings["encoder"], "quality": self._settings["quality"],
             }
 
         try:
@@ -122,7 +125,9 @@ class Pipeline:
                 _LOG.exception("Encoding failed for %s", name)
                 self._encoder.stop()
                 with self._lock:
-                    self._reject(name)
+                    # Preserve input and diagnostics; retry a failed recipe after restart.
+                    self._failed.add(name)
+                    self._encoder.discard(name)
                 return
 
             with self._lock:

@@ -17,16 +17,114 @@ class CaptureDriverTests(unittest.TestCase):
         self._process = Mock()
         self._process.poll.return_value = 0
         self._part = self._directory / "downloading" / self._driver.filename({"name": "Video"})
+        self._probe = self.enterContext(
+            patch("tivu.capture_driver.MediaProbe"),
+        ).return_value
+        self._probe.poll.return_value = {"streams": [
+            {"index": 0, "codec_type": "video", "width": 1024, "height": 576},
+        ]}
 
     def _capture(self):
         with patch("tivu.capture_driver.subprocess.Popen", return_value=self._process) as launch:
             capture = self._driver.start(
                 {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
             )
+            self.assertIsNone(capture.poll())
 
         self.assertIn("-t", launch.call_args.args[0])
         self.assertEqual(launch.call_args.args[0][-1], str(self._part))
+        self._command = launch.call_args.args[0]
         return capture
+
+    def test_highest_resolution(self):
+        self._probe.poll.return_value = {"streams": [
+            {"index": 0, "codec_type": "video", "width": 1024, "height": 576},
+            {"index": 1, "codec_type": "video", "width": 512, "height": 288},
+            {"index": 2, "codec_type": "video", "width": 768, "height": 432},
+            {"index": 3, "codec_type": "video", "width": 1280, "height": 720},
+            {"index": 4, "codec_type": "video", "width": 1920, "height": 1080},
+            {"index": 5, "codec_type": "audio"},
+            {"index": 6, "codec_type": "video", "width": 3840, "height": 2160},
+        ]}
+        self._capture()
+        maps = [self._command[i + 1] for i, arg in enumerate(self._command) if arg == "-map"]
+        self.assertEqual(maps, ["0:6", "0:a?"])
+        self.assertEqual(self._command[self._command.index("-c") + 1], "copy")
+
+    def test_bitrate_breaks_tie(self):
+        video = {"codec_type": "video", "width": 1280, "height": 720}
+        self._probe.poll.return_value = {"streams": [
+            {**video, "index": 0, "bit_rate": "2000000"},
+            {**video, "index": 2, "tags": {"variant_bitrate": "4000000"}},
+            {**video, "index": 3},
+        ]}
+        self._capture()
+        self.assertEqual(self._command[self._command.index("-map") + 1], "0:2")
+
+    def test_probe_does_not_block(self):
+        self._probe.poll.return_value = None
+        with patch("tivu.capture_driver.subprocess.Popen") as launch:
+            capture = self._driver.start(
+                {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
+            )
+            self.assertIsNone(capture.poll())
+            launch.assert_not_called()
+            capture.stop(Status.CANCELLED)
+            self.assertEqual(capture.poll(), 0)
+            self._probe.stop.assert_called()
+            launch.assert_not_called()
+
+    def test_probe_failure(self):
+        self._probe.poll.side_effect = RuntimeError("FFprobe timed out")
+        with patch("tivu.capture_driver.subprocess.Popen") as launch:
+            capture = self._driver.start(
+                {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
+            )
+            with self.assertLogs("tivu.capture_driver", level="ERROR"):
+                self.assertEqual(capture.poll(), 1)
+            self.assertEqual(capture.poll(), 1)
+            self._probe.stop.assert_called_once()
+            launch.assert_not_called()
+
+    def test_probe_deadline(self):
+        self._probe.poll.return_value = None
+        with patch("tivu.capture_driver.subprocess.Popen") as launch:
+            capture = self._driver.start(
+                {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
+            )
+            capture.stop(Status.COMPLETED)
+            self.assertEqual(capture.poll(), 1)
+            self._probe.stop.assert_called_once()
+            launch.assert_not_called()
+
+    def test_capture_launch_failure(self):
+        with patch("tivu.capture_driver.subprocess.Popen", side_effect=OSError("Cannot start")):
+            capture = self._driver.start(
+                {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
+            )
+            with self.assertLogs("tivu.capture_driver", level="ERROR"):
+                self.assertEqual(capture.poll(), 1)
+            self._probe.stop.assert_called_once()
+
+    def test_ignore_unreadable_video(self):
+        self._probe.poll.return_value["streams"].extend([
+            {"index": 1, "codec_type": "video"},
+            {"index": 2, "codec_type": "video", "width": 0, "height": 720},
+            {"index": 3, "codec_type": "video", "width": 3840, "height": 2160,
+             "disposition": {"attached_pic": 1}},
+        ])
+        self._capture()
+        self.assertEqual(self._command[self._command.index("-map") + 1], "0:0")
+
+    def test_missing_video_fails(self):
+        self._probe.poll.return_value = {"streams": [{"codec_type": "audio", "index": 0}]}
+        with patch("tivu.capture_driver.subprocess.Popen") as launch:
+            capture = self._driver.start(
+                {"url": "https://example.com", "end": time.time() + 60}, self._part.name,
+            )
+            with self.assertLogs("tivu.capture_driver", level="ERROR"):
+                self.assertEqual(capture.poll(), 1)
+            launch.assert_not_called()
 
     def test_complete_handoff(self):
         capture = self._capture()

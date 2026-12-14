@@ -1,4 +1,3 @@
-import copy
 import os
 import signal
 import tempfile
@@ -9,7 +8,11 @@ from unittest.mock import Mock, patch
 from tivu.encoding_driver import EncodingDriver
 
 _SOURCE = "video.mkv"
-_JOB = {"source": _SOURCE, "encoder": "libx264", "quality": 26}
+_JOB = {
+    "source": _SOURCE,
+    "command": ["ffmpeg", "-i", "{input}", "-vf", "scale=32:32", "-an",
+                "-c:v", "libx264", "-f", "matroska", "{output}"],
+}
 
 
 class EncodingDriverTests(unittest.TestCase):
@@ -32,44 +35,56 @@ class EncodingDriverTests(unittest.TestCase):
             "format": {"duration": "60"},
         }
 
-    def test_quality_commands(self):
-        for encoder, option in (("libx264", "-crf"), ("hevc_nvenc", "-cq")):
-            with (
-                self.subTest(encoder=encoder),
-                patch("tivu.encoding_driver.MediaProbe", return_value=Mock(poll=Mock(return_value=self._info))),
-                patch.object(self._driver, "_spawn") as spawn,
-            ):
-                job = {**_JOB, "encoder": encoder}
-                self._driver.start(job)
-                self._driver.poll(job)
-                command = spawn.call_args.args[1]
+    def test_custom_command(self):
+        source = "video {output}; film.mkv"
+        job = {**_JOB, "source": source}
+        with (
+            patch("tivu.encoding_driver.MediaProbe", return_value=Mock(poll=Mock(return_value=self._info))),
+            patch.object(self._driver, "_spawn") as spawn,
+        ):
+            self._driver.start(job)
+            self._driver.poll(job)
 
-            self.assertEqual(command[command.index(option) + 1], str(job["quality"]))
-            self.assertEqual(command[command.index("-c:a") + 1], "copy")
-            self.assertEqual(command[command.index("-fps_mode") + 1], "passthrough")
+        self.assertEqual(spawn.call_args.args, (source, [
+            "ffmpeg", "-i", str(self._queue / source), "-vf", "scale=32:32", "-an",
+            "-c:v", "libx264", "-f", "matroska", str(self._queue / (source + ".encoding")),
+        ]))
+        self.assertEqual(_JOB["command"][2], "{input}")
 
-    def test_reject_interlaced(self):
+    def test_interlaced_input(self):
         self._info["streams"][0]["field_order"] = "tt"
         with (
             patch("tivu.encoding_driver.MediaProbe", return_value=Mock(poll=Mock(return_value=self._info))),
             patch.object(self._driver, "_spawn") as spawn,
-            self.assertRaisesRegex(ValueError, "Interlaced"),
         ):
             self._driver.start(_JOB)
             self._driver.poll(_JOB)
 
-        spawn.assert_not_called()
+        spawn.assert_called_once()
 
-    def test_verify_properties(self):
+    def test_changed_output(self):
         self._driver._source_info = self._info
-        for key, value in (("width", 128), ("height", 128), ("avg_frame_rate", "30/1")):
-            changed = copy.deepcopy(self._info)
-            changed["streams"][0][key] = value
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                self._driver._check_metadata(changed)
+        changed = {"streams": [
+            {"codec_type": "video", "width": 32, "height": 32, "avg_frame_rate": "30/1"},
+            {"codec_type": "audio", "codec_name": "opus", "sample_rate": "48000", "channels": 1},
+        ]}
+        self._driver._probe = Mock(poll=Mock(return_value=changed))
+        self.assertTrue(self._driver.poll(_JOB))
 
-        with self.assertRaisesRegex(ValueError, "stream count"):
-            self._driver._check_metadata({"streams": self._info["streams"][:1]})
+    def test_video_only_output(self):
+        self._driver._source_info = self._info
+        self._driver._probe = Mock(poll=Mock(return_value={
+            "streams": self._info["streams"][:1],
+        }))
+        self.assertTrue(self._driver.poll(_JOB))
+
+    def test_unreadable_output(self):
+        self._driver._source_info = self._info
+        self._driver._probe = Mock(poll=Mock(return_value={"streams": []}))
+        with self.assertRaisesRegex(ValueError, "readable video"):
+            self._driver.poll(_JOB)
+
+        self.assertFalse(self._output.exists())
 
     def test_verify_uses_metadata(self):
         self._driver._source_info = self._info
@@ -141,3 +156,26 @@ class EncodingDriverTests(unittest.TestCase):
         os.write(writer, b"00000\nprogress=continue\n")
         self._driver.poll(_JOB)
         self.assertEqual(self._driver.progress()["progress"], 25)
+
+    def test_progress_command(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, writer)
+        pipe = self.enterContext(os.fdopen(reader, "rb"))
+        with patch("tivu.encoding_driver.subprocess.Popen", return_value=Mock(stdout=pipe)) as launch:
+            self._driver._spawn(_SOURCE, ["/usr/bin/ffmpeg", "-i", str(self._source), str(self._temp)])
+
+        self.assertEqual(launch.call_args.args[0], [
+            "/usr/bin/ffmpeg", "-progress", "pipe:1", "-nostats",
+            "-i", str(self._source), str(self._temp),
+        ])
+        self.assertNotIn("shell", launch.call_args.kwargs)
+
+    def test_other_command(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, writer)
+        pipe = self.enterContext(os.fdopen(reader, "rb"))
+        command = ["custom", str(self._source), str(self._temp)]
+        with patch("tivu.encoding_driver.subprocess.Popen", return_value=Mock(stdout=pipe)) as launch:
+            self._driver._spawn(_SOURCE, command)
+
+        self.assertEqual(launch.call_args.args[0], command)

@@ -25,11 +25,15 @@ end_padding_seconds = 60
 
 [encoding]
 enabled = true
-# List available video encoders: ffmpeg -hide_banner -encoders | grep '^ V'
-# Suggested: libx264, libx265, h264_nvenc, hevc_nvenc.
-encoder = "hevc_nvenc"
-# Maps to CRF for software encoders, CQ for NVENC.
-quality = 26
+# Arguments, not a shell command. Keep both placeholders as separate arguments.
+# Output stays Matroska (.mkv); Tivu manages its temporary path and progress.
+command = [
+  "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+  "-i", "{input}", "-map", "0:v", "-map", "0:a?",
+  "-c:v", "hevc_nvenc", "-rc", "vbr", "-cq", "26", "-b:v", "0",
+  "-c:a", "copy", "-fps_mode", "passthrough",
+  "-f", "matroska", "{output}",
+]
 
 [playback]
 command = ["mpv"]

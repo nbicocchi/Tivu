@@ -771,7 +771,13 @@ class RecorderTests(unittest.TestCase):
         ]
         thread = threading.Thread(target=self._recorder.scheduler_loop)
 
-        with patch("tivu.capture_driver.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()):
+        with (
+            patch("tivu.capture_driver.subprocess.Popen", side_effect=lambda *args, **kwargs: _FakeProcess()),
+            patch("tivu.capture_driver.MediaProbe") as probe,
+        ):
+            probe.return_value.poll.return_value = {"streams": [
+                {"index": 0, "codec_type": "video", "width": 1280, "height": 720},
+            ]}
             thread.start()
 
             try:

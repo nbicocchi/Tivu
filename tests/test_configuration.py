@@ -156,7 +156,8 @@ class ConfigValueTests(unittest.TestCase):
         config = load_config(self._path)
 
         self.assertTrue(config["encoding"]["enabled"])
-        self.assertEqual(config["encoding"]["encoder"], "hevc_nvenc")
+        self.assertIn("hevc_nvenc", config["encoding"]["command"])
+        self.assertEqual(set(config["encoding"]), {"enabled", "command"})
 
 
     def test_zero_and_fractional(self):
@@ -178,36 +179,46 @@ class EncodingConfigTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self._path = Path(temporary.name) / "config.toml"
         text = (_ROOT / "config.toml").read_text()
-        before, after = text.split("[encoding]", 1)
-        self._base = before + "[" + after.split("[", 1)[1]
+        before, after = text.split("\n[encoding]\n", 1)
+        self._base = before + "\n[" + after.split("\n[", 1)[1]
 
     def _load(self, section=""):
         self._path.write_text(self._base + section)
         return load_config(self._path)["encoding"]
 
     def test_missing_uses_defaults(self):
-        self.assertEqual(self._load(), {
-            "enabled": False, "encoder": "libx264", "quality": 26,
-        })
+        settings = self._load()
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(set(settings), {"enabled", "command"})
+        self.assertEqual(settings["command"][0], "ffmpeg")
+        self.assertIn("{input}", settings["command"])
+        self.assertIn("{output}", settings["command"])
 
-    def test_configured_nvenc(self):
+    def test_configured_command(self):
         self.assertEqual(self._load(
-            '[encoding]\nenabled = true\nencoder = "hevc_nvenc"\nquality = 26\n',
-        ), {"enabled": True, "encoder": "hevc_nvenc", "quality": 26})
+            '[encoding]\nenabled = true\ncommand = ["custom", "{input}", "{output}"]\n',
+        ), {"enabled": True, "command": ["custom", "{input}", "{output}"]})
 
     def test_invalid_settings(self):
         for setting in (
-            'enabled = "true"', "quality = true", "quality = -1", "quality = 52",
-            "quality = 26.5", 'encoder = "unknown"', "encoder = []",
+            'enabled = "true"', 'command = "ffmpeg -i {input} {output}"',
+            "command = []", 'command = [""]', 'command = ["ffmpeg", 1]',
+            'command = ["ffmpeg", "{input}"]', 'command = ["ffmpeg", "{output}"]',
+            'command = ["{input}", "{output}"]',
+            'command = ["ffmpeg", "{input}", "{output}", "\\u0000"]',
         ):
             with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "encoding"):
                 self._load("[encoding]\n" + setting)
 
-    def test_encoder_quality_limits(self):
-        for encoder, quality in (("libsvtav1", 63), ("hevc_nvenc", 0), ("libx265", 51)):
-            with self.subTest(encoder=encoder):
-                settings = self._load(f'[encoding]\nencoder = "{encoder}"\nquality = {quality}')
-                self.assertEqual(settings["quality"], quality)
+    def test_reject_legacy_settings(self):
+        for setting in ('encoder = "libx264"', "quality = 26"):
+            with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "Unknown encoding"):
+                self._load("[encoding]\n" + setting)
+
+    def test_independent_defaults(self):
+        first = self._load()
+        first["command"].append("changed")
+        self.assertNotIn("changed", self._load()["command"])
 
 
 class LlmConfigTests(unittest.TestCase):

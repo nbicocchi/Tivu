@@ -1,6 +1,7 @@
 """Local integration test: two actual FFmpeg recordings, without external streams."""
 
 import functools
+import json
 import shlex
 import shutil
 import subprocess
@@ -56,7 +57,11 @@ class FFmpegTests(unittest.TestCase):
         for key in ("database", "recordings_directory", "cache_directory"):
             config["storage"][key] = str(root / key)
 
-        config["encoding"].update(enabled=True, encoder="libx264")
+        config["encoding"].update(enabled=True, command=[
+            "ffmpeg", "-nostdin", "-n", "-i", "{input}",
+            "-vf", "scale=32:32,fps=15", "-c:v", "libx264", "-c:a", "aac",
+            "-f", "matroska", "{output}",
+        ])
         recorder = Recorder(config)
         now = time.time()
         recorder.schedule({"name": "Buffered", "url": url, "start": now, "end": now + _FIXTURE_SECONDS})
@@ -80,10 +85,14 @@ class FFmpegTests(unittest.TestCase):
         row, = files
         self.assertRegex(row["name"], r"^Buffered_\d+\.mkv$")
         result = subprocess.run([
-            shutil.which("ffprobe"), "-v", "error", "-show_entries", "stream=codec_name",
-            "-of", "csv=p=0", str(directory / row["name"]),
+            shutil.which("ffprobe"), "-v", "error", "-show_streams",
+            "-of", "json", str(directory / row["name"]),
         ], check=True, capture_output=True, timeout=_PROBE_TIMEOUT_SECONDS)
-        self.assertEqual(result.stdout.splitlines(), [b"h264", b"mp2"])
+        video, audio = json.loads(result.stdout)["streams"]
+        self.assertEqual(video["codec_name"], "h264")
+        self.assertEqual((video["width"], video["height"]), (32, 32))
+        self.assertEqual(video["avg_frame_rate"], "15/1")
+        self.assertEqual(audio["codec_name"], "aac")
 
         for stage in ("downloading", "to_verify", "to_encode"):
             self.assertEqual(list((directory / stage).iterdir()), [])

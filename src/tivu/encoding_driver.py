@@ -2,14 +2,14 @@
 
 import logging
 import subprocess
-from fractions import Fraction
 from os import SEEK_END, read, set_blocking
 from pathlib import Path
 from signal import Signals
 
 from .domain import (
+    ENCODING_INPUT,
+    ENCODING_OUTPUT,
     FFMPEG_COMMAND,
-    MATROSKA,
     PERCENT_MAX,
     EncodingPhase,
 )
@@ -19,7 +19,6 @@ _CLEAN_EXIT = 0
 _STOP_TIMEOUT = 5
 _TEMP_SUFFIX = ".encoding"
 _LOG_SUFFIX = ".encoding.log"
-_PROGRESSIVE_FIELDS = {"progressive", "unknown"}
 _ERROR_TAIL_BYTES = 4096
 _PROGRESS_READ_BYTES = 65_536
 _MICROSECONDS_PER_SECOND = 1_000_000
@@ -64,9 +63,13 @@ class EncodingDriver:
         self._elapsed = 0
         self._buffer = b""
 
+        # FFmpeg progress is managed here, not in the user's encoding recipe.
+        if Path(command[0]).name == FFMPEG_COMMAND:
+            command = [*command[:1], "-progress", _PROGRESS_TARGET, "-nostats", *command[1:]]
+
         with self._path(source + _LOG_SUFFIX).open("ab") as log:
             self._process = subprocess.Popen(
-                [*command[:1], "-progress", _PROGRESS_TARGET, "-nostats", *command[1:]],
+                command,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
             )
 
@@ -132,59 +135,12 @@ class EncodingDriver:
 
     def _encode(self, job):
         source = job["source"]
-        path = self._path(source)
-        videos = self._streams(self._source_info, "video")
-
-        if not videos:
-            raise ValueError("Recording contains no video")
-
-        # Refuse unsupported interlacing rather than silently changing scan type.
-        if any(video.get("field_order", "unknown") not in _PROGRESSIVE_FIELDS for video in videos):
-            raise ValueError("Interlaced encoding is not supported")
-
-        encoder = job["encoder"]
-        quality = str(job["quality"])
-        options = ["-crf", quality]
-
-        if encoder.endswith("_nvenc"):
-            options = ["-rc", "vbr", "-cq", quality, "-b:v", "0"]
-
-        self._spawn(source, [
-            FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
-            "-i", str(path), "-map", "0:v", "-map", "0:a?",
-            "-c:v", encoder, *options, "-c:a", "copy", "-fps_mode", "passthrough",
-            "-f", MATROSKA, str(self._path(source + _TEMP_SUFFIX)),
-        ])
-        _LOG.info("FFmpeg encoding started: source=%s encoder=%s quality=%s", source, encoder, quality)
-
-    def _streams(self, info, kind):
-        return [stream for stream in info["streams"] if stream["codec_type"] == kind]
-
-    def _check_metadata(self, output):
-        check_video(output)
-        original = self._source_info
-
-        for kind in ("video", "audio"):
-            before = self._streams(original, kind)
-            after = self._streams(output, kind)
-
-            if len(before) != len(after):
-                raise ValueError("Encoded stream count changed")
-
-            for first, second in zip(before, after):
-                keys = ("width", "height") if kind == "video" else (
-                    "codec_name", "sample_rate", "channels",
-                )
-
-                if any(first.get(key) != second.get(key) for key in keys):
-                    raise ValueError("Encoded stream properties changed")
-
-                if kind == "video":
-                    fps = Fraction(first["avg_frame_rate"])
-                    encoded_fps = Fraction(second["avg_frame_rate"])
-
-                    if fps != encoded_fps:
-                        raise ValueError("Encoded frame rate changed")
+        paths = {
+            ENCODING_INPUT: str(self._path(source)),
+            ENCODING_OUTPUT: str(self._path(source + _TEMP_SUFFIX)),
+        }
+        self._spawn(source, [paths.get(part, part) for part in job["command"]])
+        _LOG.info("Encoding command started: source=%s", source)
 
     def poll(self, job):
         if self._probe is not None:
@@ -196,7 +152,7 @@ class EncodingDriver:
             self._probe = None
 
             if self._source_info is not None:
-                self._check_metadata(info)
+                check_video(info)
                 return True
 
             self._source_info = info
@@ -219,7 +175,7 @@ class EncodingDriver:
                 log.seek(max(0, log.tell() - _ERROR_TAIL_BYTES))
                 detail = log.read()
 
-            raise _process_error("FFmpeg encoding", code, detail)
+            raise _process_error("Encoding command", code, detail)
 
         source = job["source"]
         _LOG.info("Encoded video verification started: source=%s", source)
