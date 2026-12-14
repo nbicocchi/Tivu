@@ -17,6 +17,38 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
+    def test_aur_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "tivu"
+            checkout.mkdir()
+
+            # Stub Git so the version test also runs from source archives.
+            script = '''
+source "$1"
+git() {
+  case "$1" in
+    rev-list) printf '42' ;;
+    rev-parse) printf 'abc1234' ;;
+    *) return 1 ;;
+  esac
+}
+pkgver
+'''
+            for version in ("0.5.0", "1.2.3"):
+                with self.subTest(version=version):
+                    (checkout / "pyproject.toml").write_text(
+                        f'[project]\nversion = "{version}"\n'
+                    )
+                    result = subprocess.run(
+                        ["bash", "-ec", script, "bash",
+                         str(_ROOT / "packaging/aur/PKGBUILD")],
+                        env={**os.environ, "srcdir": str(root)},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), f"{version}.r42.abc1234")
+
     def test_check_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1,6 +1,6 @@
 # Maintainer: Nicola Bicocchi <nbicocchi@unimore.it>
 pkgname=tivu-git
-pkgver=r21.90aca20
+pkgver=0.5.0.r28.4acecf0
 pkgrel=1
 pkgdesc='AI-enabled IPTV viewer and recorder'
 arch=('any')
@@ -29,7 +29,10 @@ sha256sums=(
 
 pkgver() {
   cd "$srcdir/tivu"
-  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  # Use the software version while keeping Git snapshots distinct.
+  local version
+  version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+  printf '%s.r%s.%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
