@@ -1,4 +1,4 @@
-import {RecorderService, RecordingGroup} from "./service.js";
+import {RecorderService, RecordingGroup, Status, EncodingPhase} from "./service.js";
 import {initTheme} from "./theme.js";
 import {createView} from "./view.js";
 
@@ -10,9 +10,9 @@ const TAB_KEYS = Object.freeze({
   LEFT: "ArrowLeft", RIGHT: "ArrowRight", FIRST: "Home", LAST: "End"
 });
 const CLEAR_MESSAGES = Object.freeze({
-  [RecordingGroup.RECURRING]: "Delete all recurring rules and cancel their scheduled episodes? Running recordings and files are kept.",
-  [RecordingGroup.MANUAL]: "Cancel all manual scheduled recordings and delete all recurring rules? Running recordings and files are kept.",
-  [RecordingGroup.AI]: "Reset the AI query, scheduled AI recordings and exclusions? Running recordings and files are kept."
+  [RecordingGroup.RECURRING]: ["Delete recurring rules", "Delete all recurring rules and cancel their scheduled episodes. Running recordings and files are kept."],
+  [RecordingGroup.MANUAL]: ["Clear manual queue", "Cancel all manual scheduled recordings and delete all recurring rules. Running recordings and files are kept."],
+  [RecordingGroup.AI]: ["Reset AI scheduling", "Reset the AI query, scheduled AI recordings and exclusions. Running recordings and files are kept."]
 });
 const clearingGroups = new Set();
 const service = new RecorderService();
@@ -104,7 +104,7 @@ async function refreshSources() {
 }
 
 async function resetGuide() {
-  if (refreshingSources || !confirm(RESET_MESSAGE)) {
+  if (refreshingSources || !await view.confirmAction("Reset guide", RESET_MESSAGE)) {
     return;
   }
 
@@ -159,7 +159,7 @@ async function submitRecording(event) {
 }
 
 async function cancelRecording(id) {
-  if (!confirm("Cancel or stop this recording?")) {
+  if (!await view.confirmAction("Cancel recording", "Remove this recording from the schedule.")) {
     return;
   }
 
@@ -169,10 +169,6 @@ async function cancelRecording(id) {
 }
 
 async function stopRecording(button) {
-  if (!confirm("Stop and permanently delete this recording?")) {
-    return;
-  }
-
   const payload = {};
 
   if (button.dataset.stop) {
@@ -181,6 +177,12 @@ async function stopRecording(button) {
 
   if (button.dataset.recordingId) {
     payload.id = Number(button.dataset.recordingId);
+  }
+
+  payload.action = await view.chooseStop(payload.id ? Status.RECORDING : EncodingPhase.ENCODING);
+
+  if (!payload.action) {
+    return;
   }
 
   button.disabled = true;
@@ -198,7 +200,7 @@ async function clearRecordings(button) {
   const group = button.dataset.clear;
 
   if (clearingGroups.has(group) || (group === RecordingGroup.AI && aiQueryBusy) ||
-      !confirm(CLEAR_MESSAGES[group])) {
+      !await view.confirmAction(...CLEAR_MESSAGES[group])) {
     return;
   }
 
@@ -225,7 +227,9 @@ async function clearRecordings(button) {
 }
 
 async function deleteFiles() {
-  if (deletingFiles || !confirm("Permanently delete all recorded files? Active recordings are kept.")) {
+  // Keep the list of files the user saw while the library continues refreshing.
+  const {files, recordings, encoding} = state;
+  if (deletingFiles || !await view.confirmAction("Delete all files", "Permanently delete recorded files. Active recordings are kept.")) {
     return;
   }
 
@@ -233,7 +237,7 @@ async function deleteFiles() {
   $("delete-files").disabled = true;
 
   try {
-    await service.deleteFiles(state.files, state.recordings, state.encoding);
+    await service.deleteFiles(files, recordings, encoding);
     $("error").hidden = true;
   } finally {
     // Refresh even after partial failure so removed files disappear.
@@ -275,8 +279,8 @@ async function submitAiQuery(event) {
   }
 }
 
-function resetAiDiscovery() {
-  if (aiGuideBusy || !confirm("Reset the AI guide query and search results?")) {
+async function resetAiDiscovery() {
+  if (aiGuideBusy || !await view.confirmAction("Reset AI search", "Clear the AI guide query and search results.")) {
     return;
   }
 
@@ -347,7 +351,7 @@ async function recordingAction(event) {
     }
 
     if (button.dataset.fileDelete) {
-      if (!confirm(`Permanently delete "${button.dataset.fileDelete}"?`)) {
+      if (!await view.confirmAction("Delete file", `Permanently delete "${button.dataset.fileDelete}".`)) {
         return;
       }
 
@@ -358,7 +362,7 @@ async function recordingAction(event) {
     }
 
     if (button.dataset.seriesDelete) {
-      if (!confirm("Delete this recurring recording and cancel its scheduled episodes? Running recordings and files are kept.")) {
+      if (!await view.confirmAction("Delete series", "Delete this recurring recording and cancel its scheduled episodes. Running recordings and files are kept.")) {
         return;
       }
 

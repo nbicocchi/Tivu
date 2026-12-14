@@ -60,6 +60,11 @@ class RecordingMode(str, Enum):
     SERIES = "series"
 
 
+class StopAction(str, Enum):
+    DISCARD = "discard"
+    KEEP = "keep"
+
+
 class RecordingOrigin(str, Enum):
     MANUAL = "manual"
     AI = "ai"

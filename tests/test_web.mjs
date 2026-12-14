@@ -236,6 +236,23 @@ async function dashboard(context) {
 
     return elements.get(id);
   };
+  const choiceDialog = Object.assign(new EventTarget(), {
+    showModal() { this.open = true; },
+    close(value) {
+      this.open = false;
+      if (value !== undefined) {
+        this.returnValue = value;
+      }
+      this.dispatchEvent(new Event("close"));
+    }
+  });
+  elements.set("choice-dialog", choiceDialog);
+  const choose = (pending, value) => {
+    assert.equal(choiceDialog.open, true);
+    choiceDialog.close(value);
+    return pending;
+  };
+
   globalThis.document = {
     documentElement: {dataset: {}},
     getElementById: element,
@@ -276,13 +293,10 @@ async function dashboard(context) {
   const response = {ok: true, json: async () => state};
   context.mock.method(globalThis, "setInterval", callback => { poll = callback; });
   context.mock.method(globalThis, "fetch", async () => response);
-  globalThis.confirm = () => true;
-  context.after(() => { delete globalThis.confirm; });
-
   // Reload controller state for each scenario; imported service/view code stays shared.
   await import(`../src/tivu/web/app.js?test=${dashboardCount++}`);
   await new Promise(resolve => setImmediate(resolve));
-  return {elements, element, listeners, state, response, poll: () => poll(), now, configText};
+  return {elements, element, listeners, state, response, poll: () => poll(), now, configText, choose};
 }
 
 test("dashboard follows login changes and preserves unsaved queries", async context => {
@@ -573,7 +587,7 @@ test("downloads show channel, times and progress", async context => {
 });
 
 test("manual queue clearing requires confirmation and leaves AI schedules", async context => {
-  const {elements, element, listeners, state, poll, response} = await dashboard(context);
+  const {elements, element, listeners, state, poll, response, choose} = await dashboard(context);
   state.series = [{id: 1, title: "Series", channel: "Logo channel"}];
   state.recordings = [
     {...PROGRAMME, name: "Manual", status: Status.SCHEDULED},
@@ -581,7 +595,6 @@ test("manual queue clearing requires confirmation and leaves AI schedules", asyn
   ];
   await poll();
   // Bulk actions require confirmation; rejected confirmations never send requests.
-  globalThis.confirm = () => false;
   let requested = false;
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
@@ -598,23 +611,21 @@ test("manual queue clearing requires confirmation and leaves AI schedules", asyn
   });
   const clearButton = element("clear-scheduled");
   clearButton.dataset = {clear: RecordingGroup.MANUAL};
-  await listeners.get("click")({
-    target: {closest: () => clearButton}
-  });
+  const clickClear = () => listeners.get("click")({target: {closest: () => clearButton}});
+  await choose(clickClear(), "");
   assert.equal(requested, false);
 
-  globalThis.confirm = () => true;
-  await listeners.get("click")({target: {closest: () => clearButton}});
+  await choose(clickClear(), "confirm");
   assert.equal(requested, true);
   assert.equal(clearButton.disabled, true);
   assert.equal(element("clear-ai-scheduled").disabled, false);
   assert.equal(elements.has("clear-series"), false);
 });
 
-test("Stop confirms deletion and targets only the selected recording", async context => {
-  const {element, listeners, state, response, poll} = await dashboard(context);
+test("Stop offers cancel, keep and discard for recording and encoding", async context => {
+  const {element, listeners, response} = await dashboard(context);
   const requests = [];
-  const button = {dataset: {stop: "capture.ts", recordingId: "7"}, disabled: false};
+  const button = {disabled: false};
   context.mock.method(globalThis, "fetch", async (path, options) => {
     if (path === "/api/state") {
       return response;
@@ -625,42 +636,42 @@ test("Stop confirms deletion and targets only the selected recording", async con
     requests.push(JSON.parse(options.body));
     return {ok: true, json: async () => ({ok: true})};
   });
-  globalThis.confirm = message => {
-    assert.match(message, /permanently delete/);
-    return false;
-  };
-  await listeners.get("click")({target: {closest: () => button}});
-  assert.deepEqual(requests, []);
-  assert.equal(button.disabled, false);
+  const dialog = element("choice-dialog");
+  const cases = [
+    [{stop: "capture.mkv", recordingId: "7"}, "Stop recording?", {source: "capture.mkv", id: 7}],
+    [{stop: "video.mkv"}, "Stop encoding?", {source: "video.mkv"}]
+  ];
 
-  globalThis.confirm = () => true;
-  await listeners.get("click")({target: {closest: () => button}});
-  assert.deepEqual(requests, [{source: "capture.ts", id: 7}]);
-  assert.equal(button.disabled, false);
-
-  button.dataset = {stop: "video.ts"};
-  globalThis.confirm = message => {
-    assert.match(message, /permanently delete/);
-    return true;
-  };
-  await listeners.get("click")({target: {closest: () => button}});
-  assert.deepEqual(requests.at(-1), {source: "video.ts"});
+  for (const [dataset, title, target] of cases) {
+    button.dataset = dataset;
+    for (const choice of ["", "keep", undefined, "discard"]) {
+      requests.length = 0;
+      const click = listeners.get("click")({target: {closest: () => button}});
+      assert.equal(dialog.open, true);
+      assert.equal(element("choice-title").textContent, title);
+      assert.equal(element("choice-secondary").hidden, false);
+      dialog.close(choice);
+      await click;
+      assert.deepEqual(requests, choice ? [{...target, action: choice}] : []);
+      assert.equal(button.disabled, false);
+    }
+  }
 });
 
 test("Stop failures restore controls and report the error", async context => {
-  const {element, listeners} = await dashboard(context);
-  const button = {dataset: {stop: "video.ts"}, disabled: false};
+  const {element, listeners, choose} = await dashboard(context);
+  const button = {dataset: {stop: "video.mkv"}, disabled: false};
   context.mock.method(globalThis, "fetch", async () => ({
     ok: false, json: async () => ({error: "Cannot stop process"})
   }));
-  await listeners.get("click")({target: {closest: () => button}});
+  await choose(listeners.get("click")({target: {closest: () => button}}), "discard");
   assert.equal(button.disabled, false);
   assert.equal(element("error").hidden, false);
   assert.equal(element("error").textContent, "Cannot stop process");
 });
 
 test("file deletion requires confirmation and refreshes the library", async context => {
-  const {element, listeners, state, poll, response, now} = await dashboard(context);
+  const {element, listeners, state, poll, response, now, choose} = await dashboard(context);
   state.files = [{name: "Saved.ts", modified: now, size: 100}];
   await poll();
   assert.equal(element("delete-files").disabled, false);
@@ -672,20 +683,23 @@ test("file deletion requires confirmation and refreshes the library", async cont
 
     assert.equal(path, "/api/files/delete");
     assert.equal(element("delete-files").disabled, true);
-    deletedFiles.push(JSON.parse(options.body).name);
-    state.files = [];
+    const {name} = JSON.parse(options.body);
+    deletedFiles.push(name);
+    state.files = state.files.filter(file => file.name !== name);
     return {ok: true, json: async () => ({ok: true})};
   });
   const deleteButton = {dataset: {filesDelete: ""}};
-  globalThis.confirm = () => false;
-  await listeners.get("click")({target: {closest: () => deleteButton}});
+  const clickDelete = () => listeners.get("click")({target: {closest: () => deleteButton}});
+  await choose(clickDelete(), "");
   assert.deepEqual(deletedFiles, []);
 
-  globalThis.confirm = () => true;
-  await listeners.get("click")({target: {closest: () => deleteButton}});
+  const pending = clickDelete();
+  state.files = [...state.files, {name: "New.mkv", modified: now, size: 100}];
+  await poll();
+  await choose(pending, "confirm");
   assert.deepEqual(deletedFiles, ["Saved.ts"]);
-  assert.equal(element("delete-files").disabled, true);
-  assert.match(element("history").innerHTML, /No recorded files/);
+  assert.equal(element("delete-files").disabled, false);
+  assert.match(element("history").innerHTML, /New\.mkv/);
 });
 
 test("saving AI preferences runs scheduling and restores the controls", async context => {
@@ -796,7 +810,7 @@ test("AI discovery retains its snapshot across polling and reports failures", as
 });
 
 test("discovery reset remains local and respects confirmation", async context => {
-  const {element, listeners, state, poll, response} = await dashboard(context);
+  const {element, listeners, state, poll, response, choose} = await dashboard(context);
   element("ai-guide-query").value = "Temporary preferences";
   context.mock.method(globalThis, "fetch", async path => path === "/api/state" ? response : ({
     ok: true, json: async () => ({programmes: [{...PROGRAMME, title: "Discovered <film>"}]})
@@ -805,18 +819,16 @@ test("discovery reset remains local and respects confirmation", async context =>
   // Guide reset stays local and survives polling without changing scheduling preferences.
   const resetDiscovery = listeners.get("clear-ai-guide:click");
   assert.equal(element("clear-ai-guide").disabled, false);
-  globalThis.confirm = () => false;
-  resetDiscovery();
+  await choose(resetDiscovery(), "");
   assert.equal(element("ai-guide-query").value, "Temporary preferences");
   assert.match(element("ai-guide-results").innerHTML, /Discovered &lt;film&gt;/);
 
-  globalThis.confirm = () => true;
   context.mock.method(globalThis, "fetch", async path => {
     assert.equal(path, "/api/state");
     return response;
   });
   element("ai-guide-status").textContent = "Search complete.";
-  resetDiscovery();
+  await choose(resetDiscovery(), "confirm");
   assert.equal(element("ai-guide-query").value, "");
   assert.equal(element("ai-guide-status").textContent, "");
   assert.equal(element("ai-guide-results").innerHTML, "");
@@ -837,7 +849,7 @@ test("AI scheduling failure restores controls and reports the error", async cont
 });
 
 test("AI query reset clears saved and unsaved preferences without scheduling", async context => {
-  const {element, listeners, state, response} = await dashboard(context);
+  const {element, listeners, state, response, choose} = await dashboard(context);
   state.recordings = [{...PROGRAMME, origin: RecordingOrigin.AI, status: Status.SCHEDULED}];
   // Query reset clears saved and unsaved preferences without running AI.
   const queryResets = [];
@@ -857,12 +869,11 @@ test("AI query reset clears saved and unsaved preferences without scheduling", a
   resetQuery.dataset = {clear: RecordingGroup.AI};
   element("ai-query").value = "Discard this query";
   listeners.get("ai-query:input")();
-  globalThis.confirm = () => false;
-  await listeners.get("click")({target: {closest: () => resetQuery}});
+  const clickReset = () => listeners.get("click")({target: {closest: () => resetQuery}});
+  await choose(clickReset(), "");
   assert.deepEqual(queryResets, []);
   assert.equal(element("ai-query").value, "Discard this query");
-  globalThis.confirm = () => true;
-  await listeners.get("click")({target: {closest: () => resetQuery}});
+  await choose(clickReset(), "confirm");
   assert.deepEqual(queryResets, ["/api/ai/query"]);
   assert.equal(element("ai-query").value, "");
   assert.equal(element("ai-query-status").textContent, "");
@@ -870,7 +881,7 @@ test("AI query reset clears saved and unsaved preferences without scheduling", a
 });
 
 test("database reset respects confirmation and clears local edits", async context => {
-  const {element, listeners, state, response} = await dashboard(context);
+  const {element, listeners, state, response, choose} = await dashboard(context);
   // Reset requires confirmation and drops local preferences and discovery results.
   const resetRequests = [];
   context.mock.method(globalThis, "fetch", async path => {
@@ -884,14 +895,13 @@ test("database reset respects confirmation and clears local edits", async contex
     Object.assign(state, {ai_query: "", recordings: [], series: []});
     return {ok: true, json: async () => ({ok: true})};
   });
-  globalThis.confirm = () => false;
-  await listeners.get("reset-guide:click")();
+  const resetGuide = listeners.get("reset-guide:click");
+  await choose(resetGuide(), "");
   assert.deepEqual(resetRequests, []);
 
   element("ai-query").value = "Discard this edit";
   listeners.get("ai-query:input")();
-  globalThis.confirm = () => true;
-  await listeners.get("reset-guide:click")();
+  await choose(resetGuide(), "confirm");
   assert.deepEqual(resetRequests, ["/api/reset"]);
   assert.equal(element("ai-query").value, "");
   assert.equal(element("ai-guide-results").innerHTML, "");

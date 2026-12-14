@@ -257,6 +257,7 @@ dialog {
 }
 
 dialog::backdrop { background: #000a; }
+dialog button { width: auto; }
 #record-details { white-space: pre-line; }
 
 @media(max-width: 650px) {

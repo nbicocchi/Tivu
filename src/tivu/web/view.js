@@ -11,6 +11,17 @@ const PHASE_LABEL = Object.freeze({
   [EncodingPhase.VERIFYING]: "Verifying",
   [EncodingPhase.ENCODING]: "Encoding"
 });
+const Choice = Object.freeze({CANCEL: "", CONFIRM: "confirm", DISCARD: "discard", KEEP: "keep"});
+const STOP_TEXT = Object.freeze({
+  [Status.RECORDING]: {
+    title: "Stop recording?", details: "A kept recording continues to verification.",
+    discard: "Stop and delete", keep: "Stop and keep"
+  },
+  [EncodingPhase.ENCODING]: {
+    title: "Stop encoding?", details: "Keeping the original moves it to the recordings library.",
+    discard: "Stop and delete original", keep: "Stop and keep original"
+  }
+});
 const SOURCES = Object.freeze([
   {name: "channels", label: "Channels"},
   {name: "epg", label: "EPG"}
@@ -40,6 +51,8 @@ function formatSize(bytes) {
 
 // Read controller snapshots without owning requests or workflow state.
 export function createView(service, snapshot) {
+  let choicePending = false;
+
   function format(seconds) {
     if (seconds == null) {
       return "Unknown";
@@ -294,6 +307,47 @@ export function createView(service, snapshot) {
     $("record-dialog").showModal();
   }
 
+  async function showChoice(title, details, primary, secondary) {
+    // Keep an open prompt tied to its original action.
+    if (choicePending) {
+      return Choice.CANCEL;
+    }
+
+    const dialog = $("choice-dialog");
+    const primaryButton = $("choice-primary");
+    const secondaryButton = $("choice-secondary");
+    $("choice-title").textContent = title;
+    $("choice-details").textContent = details;
+    primaryButton.textContent = primary.label;
+    primaryButton.value = primary.value;
+    secondaryButton.textContent = secondary?.label ?? "";
+    secondaryButton.value = secondary?.value ?? Choice.CANCEL;
+    secondaryButton.hidden = !secondary;
+
+    // Reset the choice so Escape cancels even after a previous confirmation.
+    dialog.returnValue = Choice.CANCEL;
+    choicePending = true;
+
+    try {
+      dialog.showModal();
+      return await new Promise(resolve => {
+        dialog.addEventListener("close", () => resolve(dialog.returnValue), {once: true});
+      });
+    } finally {
+      choicePending = false;
+    }
+  }
+
+  async function confirmAction(label, details) {
+    const choice = await showChoice(`${label}?`, details, {label, value: Choice.CONFIRM});
+    return choice === Choice.CONFIRM;
+  }
+
+  function chooseStop(phase) {
+    const {title, details, discard, keep} = STOP_TEXT[phase];
+    return showChoice(title, details, {label: discard, value: Choice.DISCARD}, {label: keep, value: Choice.KEEP});
+  }
+
   function render() {
     const {state} = snapshot();
 
@@ -319,6 +373,6 @@ export function createView(service, snapshot) {
   }
 
   return Object.freeze({
-    render, renderGuide, renderLive, renderRecordings, renderAiGuide, showRecording
+    render, renderGuide, renderLive, renderRecordings, renderAiGuide, showRecording, confirmAction, chooseStop
   });
 }

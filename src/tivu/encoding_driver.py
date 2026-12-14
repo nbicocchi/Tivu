@@ -210,11 +210,16 @@ class EncodingDriver:
                 if path.is_file() and not path.is_symlink() and not self._path(name).exists():
                     path.unlink(missing_ok=True)
 
+    def clear_attempt(self, source):
+        # Remove encoding artifacts while leaving the original queued.
+        self.discard(source)
+        for suffix in (".log", _LOG_SUFFIX):
+            self._path(source + suffix).unlink(missing_ok=True)
+
     def reject(self, source):
         # Remove the queue entry last so failed cleanup can be retried.
-        paths = [self._path(source + suffix) for suffix in (_TEMP_SUFFIX, ".log", _LOG_SUFFIX, "")]
-        for path in paths:
-            path.unlink(missing_ok=True)
+        self.clear_attempt(source)
+        self._path(source).unlink(missing_ok=True)
 
     def stop(self):
         if self._probe is not None:

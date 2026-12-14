@@ -619,6 +619,51 @@ class RecorderTests(unittest.TestCase):
         self._recorder._scheduler._poll_active(time.time())
         self.assertFalse(video.exists())
 
+    def test_stop_capture_disposition(self):
+        scheduler = self._recorder._scheduler
+        directory = Path(self._config["storage"]["recordings_directory"])
+
+        for action, status in (("keep", Status.COMPLETED), ("discard", Status.CANCELLED)):
+            with self.subTest(action=action):
+                recording_id = self._schedule()
+                process = _FakeProcess()
+
+                with (
+                    patch("tivu.capture_driver.subprocess.Popen", return_value=process),
+                    patch("tivu.capture_driver.MediaProbe") as probe,
+                ):
+                    probe.return_value.poll.return_value = {"streams": [
+                        {"index": 0, "codec_type": "video", "width": 1280, "height": 720},
+                    ]}
+                    scheduler._launch(self._store.recording(recording_id))
+                    scheduler._poll_active(time.time())
+
+                name = self._store.recording(recording_id)["file"]
+                download = directory / "downloading" / name
+                queued = directory / "to_verify" / name
+                download.write_bytes(b"partial recording")
+
+                self._recorder.stop_recording({"id": recording_id, "action": action})
+                self.assertEqual(process.stdin.getvalue(), b"q\n")
+                self.assertFalse(queued.exists())
+                scheduler._poll_active(time.time())
+
+                self.assertEqual(self._store.recording(recording_id)["status"], status)
+                self.assertFalse(download.exists())
+                if status == Status.COMPLETED:
+                    self.assertEqual(queued.read_bytes(), b"partial recording")
+                    self.assertTrue(queued.with_suffix(".mkv.json").exists())
+                else:
+                    self.assertFalse(queued.exists())
+
+    def test_keep_requires_capture(self):
+        recording_id = self._schedule()
+
+        with self.assertRaises(ValueError):
+            self._recorder.stop_recording({"id": recording_id, "action": "keep"})
+
+        self.assertEqual(self._store.recording(recording_id)["status"], Status.SCHEDULED)
+
     def test_cleanup_keeps_stopping(self):
         recording_id = self._schedule()
 

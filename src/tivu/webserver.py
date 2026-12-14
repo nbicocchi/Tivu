@@ -22,6 +22,7 @@ from .domain import (
     ChannelState,
     RecordingGroup,
     RecordingMode,
+    StopAction,
 )
 from .http_driver import bind_app
 
@@ -70,6 +71,7 @@ _ChannelChange = Annotated[dict, _object_schema(
 _Group = Annotated[dict, _object_schema(("group",), group=_choice(RecordingGroup))]
 _Stop = Annotated[dict, _object_schema(
     id={"type": "integer", "minimum": 1}, source=_Text,
+    action={**_choice(StopAction), "default": StopAction.DISCARD.value},
 )]
 _Schedule = Annotated[dict, _object_schema(
     ("name", "url", "start", "end"), name=_Text, url={"type": "string", "format": "uri"},
@@ -219,7 +221,7 @@ def _routes(app, recorder):
 
     @app.post("/api/recordings/stop", tags=["Recordings"])
     def stop(payload: _Stop) -> _Ok:
-        """Stop and discard a recording by ID or source filename."""
+        """Stop by ID or source filename. Keep verifies captures or publishes encoder inputs."""
         recorder.stop_recording(payload)
         return {"ok": True}
 

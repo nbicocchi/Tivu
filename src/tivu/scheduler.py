@@ -3,7 +3,7 @@
 import logging
 import time
 
-from .domain import Status
+from .domain import Status, StopAction
 
 _LOG = logging.getLogger(__name__)
 _SCHEDULER_POLL_SECONDS = 0.5
@@ -26,6 +26,7 @@ class Scheduler:
         self._pipeline = pipeline
         self._storage_due = 0
         self._active = {}
+        self._keep = set()
         self._attempts = {}
         self._retry_at = {}
         now = time.time()
@@ -53,9 +54,12 @@ class Scheduler:
             self._attempts.clear()
             self._retry_at.clear()
 
-    def stop_recording(self, recording_id, source):
+    def stop_recording(self, recording_id, source, action):
         # Serialize Stop with capture handoff and encoded publication.
         with self._lock:
+            if recording_id is None and source is not None and self._pipeline.stop_job(source, action):
+                return
+
             row = self._store.recording(recording_id) if recording_id is not None else None
 
             if row is None and source is not None:
@@ -64,18 +68,25 @@ class Scheduler:
             if row is not None:
                 recording_id = row["id"]
 
-            if row and recording_id in self._active:
+            active = self._active.get(recording_id)
+
+            if action == StopAction.KEEP:
+                if active is None or row["status"] != Status.RECORDING:
+                    raise ValueError("No active capture to keep")
+
+                active[1].stop(Status.COMPLETED)
+                self._keep.add(recording_id)
+                return
+
+            if row and active is not None:
                 if row["status"] != Status.CANCELLED:
                     self._store.cancel(recording_id)
 
-                self._active[recording_id][1].stop(Status.CANCELLED)
+                active[1].stop(Status.CANCELLED)
                 return
 
             if row and row["status"] in (Status.SCHEDULED, Status.RECORDING):
                 self._store.cancel(recording_id)
-                return
-
-            if recording_id is None and source is not None and self._pipeline.stop_job(source):
                 return
 
             raise ValueError("Recording not found or no longer active")
@@ -102,6 +113,9 @@ class Scheduler:
         if row["status"] == Status.CANCELLED:
             return Status.CANCELLED
 
+        if recording_id in self._keep:
+            return None
+
         if self._stop_event.is_set():
             return Status.INTERRUPTED
 
@@ -111,6 +125,10 @@ class Scheduler:
         return None
 
     def _exit_status(self, recording_id, end, capture, code, now):
+        # Let verification decide whether a retained partial file is playable.
+        if recording_id in self._keep and capture.reason != Status.CANCELLED:
+            return Status.COMPLETED
+
         if capture.reason:
             if code != _CLEAN_EXIT and capture.reason == Status.COMPLETED:
                 return Status.FAILED
@@ -152,6 +170,7 @@ class Scheduler:
 
             del self._active[recording_id]
             status = self._exit_status(recording_id, end, capture, code, now)
+            self._keep.discard(recording_id)
             error = self._exit_error(status, code)
             if status == Status.COMPLETED:
                 try:

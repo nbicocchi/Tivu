@@ -20,6 +20,7 @@ from .domain import (
     RecordingFolder,
     RecordingGroup,
     RecordingMode,
+    StopAction,
 )
 from .encoding_driver import EncodingDriver
 from .guide import GuideService
@@ -133,6 +134,7 @@ class Recorder:
     def stop_recording(self, payload):
         recording_id = payload.get("id")
         source = payload.get("source")
+        action = StopAction(payload.get("action", StopAction.DISCARD))
 
         if recording_id is not None and (
             not isinstance(recording_id, int) or isinstance(recording_id, bool) or recording_id <= 0
@@ -148,8 +150,8 @@ class Recorder:
         if recording_id is None and source is None:
             raise ValueError("Choose a recording to stop")
 
-        self._scheduler.stop_recording(recording_id, source)
-        _LOG.info("Recording stop requested: id=%s source=%s", recording_id, source)
+        self._scheduler.stop_recording(recording_id, source, action)
+        _LOG.info("Recording stop requested: id=%s source=%s action=%s", recording_id, source, action.value)
 
     def save_ai_query(self, payload):
         query = payload.get("query")

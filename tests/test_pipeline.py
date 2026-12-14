@@ -113,6 +113,26 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(list(self._queued.parent.iterdir()), [])
         self.assertFalse(self._published.exists())
 
+    def test_stop_keeps_original(self):
+        self._queued.write_bytes(b"original")
+        for suffix in (".mkv.encoding", ".mkv.encoding.log"):
+            self._queued.with_suffix(suffix).write_bytes(b"encoding attempt")
+        started = Event()
+
+        with (
+            patch.object(EncodingDriver, "start", side_effect=lambda _: started.set()),
+            patch.object(EncodingDriver, "poll", return_value=None),
+            patch.object(EncodingDriver, "stop") as stop,
+            self._encoder(),
+        ):
+            self.assertTrue(started.wait(_TIMEOUT))
+            self._recorder.stop_recording({"source": _NAME, "action": "keep"})
+            self._wait_removed()
+            stop.assert_called_once()
+
+        self.assertEqual(self._published.read_bytes(), b"original")
+        self.assertEqual(list(self._queued.parent.iterdir()), [])
+
     def test_shutdown_keeps_queue(self):
         self._queued.write_bytes(b"original")
         started = Event()
