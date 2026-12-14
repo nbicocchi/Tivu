@@ -1,6 +1,5 @@
 include AGENTS.md
-include packaging/aur/PKGBUILD packaging/aur/.SRCINFO
+include packaging/aur/PKGBUILD packaging/aur/.SRCINFO packaging/aur/tivu.service
 recursive-include docs *.png
-recursive-include packaging/aur *.service *.desktop
 recursive-include tests *.py *.mjs
 recursive-include scripts *.py

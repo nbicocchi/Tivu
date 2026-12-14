@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Tivu
-Comment=AI-enabled IPTV viewer and recorder
-Exec=tivu
-Icon=tivu
-Terminal=false
-Categories=AudioVideo;Video;TV;

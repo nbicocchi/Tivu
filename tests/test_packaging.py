@@ -6,6 +6,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from importlib.metadata import distributions
 from pathlib import Path
 from unittest.mock import patch
 
@@ -82,8 +83,7 @@ check
             for name in ("AGENTS.md", "LICENSE", "MANIFEST.in", "README.md", "pyproject.toml"):
                 shutil.copyfile(_ROOT / name, checkout / name)
 
-            for name in ("tivu.service", "tivu-desktop.service", "tivu.desktop"):
-                (source / name).symlink_to(checkout / "packaging/aur" / name)
+            (source / "tivu.service").symlink_to(checkout / "packaging/aur/tivu.service")
 
             for dist in (checkout / "dist", source / "tivu-dist"):
                 dist.mkdir()
@@ -99,22 +99,25 @@ check
                 },
                 check=True, capture_output=True,
             )
-            desktop = package / "usr/share/applications/tivu.desktop"
-            self.assertIn("Icon=tivu", desktop.read_text().splitlines())
-            icon = package / "usr/share/icons/hicolor/scalable/apps/tivu.svg"
-            self.assertEqual(icon.read_bytes(), (_ROOT / "src/tivu/web/icon.svg").read_bytes())
+            unit, = package.rglob("*.service")
+            self.assertEqual(unit, package / "usr/lib/systemd/user/tivu.service")
+            self.assertIn("ExecStart=/usr/bin/tivu", unit.read_text().splitlines())
+            self.assertFalse((package / "usr/share/applications").exists())
+            self.assertFalse((package / "usr/share/icons").exists())
 
             # Run outside the checkout so missing wheel resources cannot be masked.
             app = next(path for path in package.rglob("tivu") if (path / "__init__.py").is_file())
             command = next(package.rglob("bin/tivu"))
             env = {**os.environ, "PYTHONPATH": str(app.parent)}
+            distribution, = distributions(path=[str(app.parent)])
+            self.assertEqual(distribution.metadata.get_all("Provides-Extra"), ["test"])
 
-            for argument in ("--version", "--help"):
+            for argument, expected in (("--version", "Tivu"), ("--help", "--version")):
                 result = subprocess.run(
                     [sys.executable, str(command), argument],
                     cwd=root, env=env, check=True, capture_output=True, text=True,
                 )
-                self.assertIn("Tivu" if argument == "--version" else "--daemon", result.stdout)
+                self.assertIn(expected, result.stdout)
 
             result = subprocess.run(
                 [sys.executable, "-m", "tivu", "--version"],
@@ -139,7 +142,7 @@ check
                 names = stream.getnames()
                 paths = {Path(name).relative_to(names[0]) for name in names}
 
-            for name in ("AGENTS.md", "README.md", "tests/guide_data.py"):
+            for name in ("AGENTS.md", "README.md", "tests/guide_data.py", "packaging/aur/tivu.service"):
                 self.assertIn(Path(name), paths)
 
     def test_version_without_config(self):
@@ -210,32 +213,27 @@ check
 
     def test_launcher_arguments(self):
         for arguments in (
-            [], ["--help"], ["--daemon"],
+            [],
             ["--chatgpt-login"], ["--chatgpt-status"],
             ["--chatgpt-logout"],
-            ["--daemon", "--config", "/custom/config.toml"],
-            ["--config", "/custom/config.toml"], ["--daemon", "--config=/custom/config.toml"],
+            ["--config", "/custom/config.toml"], ["--config=/custom/config.toml"],
         ):
             with self.subTest(arguments=arguments):
-                path = sys.path.copy()
-
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
                     patch.object(_LAUNCHER, "_source_checkout", return_value=False),
                     patch("tivu.runtime.main") as run,
                 ):
                     _LAUNCHER.main()
-                    expected = arguments.copy()
 
-                    if "--help" not in arguments and not any(
-                        value.startswith("--config") for value in arguments
-                    ):
-                        expected.extend((
-                            "--config", str(self._home / "config/tivu/config.toml"),
-                        ))
-                    self.assertEqual(sys.argv[1:], expected)
-                    self.assertEqual(sys.path, path)
-                    run.assert_called_once_with()
+                run.assert_called_once()
+                args, _ = run.call_args.args
+                custom = any(value.startswith("--config") for value in arguments)
+                expected = Path("/custom/config.toml") if custom else self._home / "config/tivu/config.toml"
+                self.assertEqual(args.config, expected)
+
+                for action in ("login", "status", "logout"):
+                    self.assertEqual(getattr(args, f"chatgpt_{action}"), f"--chatgpt-{action}" in arguments)
 
     def test_source_bootstrap(self):
         local = self._home / ".tivu/config.toml"
@@ -245,9 +243,7 @@ check
             # Simulate a checkout even when check() imports the installed wheel.
             patch.object(_LAUNCHER, "_source_checkout", return_value=True),
             patch.object(Path, "cwd", return_value=self._home),
-            patch("tivu.runtime.main", side_effect=lambda: load_config(
-                sys.argv[sys.argv.index("--config") + 1] if "--config" in sys.argv else None,
-            )),
+            patch("tivu.runtime.main", side_effect=lambda args, error: load_config(args.config)),
         ):
             _LAUNCHER.main()
 
@@ -262,6 +258,6 @@ check
             patch("tivu.runtime.main") as run,
         ):
             _LAUNCHER.main()
-            self.assertEqual(sys.argv[1:], ["--config", str(custom)])
 
-        run.assert_called_once_with()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0].config, custom)

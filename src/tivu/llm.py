@@ -235,7 +235,6 @@ class LlmDriver:
                 continue
 
             settings = {**self._settings, **endpoint}
-            _LOG.info("LLM endpoint=%s model=%s", label, settings["model"])
 
             try:
                 return operation(settings)

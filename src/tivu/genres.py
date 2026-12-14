@@ -25,7 +25,6 @@ class GenreNormalizer:
             if not driver.available():
                 return
 
-            _LOG.info("Invoking LLM: categories=%d", len(categories))
             mapping = self._validate(driver.normalize(categories), categories)
         except Exception:
             _LOG.exception("Could not normalize EPG categories; keeping originals")

@@ -23,7 +23,7 @@ data. Install `mpv` for playback.
 git clone https://github.com/nbicocchi/Tivu.git
 cd Tivu
 pipx ensurepath
-pipx install .              # Or: pipx install '.[desktop]' for the tray
+pipx install .
 ```
 
 ### Source checkout
@@ -31,12 +31,12 @@ pipx install .              # Or: pipx install '.[desktop]' for the tray
 ```bash
 python -m venv .venv
 .venv/bin/python -m pip install -e .
-.venv/bin/python -m tivu --daemon
+.venv/bin/python -m tivu
 ```
 
 ### Arch Linux · AUR packaging
 
-Install `base-devel` and `git`; add `pyside6` for the tray and `mpv` for playback.
+Install `base-devel` and `git`; add `mpv` for playback.
 Build as a regular user:
 
 ```bash
@@ -47,7 +47,7 @@ makepkg -si
 
 The package builds from GitHub and is not published on AUR.
 
-Run `tivu --daemon` for headless mode or `tivu` for the tray.
+Run `tivu` to start the service.
 Open [the dashboard](http://127.0.0.1:17863).
 
 To also listen on the LAN, add the machine's LAN address under `[server]`:
@@ -110,12 +110,11 @@ Endpoints are tried in order. Remove all endpoint entries to disable AI.
 
 ### Start automatically
 
-The Arch package installs both user services. With pipx, copy the `.service`
-files from [`packaging/aur`](packaging/aur) to `~/.config/systemd/user/`, replace
-`/usr/bin/tivu` with the path from `command -v tivu`, and run
-`systemctl --user daemon-reload`. Choose one:
+The Arch package installs `tivu.service`. With pipx, copy
+[`tivu.service`](packaging/aur/tivu.service) to `~/.config/systemd/user/`,
+replace `/usr/bin/tivu` with the path from `command -v tivu`, and run
+`systemctl --user daemon-reload`.
 
 ```bash
-systemctl --user enable --now tivu.service          # Headless
-systemctl --user enable --now tivu-desktop.service  # Tray
+systemctl --user enable --now tivu.service
 ```

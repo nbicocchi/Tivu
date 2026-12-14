@@ -74,6 +74,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(len(started), self._generate.call_count)
         self.assertEqual(len(completed), self._generate.call_count)
         self.assertTrue(all("duration=" in line for line in completed))
+        self.assertNotIn("LLM endpoint=", "\n".join(logs.output))
         self.assertNotIn("private preferences", "\n".join(logs.output))
 
     def test_log_failed_call(self):

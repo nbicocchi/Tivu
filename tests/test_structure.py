@@ -57,19 +57,16 @@ class StructureTests(unittest.TestCase):
                     ))
 
     def test_raw_io_stays_in_drivers(self):
-        for module in sorted(_SERVICE_MODULES | {"webserver", "desktop"}):
+        for module in sorted(_SERVICE_MODULES | {"webserver"}):
             with self.subTest(module=module):
                 self.assertEqual(_raw_imports(module), set())
 
     def test_layer_boundaries(self):
-        transport = {"webserver", "desktop"}
-        drivers = {path.stem for path in _SOURCE.glob("*_driver.py")}
-        transport_blocked = (_SERVICE_MODULES - {"recorder"}) | drivers | {"storage", "oauth", "credentials"}
+        drivers = {path.stem for path in _SOURCE.glob("*_driver.py")} - {"http_driver"}
         boundaries = {
-            **dict.fromkeys(transport, transport_blocked),
-            "webserver": transport_blocked - {"http_driver"},
-            **dict.fromkeys(_SERVICE_MODULES, transport | {"runtime"}),
-            "storage": _SERVICE_MODULES | transport,
+            "webserver": (_SERVICE_MODULES - {"recorder"}) | drivers | {"storage", "oauth", "credentials"},
+            **dict.fromkeys(_SERVICE_MODULES, {"webserver", "runtime"}),
+            "storage": _SERVICE_MODULES | {"webserver"},
         }
 
         for module, blocked in sorted(boundaries.items()):

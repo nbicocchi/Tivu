@@ -13,7 +13,6 @@ depends=(
 makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('nodejs')
 optdepends=(
-  'pyside6: desktop tray launcher'
   'mpv: play live channels and recordings (default player)'
   'vlc: alternative player'
 )
@@ -22,14 +21,10 @@ conflicts=('tivu')
 source=(
   'tivu::git+https://github.com/nbicocchi/Tivu.git'
   'tivu.service'
-  'tivu-desktop.service'
-  'tivu.desktop'
 )
 sha256sums=(
   'SKIP'
-  '9ac57dcb74c57d5c1da519e131719fcd8efe0c8dc756f585231bc996869714f1'
-  '7fa12bf21ba6c648774887f1d671bb1899e6f259cff810c997deb8ed7a6074df'
-  'b603f0fdc1b7ffb2f103755701792ceecbde2bce469ddb14f9ec51042afc589c'
+  '4e596f25254543087194809d582a57d33681fae2dec107c68ec02eb544f88a9c'
 )
 
 pkgver() {
@@ -62,16 +57,10 @@ check() (
 package() {
   cd "$srcdir/tivu"
 
-  # Install the same wheel used by pipx; launchers create per-user writable paths.
+  # Install the same wheel used by pipx.
   python -m installer --destdir="$pkgdir" "$srcdir"/tivu-dist/tivu-*.whl
-  # Register the app icon for desktop menus independently of the active theme.
-  install -Dm644 src/tivu/web/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/tivu.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 "$srcdir/tivu.service" \
     "$pkgdir/usr/lib/systemd/user/tivu.service"
-  install -Dm644 "$srcdir/tivu-desktop.service" \
-    "$pkgdir/usr/lib/systemd/user/tivu-desktop.service"
-  install -Dm644 "$srcdir/tivu.desktop" \
-    "$pkgdir/usr/share/applications/tivu.desktop"
 }

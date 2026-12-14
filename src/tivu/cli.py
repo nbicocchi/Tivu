@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import re
-import sys
 from importlib.metadata import version
 from pathlib import Path
 
@@ -58,22 +57,26 @@ def _config():
 
 
 def main():
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--version", action="version", version=f"Tivu {_version()}")
-    parser.add_argument("--config")
-    args, _ = parser.parse_known_args()
+    parser = argparse.ArgumentParser(description="TV recording daemon and local dashboard")
+    parser.add_argument(
+        "--version", action="version", version=f"Tivu {_version()}",
+        help="show the Tivu version and exit",
+    )
+    parser.add_argument("--config", type=Path, help="use a custom configuration file")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--chatgpt-login", action="store_true", help="sign in with ChatGPT through the browser")
+    mode.add_argument("--chatgpt-logout", action="store_true", help="sign out of the active ChatGPT account")
+    mode.add_argument("--chatgpt-status", action="store_true", help="list saved ChatGPT accounts")
+    args = parser.parse_args()
 
     # Checkouts use local defaults; installed launches keep per-user paths.
-    if (
-        args.config is None and not _source_checkout()
-        and "--help" not in sys.argv and "-h" not in sys.argv
-    ):
-        sys.argv.extend(("--config", str(_config())))
+    if args.config is None and not _source_checkout():
+        args.config = _config()
 
-    # Keep version queries independent of recording and desktop dependencies.
+    # Help and version exit before loading runtime dependencies.
     from .runtime import main as record
 
-    record()
+    record(args, parser.error)
 
 
 if __name__ == "__main__":

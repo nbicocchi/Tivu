@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from tivu import oauth
+from tivu import cli, oauth
 from tivu import runtime as recorder
 from tivu.chatgpt import ChatGPTSession
 from tivu.credentials import CredentialStore
@@ -433,7 +433,7 @@ class AuthCliTests(unittest.TestCase):
         for command, method in commands:
             with self.subTest(command=command):
                 with (
-                    patch.object(sys, "argv", ["recorder.py", command]),
+                    patch.object(sys, "argv", ["tivu", command, "--config", "/unused.toml"]),
                     patch.object(recorder.logging, "basicConfig"),
                     patch.object(recorder, "ChatGPTSession") as session,
                     patch.object(recorder, "load_config", return_value={}),
@@ -443,7 +443,7 @@ class AuthCliTests(unittest.TestCase):
                 ):
                     session.return_value.login.return_value = "user@example.com"
                     session.return_value.status.return_value = "Signed out."
-                    recorder.main()
+                    cli.main()
 
                 self.assertEqual(session.return_value.mock_calls, [getattr(call, method)()])
                 serve.assert_not_called()

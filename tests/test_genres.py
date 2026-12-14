@@ -132,10 +132,11 @@ class GenreTests(unittest.TestCase):
         downloaded = next(
             index for index, line in enumerate(logs.output) if "Downloaded epg" in line
         )
-        invoked = next(
-            index for index, line in enumerate(logs.output) if "Invoking LLM:" in line
+        normalized = next(
+            index for index, line in enumerate(logs.output) if "EPG genres normalized:" in line
         )
-        self.assertLess(downloaded, invoked)
+        self.assertLess(downloaded, normalized)
+        self.assertNotIn("Invoking LLM: categories=", "\n".join(logs.output))
         saved = store.save_source.call_args.args[2]
         self.assertEqual(saved[0]["categories"], ["Film", "Commedia"])
         schedule.assert_called_once()
