@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
 import {RecorderAPI} from "../src/tivu/web/api.js";
-import {RecorderService, RecordingGroup, RecordingMode, RecordingOrigin, Status, ChannelState, ProgrammeFilter} from "../src/tivu/web/service.js";
+import {RecorderService, RecordingGroup, RecordingMode, RecordingOrigin, PlaylistKind, Status, ChannelState, ProgrammeFilter} from "../src/tivu/web/service.js";
 
 const JSON_TYPE = "application/json";
 const PROGRAMME = Object.freeze({
@@ -26,12 +26,11 @@ test("service sends API commands with their payloads", async context => {
     ["schedule", [PROGRAMME], "/api/recordings", PROGRAMME],
     ["deleteSeries", [1], "/api/series/1/delete", {}],
     ["cancel", [1], "/api/recordings/1/cancel", {}],
-    ["stopRecording", [{source: name}], "/api/recordings/stop", {source: name}],
+    ["stopRecording", [{source: name, action: "discard"}], "/api/recordings/stop",
+      {source: name, action: "discard"}],
     ["saveAiQuery", [query], "/api/ai/query", {query}],
     ["runAi", [], "/api/ai/run", {}],
     ["discoverAi", [query], "/api/ai/discover", {query}],
-    ["play", [name], "/api/play", {name}],
-    ["playLive", [channel], "/api/live", {channel}],
     ["setChannelState", [channel, ChannelState.DISABLED], "/api/channels/state",
       {channel, state: ChannelState.DISABLED}],
     ["deleteFile", [name], "/api/files/delete", {name}],
@@ -57,6 +56,77 @@ test("API reads state", async context => {
 
   assert.deepEqual(await new RecorderAPI().state(), state);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("playlists are downloaded for live channels and recorded files", async context => {
+  const blob = {type: "audio/x-mpegurl"};
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    requests.push([path, options.method, options.headers["Content-Type"], JSON.parse(options.body)]);
+    return {ok: true, blob: async () => blob};
+  });
+  const service = new RecorderService();
+
+  assert.equal(await service.playlist(PlaylistKind.LIVE, "Channel One"), blob);
+  assert.equal(await service.playlist(PlaylistKind.FILE, "Saved.ts"), blob);
+  assert.deepEqual(requests, [
+    ["/api/playlist", "POST", JSON_TYPE, {kind: "live", name: "Channel One"}],
+    ["/api/playlist", "POST", JSON_TYPE, {kind: "file", name: "Saved.ts"}]
+  ]);
+});
+
+test("play buttons save the returned playlist", async context => {
+  const {element, listeners, response} = await dashboard(context);
+  const blob = {type: "audio/x-mpegurl"};
+  const saved = [];
+  const link = {download: "", click() { saved.push([link.href, link.download]); }};
+  globalThis.document.createElement = () => link;
+  context.mock.method(globalThis.URL, "createObjectURL", () => "blob:playlist");
+  context.mock.method(globalThis.URL, "revokeObjectURL", () => {});
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === "/api/state") {
+      return response;
+    }
+
+    requests.push([path, JSON.parse(options.body)]);
+    return {ok: true, blob: async () => blob};
+  });
+  const cases = [
+    [{play: "Logo channel", playKind: PlaylistKind.LIVE}, {kind: "live", name: "Logo channel"},
+      "Logo channel.m3u"],
+    [{play: 'Saved show "1".mkv', playKind: PlaylistKind.FILE},
+      {kind: "file", name: 'Saved show "1".mkv'}, 'Saved show "1".mkv.m3u']
+  ];
+
+  for (const [dataset, payload, filename] of cases) {
+    requests.length = 0;
+    saved.length = 0;
+    await listeners.get("click")({target: {closest: () => ({dataset})}});
+    assert.deepEqual(requests, [["/api/playlist", payload]]);
+    assert.deepEqual(saved, [["blob:playlist", filename]]);
+    assert.equal(element("error").hidden, true);
+  }
+});
+
+test("play buttons render an accessible green triangle icon", async context => {
+  const {element, state, poll} = await dashboard(context);
+  state.files = [{name: "Saved.ts", modified: 1500, size: 100}];
+  await poll();
+
+  const buttons = [
+    [element("live-channels").innerHTML,
+      /data-play="Logo channel" data-play-kind="live"[^>]*aria-label="Play Logo channel live"/],
+    [element("history").innerHTML,
+      /data-play="Saved\.ts" data-play-kind="file"[^>]*aria-label="Play Saved\.ts"/]
+  ];
+
+  for (const [html, button] of buttons) {
+    assert.match(html, /class="play-button"/);
+    assert.match(html, /class="play-icon"[^>]*><path d="M8 5v14l11-7z"\/>/);
+    assert.match(html, button);
+    assert.doesNotMatch(html, />Play<\/button>/);
+  }
 });
 
 test("API reports server errors", async context => {
@@ -230,6 +300,7 @@ async function dashboard(context) {
     if (!elements.has(id)) {
       elements.set(id, {
         value: "", innerHTML: "",
+        setAttribute(name, value) { this[name] = value; },
         addEventListener: (name, listener) => listeners.set(`${id}:${name}`, listener)
       });
     }
@@ -257,6 +328,7 @@ async function dashboard(context) {
     documentElement: {dataset: {}},
     getElementById: element,
     querySelector: element,
+    createElement: () => ({click() {}}),
     addEventListener: (name, listener) => listeners.set(name, listener)
   };
   context.after(() => { delete globalThis.document; });
@@ -327,6 +399,18 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   assert.equal(element("ai-query").value, "Unsaved query");
 });
 
+test("Stats updates server uptime on refresh", async context => {
+  const {element, state, poll} = await dashboard(context);
+
+  state.uptime_seconds = 0;
+  await poll();
+  assert.equal(element("stats-uptime").textContent, "00:00:00");
+
+  state.uptime_seconds = 90_061;
+  await poll();
+  assert.equal(element("stats-uptime").textContent, "1d 01:01:01");
+});
+
 test("activity shows active processing", async context => {
   const {element, state, poll} = await dashboard(context);
   state.encoding = [
@@ -342,7 +426,7 @@ test("activity shows active processing", async context => {
   assert.match(html, /<progress[^>]*value="35.5"/);
   assert.match(html, /class="encoding-progress"/);
   assert.doesNotMatch(html, /No recordings/);
-  assert.match(html, /data-stop="&lt;video&gt;\.mkv">Stop/);
+  assert.match(html, /data-stop="&lt;video&gt;\.mkv"\s+aria-label="Stop"/);
   assert.equal((html.match(/<progress/g) ?? []).length, 1);
   state.files = [{name: "<video>.mkv", modified: 1500, size: 100}];
   await poll();
@@ -389,8 +473,8 @@ test("activity lists concurrent downloads, verification and encoding", async con
   assert.match(html, /Film to check/);
   assert.match(html, /Film to encode/);
   assert.match(html, /Encoding · 0%/);
-  assert.match(html, /data-stop="test\.mkv" data-recording-id="1">Stop/);
-  assert.match(html, /data-stop="encode\.mkv">Stop/);
+  assert.match(html, /data-stop="test\.mkv" data-recording-id="1"\s+aria-label="Stop"/);
+  assert.match(html, /data-stop="encode\.mkv"\s+aria-label="Stop"/);
   assert.match(html, /<progress class="verifying-progress" max="100"\s+aria-label="Verifying · Film to check">/);
   assert.match(html, /class="encoding-progress"[^>]*value="0"/);
   assert.equal((html.match(/Logo channel · 1 Jan 1970/g) ?? []).length, 3);
@@ -407,10 +491,11 @@ test("dashboard renders logos, programme filters and expired guide rows", async 
   assert.match(html, /Test · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
   assert.match(html, /Up next: Future programme/);
   assert.doesNotMatch(html, /Up next: Finished programme/);
-  assert.match(html, /data-channel-state="disabled">Disable<\/button>/);
+  assert.match(html, /data-channel-state="disabled"\s+aria-label="Disable Logo channel" title="Disable"/);
   assert.doesNotMatch(html, /Disabled channel/);
   assert.match(element("disabled-channels").innerHTML, /<strong>Disabled channel<\/strong>/);
-  assert.match(element("disabled-channels").innerHTML, /data-channel-state="enabled">Enable<\/button>/);
+  assert.match(element("disabled-channels").innerHTML,
+    /data-channel-state="enabled"\s+aria-label="Enable Disabled channel" title="Enable"/);
   assert.equal(element("disabled-count").textContent, 1);
   assert.equal(element("delete-files").disabled, true);
 
@@ -568,7 +653,7 @@ test("downloads show channel, times and progress", async context => {
   assert.match(active, /<strong>Running<\/strong>/);
   assert.match(active, /Logo channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
   assert.match(active, /<progress class="recording-progress" max="100" value="50"\s+aria-label="Downloading · Running">/);
-  assert.match(active, /data-stop="running.ts" data-recording-id="1">Stop<\/button>/);
+  assert.match(active, /data-stop="running.ts" data-recording-id="1"\s+aria-label="Stop"/);
   assert.doesNotMatch(active, /<div class="meta">running\.ts/);
   assert.match(active, /<div class="warning">Capture warning<\/div>/);
 
@@ -583,7 +668,7 @@ test("downloads show channel, times and progress", async context => {
   assert.equal((fallback.match(/<img /g) ?? []).length, 1);
   assert.match(fallback, /No logo · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
   assert.match(fallback, /Unknown channel · 1 Jan 1970, 00:16 → 1 Jan 1970, 00:33<\/div>/);
-  assert.equal((fallback.match(/>Stop<\/button>/g) ?? []).length, state.recordings.length);
+  assert.equal((fallback.match(/title="Stop"/g) ?? []).length, state.recordings.length);
 });
 
 test("manual queue clearing requires confirmation and leaves AI schedules", async context => {
@@ -749,21 +834,18 @@ test("guide refresh blocks duplicate requests and reports failures", async conte
   const refreshSources = listeners.get("refresh-guide:click");
   const refreshing = refreshSources();
   assert.equal(element("refresh-guide").disabled, true);
-  assert.equal(element("refresh-guide").textContent, "Refreshing…");
   await refreshSources();
   assert.deepEqual(refreshRequests, ["/api/refresh"]);
   finishRefresh({ok: true, json: async () => ({ok: true})});
   await refreshing;
   assert.deepEqual(refreshRequests, ["/api/refresh", "/api/state"]);
   assert.equal(element("refresh-guide").disabled, false);
-  assert.equal(element("refresh-guide").textContent, "Refresh guide");
   context.mock.method(globalThis, "fetch", async () => ({
     ok: false, json: async () => ({error: "Refresh unavailable"})
   }));
   await refreshSources();
   assert.equal(element("error").textContent, "Refresh unavailable");
   assert.equal(element("refresh-guide").disabled, false);
-  assert.equal(element("refresh-guide").textContent, "Refresh guide");
 });
 
 test("AI discovery retains its snapshot across polling and reports failures", async context => {

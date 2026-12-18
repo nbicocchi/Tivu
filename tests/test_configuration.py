@@ -103,6 +103,12 @@ class ConfigValueTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"Unknown {section} settings"):
                     load_config(self._path)
 
+    def test_reject_playback(self):
+        self._path.write_text(self._base + '\n[playback]\ncommand = ["mpv"]\n')
+
+        with self.assertRaisesRegex(ValueError, "Unknown configuration sections: playback"):
+            load_config(self._path)
+
     def test_default_interval(self):
         self.assertEqual(self._load("")["refresh_minutes"], 720)
 
@@ -282,7 +288,7 @@ class LlmConfigTests(unittest.TestCase):
     def test_reject_unknown_keys(self):
         base = self._base + "\n[llm]\n"
 
-        for section in ("server", "storage", "sources", "recording", "playback", "time", "llm"):
+        for section in ("server", "storage", "sources", "recording", "encoding", "time", "llm"):
             self._path.write_text(base.replace(f"[{section}]", f"[{section}]\ntypo = 1"))
 
             with self.subTest(section=section), self.assertRaisesRegex(

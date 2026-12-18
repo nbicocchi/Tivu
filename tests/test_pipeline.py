@@ -107,7 +107,7 @@ class PipelineTests(unittest.TestCase):
             self._encoder(),
         ):
             self.assertTrue(started.wait(_TIMEOUT))
-            self._recorder.stop_recording({"source": _NAME})
+            self._recorder.stop_recording({"source": _NAME, "action": "discard"})
             self._wait_removed()
 
         self.assertEqual(list(self._queued.parent.iterdir()), [])

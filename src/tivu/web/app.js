@@ -4,6 +4,7 @@ import {createView} from "./view.js";
 
 const GUIDE_PAGE_SIZE = 100;
 const REFRESH_INTERVAL_MS = 10_000;
+const PLAYLIST_EXTENSION = ".m3u";
 const RESET_MESSAGE = "Clear the guide, schedules, recurring rules and AI preferences? Configuration, video files and encoding jobs are kept.";
 const TAB_SELECTOR = "[data-tab]";
 const TAB_KEYS = Object.freeze({
@@ -13,6 +14,11 @@ const CLEAR_MESSAGES = Object.freeze({
   [RecordingGroup.RECURRING]: ["Delete recurring rules", "Delete all recurring rules and cancel their scheduled episodes. Running recordings and files are kept."],
   [RecordingGroup.MANUAL]: ["Clear manual queue", "Cancel all manual scheduled recordings and delete all recurring rules. Running recordings and files are kept."],
   [RecordingGroup.AI]: ["Reset AI scheduling", "Reset the AI query, scheduled AI recordings and exclusions. Running recordings and files are kept."]
+});
+const CLEAR_ICONS = Object.freeze({
+  [RecordingGroup.RECURRING]: "trash",
+  [RecordingGroup.MANUAL]: "listX",
+  [RecordingGroup.AI]: "trash"
 });
 const clearingGroups = new Set();
 const service = new RecorderService();
@@ -68,6 +74,15 @@ function showError(error) {
   $("error").hidden = false;
 }
 
+function downloadPlaylist(playlist, name) {
+  const url = URL.createObjectURL(playlist);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name}${PLAYLIST_EXTENSION}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function refresh() {
   try {
     state = await service.refresh();
@@ -87,7 +102,6 @@ async function refreshSources() {
   refreshingSources = true;
   $("refresh-guide").disabled = true;
   $("reset-guide").disabled = true;
-  $("refresh-guide").textContent = "Refreshing…";
 
   try {
     await service.refreshSources();
@@ -99,12 +113,11 @@ async function refreshSources() {
     refreshingSources = false;
     $("refresh-guide").disabled = false;
     $("reset-guide").disabled = false;
-    $("refresh-guide").textContent = "Refresh guide";
   }
 }
 
 async function resetGuide() {
-  if (refreshingSources || !await view.confirmAction("Reset guide", RESET_MESSAGE)) {
+  if (refreshingSources || !await view.confirmAction("Reset guide", RESET_MESSAGE, "trash")) {
     return;
   }
 
@@ -159,7 +172,7 @@ async function submitRecording(event) {
 }
 
 async function cancelRecording(id) {
-  if (!await view.confirmAction("Cancel recording", "Remove this recording from the schedule.")) {
+  if (!await view.confirmAction("Cancel recording", "Remove this recording from the schedule.", "cancel")) {
     return;
   }
 
@@ -200,7 +213,7 @@ async function clearRecordings(button) {
   const group = button.dataset.clear;
 
   if (clearingGroups.has(group) || (group === RecordingGroup.AI && aiQueryBusy) ||
-      !await view.confirmAction(...CLEAR_MESSAGES[group])) {
+      !await view.confirmAction(...CLEAR_MESSAGES[group], CLEAR_ICONS[group])) {
     return;
   }
 
@@ -229,7 +242,7 @@ async function clearRecordings(button) {
 async function deleteFiles() {
   // Keep the list of files the user saw while the library continues refreshing.
   const {files, recordings, encoding} = state;
-  if (deletingFiles || !await view.confirmAction("Delete all files", "Permanently delete recorded files. Active recordings are kept.")) {
+  if (deletingFiles || !await view.confirmAction("Delete all files", "Permanently delete recorded files. Active recordings are kept.", "trash")) {
     return;
   }
 
@@ -280,7 +293,7 @@ async function submitAiQuery(event) {
 }
 
 async function resetAiDiscovery() {
-  if (aiGuideBusy || !await view.confirmAction("Reset AI search", "Clear the AI guide query and search results.")) {
+  if (aiGuideBusy || !await view.confirmAction("Reset AI search", "Clear the AI guide query and search results.", "trash")) {
     return;
   }
 
@@ -344,14 +357,8 @@ async function recordingAction(event) {
       return;
     }
 
-    if (button.dataset.live) {
-      await service.playLive(button.dataset.live);
-      $("error").hidden = true;
-      return;
-    }
-
     if (button.dataset.fileDelete) {
-      if (!await view.confirmAction("Delete file", `Permanently delete "${button.dataset.fileDelete}".`)) {
+      if (!await view.confirmAction("Delete file", `Permanently delete "${button.dataset.fileDelete}".`, "trash")) {
         return;
       }
 
@@ -362,7 +369,7 @@ async function recordingAction(event) {
     }
 
     if (button.dataset.seriesDelete) {
-      if (!await view.confirmAction("Delete series", "Delete this recurring recording and cancel its scheduled episodes. Running recordings and files are kept.")) {
+      if (!await view.confirmAction("Delete series", "Delete this recurring recording and cancel its scheduled episodes. Running recordings and files are kept.", "trash")) {
         return;
       }
 
@@ -373,7 +380,8 @@ async function recordingAction(event) {
     }
 
     if (button.dataset.play) {
-      await service.play(button.dataset.play);
+      const name = button.dataset.play;
+      downloadPlaylist(await service.playlist(button.dataset.playKind, name), name);
       $("error").hidden = true;
       return;
     }

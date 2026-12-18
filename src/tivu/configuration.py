@@ -19,7 +19,6 @@ from .domain import (
 )
 
 CONFIG_TEXT_KEY = "_source_text"
-_DEFAULT_PLAYER = ["mpv"]
 _DEFAULT_REFRESH_MINUTES = 720
 _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
@@ -32,7 +31,6 @@ _SECTION_KEYS = {
         "max_parallel", "reconnect_attempts",
         "start_padding_seconds", "end_padding_seconds",
     },
-    "playback": {"command"},
     "encoding": {"enabled", "command"},
     "time": {"timezone"},
     "llm": {"max_results", "max_programmes", "timeout_seconds", "endpoints"},
@@ -257,14 +255,6 @@ def load_config(path=None):
 
     if not _finite(maximum) or maximum <= 0:
         raise ValueError("storage.max_recordings_gb must be a positive finite number")
-
-    playback = config.setdefault("playback", {})
-    command = playback.setdefault("command", _DEFAULT_PLAYER.copy())
-
-    if not isinstance(command, list) or not command or any(
-        not isinstance(part, str) or not part.strip() for part in command
-    ):
-        raise ValueError("playback.command must be a non-empty array of strings")
 
     recording = config["recording"]
 

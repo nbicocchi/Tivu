@@ -8,7 +8,7 @@ An IPTV guide and recorder for Linux.
 
 - Browse M3U channels and the XMLTV guide by channel, genre or title.
 - Schedule individual or recurring recordings, with optional padding.
-- Play live TV and recordings through mpv or VLC; manage files from the dashboard.
+- Download M3U playlists for live TV and recordings; manage files from the dashboard.
 - Optionally use AI to group genres, discover programmes or schedule matches
   when the guide updates. AI sends queries and guide metadata to your chosen model.
 
@@ -17,7 +17,7 @@ An IPTV guide and recorder for Linux.
 ### pipx
 
 Requires Python 3.11+, Git, pipx, FFmpeg (`ffmpeg` and `ffprobe`) and timezone
-data. Install `mpv` for playback.
+data.
 
 ```bash
 git clone https://github.com/nbicocchi/Tivu.git
@@ -36,7 +36,7 @@ python -m venv .venv
 
 ### Arch Linux · AUR packaging
 
-Install `base-devel` and `git`; add `mpv` for playback.
+Install `base-devel` and `git`.
 Build as a regular user:
 
 ```bash
@@ -97,7 +97,6 @@ command = [
 Keep `-f matroska`: output retains its `.mkv` filename, but the temporary
 path has no media extension. Filters, codecs and stream selection are yours;
 output verification requires readable video, not unchanged properties.
-Replace the removed `encoder` and `quality` settings with `command`.
 Set `enabled = false` to publish without encoding.
 
 New recordings keep the same `.mkv` filename throughout:
@@ -105,8 +104,8 @@ New recordings keep the same `.mkv` filename throughout:
 encoding run independently, one video each. **Activity** shows progress.
 Restart clears `downloading/` and resumes the other queues.
 With encoding disabled, Tivu publishes the verified original.
-**Stop** discards the recording. Encoding failures retain the original and
-diagnostics in `to_encode/`; correct the command and restart to retry.
+**Stop** asks whether to keep or discard the recording. Encoding failures
+retain the original and diagnostics in `to_encode/`; fix the command and restart.
 
 ### API
 

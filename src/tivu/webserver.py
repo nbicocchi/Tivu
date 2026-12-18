@@ -6,9 +6,9 @@ from importlib.metadata import version
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,9 +17,11 @@ from starlette.exceptions import HTTPException
 
 from .domain import (
     DEFAULT_SERVER_HOST,
+    FILES_ENDPOINT,
     LOCALHOST,
     LOOPBACK_HOSTS,
     ChannelState,
+    PlaylistKind,
     RecordingGroup,
     RecordingMode,
     StopAction,
@@ -29,6 +31,15 @@ from .http_driver import bind_app
 _LOG = logging.getLogger(__name__)
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _JSON_TYPE = "application/json"
+_PLAYLIST_TYPE = "audio/x-mpegurl"
+_PLAYLIST_EXTENSION = ".m3u"
+_PLAYLIST_ATTACHMENT = "attachment"
+_INLINE = "inline"
+_TS_SUFFIX = ".ts"
+_TS_MEDIA_TYPE = "video/mp2t"
+_CACHE_CONTROL = "Cache-Control"
+_NO_STORE = "no-store"
+_NO_CACHE = "no-cache"
 _MAX_REQUEST_BYTES = 65_536
 _ASSETS = ("app.js", "api.js", "service.js", "theme.js", "view.js", "style.css", "icon.svg")
 _DOCS_PATH = "/docs"
@@ -64,14 +75,17 @@ _Epoch = {"type": "number", "description": "Unix timestamp in seconds"}
 _Empty = Annotated[dict, _object_schema()]
 _Query = Annotated[dict, _object_schema(("query",), query=_Text)]
 _Video = Annotated[dict, _object_schema(("name",), name=_Text)]
-_Channel = Annotated[dict, _object_schema(("channel",), channel=_Text)]
+_Playlist = Annotated[dict, _object_schema(
+    ("kind", "name"), kind=_choice(PlaylistKind), name=_Text,
+)]
 _ChannelChange = Annotated[dict, _object_schema(
     ("channel", "state"), channel=_Text, state=_choice(ChannelState),
 )]
 _Group = Annotated[dict, _object_schema(("group",), group=_choice(RecordingGroup))]
 _Stop = Annotated[dict, _object_schema(
+    ("action",),
     id={"type": "integer", "minimum": 1}, source=_Text,
-    action={**_choice(StopAction), "default": StopAction.DISCARD.value},
+    action=_choice(StopAction),
 )]
 _Schedule = Annotated[dict, _object_schema(
     ("name", "url", "start", "end"), name=_Text, url={"type": "string", "format": "uri"},
@@ -81,6 +95,23 @@ _Schedule = Annotated[dict, _object_schema(
 
 def _error(status, detail, headers=None):
     return JSONResponse({"error": detail}, status_code=status, headers=headers)
+
+
+def _playlist_response(name, playlist):
+    filename = f"{name}{_PLAYLIST_EXTENSION}"
+    encoded = quote(filename, safe="")
+    disposition = (
+        f"{_PLAYLIST_ATTACHMENT}; filename*=utf-8''{encoded}"
+        if encoded != filename
+        else f'{_PLAYLIST_ATTACHMENT}; filename="{filename}"'
+    )
+    return Response(
+        playlist, media_type=_PLAYLIST_TYPE,
+        headers={
+            "Content-Disposition": disposition,
+            _CACHE_CONTROL: _NO_STORE,
+        },
+    )
 
 
 def _check_request(request, allowed):
@@ -146,7 +177,7 @@ def _create_app(recorder, hosts):
             response = await call_next(request)
 
         if response.headers.get("content-type", "").startswith(_JSON_TYPE):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers[_CACHE_CONTROL] = _NO_STORE
         response.headers["X-Content-Type-Options"] = "nosniff"
 
         status = response.status_code
@@ -254,19 +285,25 @@ def _routes(app, recorder):
         """Find programmes without saving preferences or scheduling recordings."""
         return {"programmes": recorder.discover_ai(payload)}
 
-    @app.post("/api/play", tags=["Library"])
-    def play(payload: _Video) -> _Ok:
-        """Play a recorded video."""
-        recorder.play(payload)
-        return {"ok": True}
+    @app.post("/api/playlist", tags=["Library"], response_class=Response)
+    def playlist(payload: _Playlist, request: Request) -> Response:
+        """Return a playlist for a live channel or recorded video."""
+        content = recorder.playlist(payload, str(request.base_url))
+        return _playlist_response(payload["name"], content)
 
-    @app.post("/api/live", tags=["Library"])
-    def live(payload: _Channel) -> _Ok:
-        """Play a live channel."""
-        recorder.play_live(payload)
-        return {"ok": True}
+    @app.get(f"{FILES_ENDPOINT}/{{name}}", tags=["Library"], response_class=FileResponse)
+    def file(name: str) -> FileResponse:
+        """Stream a recorded video with byte-range support."""
+        path = recorder.video_path({"name": name})
+        media_type = _TS_MEDIA_TYPE if path.suffix.lower() == _TS_SUFFIX else None
+        return FileResponse(
+            path, media_type=media_type, filename=name,
+            content_disposition_type=_INLINE,
+        )
 
-    @app.post("/api/files/delete", tags=["Library"])
+    app.add_api_route(f"{FILES_ENDPOINT}/{{name}}", file, methods=["HEAD"], include_in_schema=False)
+
+    @app.post(f"{FILES_ENDPOINT}/delete", tags=["Library"])
     def delete_file(payload: _Video) -> _Ok:
         """Delete a video from the archive."""
         recorder.delete_file(payload)
@@ -274,7 +311,7 @@ def _routes(app, recorder):
 
     async def asset(request: Request):
         name = request.url.path.lstrip("/") or "index.html"
-        return FileResponse(_WEB_ROOT / name)
+        return FileResponse(_WEB_ROOT / name, headers={_CACHE_CONTROL: _NO_CACHE})
 
     for path in ("/", *(f"/{name}" for name in _ASSETS)):
         app.add_api_route(path, asset, methods=["GET"], include_in_schema=False)

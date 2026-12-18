@@ -106,7 +106,7 @@ check
             checkout.mkdir(parents=True)
 
             # Keep build artifacts and local state out of the packaging fixture.
-            for name in ("src", "tests", "docs", "packaging", "scripts"):
+            for name in ("src", "tests", "docs", "packaging"):
                 shutil.copytree(
                     _ROOT / name, checkout / name,
                     ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),

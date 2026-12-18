@@ -35,9 +35,6 @@ command = [
   "-f", "matroska", "{output}",
 ]
 
-[playback]
-command = ["mpv"]
-
 [time]
 timezone = "Europe/Rome"
 

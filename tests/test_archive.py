@@ -27,7 +27,7 @@ class ArchiveTests(unittest.TestCase):
         ], check=True, timeout=_TIMEOUT)
         original = playable.read_bytes()
         stop = Event()
-        archive = ArchiveService(ArchiveDriver(LibraryDriver(None, root), stop), Lock(), stop, Lock())
+        archive = ArchiveService(ArchiveDriver(LibraryDriver(root), stop), Lock(), stop, Lock())
 
         with self.assertLogs("tivu.archive", level="WARNING"):
             archive.run()

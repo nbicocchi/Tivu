@@ -8,6 +8,8 @@
   --border: light-dark(#bdc8d8, #46536a);
   --accent: #2555a4;
   --accent-hover: #3469bf;
+  --play-accent: #1db954;
+  --record-accent: #e53935;
   --encoding-accent: light-dark(#147d52, #57d69a);
   --verification-accent: light-dark(#9a5700, #ffba62);
   --highlight: light-dark(#174e97, #9dc8ff);
@@ -16,7 +18,8 @@
   --button-text: #ffffff;
   --radius: 6px;
   --button-width: 7rem;
-  --results-height: 80vh;
+  --tab-width: 120px;
+  --results-height: 60vh;
   background: var(--background);
   color: var(--text);
 }
@@ -103,6 +106,8 @@ input, select, button, textarea {
 .results-scroll {
   max-height: var(--results-height);
   overflow-y: auto;
+  padding-right: 12px;
+  scrollbar-gutter: stable;
 }
 .results-scroll:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
 
@@ -119,6 +124,28 @@ button {
 button:hover { background: var(--accent-hover); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
+
+/* Square icon buttons with a simple 20px glyph. */
+.play-button, .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  background: transparent;
+  color: var(--text);
+}
+.play-button:hover, .icon-button:hover { background: var(--background); }
+.play-icon { width: 20px; height: 20px; fill: var(--play-accent); }
+.icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-danger { color: var(--record-accent); }
 
 /* A native checkbox provides keyboard support; the track shows both theme choices. */
 .theme-switch {
@@ -189,15 +216,26 @@ button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px;
 }
 
 .tabs {
-  display: flex;
-  flex-wrap: wrap;
-  flex: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--tab-width);
+  width: max-content;
+  max-width: 100%;
   gap: 8px;
 }
 
 #refresh-guide { width: auto; margin-left: auto; }
 
-.tabs button { background: transparent; color: var(--text); }
+.tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: var(--tab-width);
+  white-space: nowrap;
+  background: transparent;
+  color: var(--text);
+}
 .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--highlight); color: var(--button-text); }
 
 .item {
@@ -219,7 +257,6 @@ a { color: var(--highlight); }
 code { overflow-wrap: anywhere; }
 .warning { color: var(--warning); }
 
-#activity { scrollbar-gutter: stable; }
 #activity .item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

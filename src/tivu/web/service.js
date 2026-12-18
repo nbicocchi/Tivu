@@ -16,6 +16,7 @@ export const EncodingPhase = Object.freeze({
   ENCODING: "encoding"
 });
 export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
+export const PlaylistKind = Object.freeze({LIVE: "live", FILE: "file"});
 const UPCOMING_WINDOW_SECONDS = 60 * 60;
 
 export class RecorderService {
@@ -85,12 +86,8 @@ export class RecorderService {
     return this.#api.clearRecordings(group);
   }
 
-  play(name) {
-    return this.#api.play(name);
-  }
-
-  playLive(channel) {
-    return this.#api.playLive(channel);
+  playlist(kind, name) {
+    return this.#api.playlist(kind, name);
   }
 
   setChannelState(channel, state) {

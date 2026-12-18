@@ -1,6 +1,6 @@
 pkgbase = tivu-git
 	pkgdesc = AI-enabled IPTV viewer and recorder
-	pkgver = 0.5.0.r28.4acecf0
+	pkgver = 0.6.0.r29.ecc93d3
 	pkgrel = 1
 	url = https://github.com/nbicocchi/Tivu
 	arch = any
@@ -19,8 +19,6 @@ pkgbase = tivu-git
 	depends = python-pyjwt
 	depends = python-cryptography
 	depends = uvicorn
-	optdepends = mpv: play live channels and recordings (default player)
-	optdepends = vlc: alternative player
 	provides = tivu
 	conflicts = tivu
 	source = tivu::git+https://github.com/nbicocchi/Tivu.git

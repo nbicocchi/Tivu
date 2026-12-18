@@ -1,6 +1,9 @@
-import {RecordingGroup, RecordingMode, Status, ChannelState, EncodingPhase} from "./service.js";
+import {RecordingGroup, RecordingMode, Status, ChannelState, EncodingPhase, PlaylistKind} from "./service.js";
 
 const MILLISECONDS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
+const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 const PERCENT_MAX = 100;
 const BYTES_PER_GB = 1_000_000_000;
 const BYTES_PER_MB = 1_000_000;
@@ -29,8 +32,29 @@ const SOURCES = Object.freeze([
 const ENTITIES = Object.freeze({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 });
+const ICONS = Object.freeze({
+  cancel: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  disable: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  enable: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  listX: '<path d="M16 5H3"/><path d="M16 12H3"/><path d="M16 19H3"/><path d="m18 8 4 4"/><path d="m22 8-4 4"/>',
+  more: '<path d="m6 9 6 6 6-6"/>',
+  record: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3" fill="currentColor"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="1" fill="currentColor"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>'
+});
+const PLAY_ICON = '<svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const DANGER_ICONS = new Set(["record", "stop"]);
 const $ = id => document.getElementById(id);
 const escape = text => String(text ?? "").replace(/[&<>"']/g, c => ENTITIES[c]);
+
+function icon(name) {
+  const danger = DANGER_ICONS.has(name) ? " icon-danger" : "";
+  return `<svg class="icon${danger}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+}
 
 // Pick a unit that keeps small recordings from rounding to zero.
 function formatSize(bytes) {
@@ -47,6 +71,17 @@ function formatSize(bytes) {
   }
 
   return `${bytes} B`;
+}
+
+// Show elapsed time without wrapping after 24 hours.
+function formatUptime(seconds) {
+  const days = Math.floor(seconds / SECONDS_PER_DAY);
+  const hours = Math.floor(seconds % SECONDS_PER_DAY / SECONDS_PER_HOUR);
+  const minutes = Math.floor(seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE);
+  const clock = [hours, minutes, seconds % SECONDS_PER_MINUTE]
+    .map(value => String(value).padStart(2, "0")).join(":");
+
+  return days ? `${days}d ${clock}` : clock;
 }
 
 // Read controller snapshots without owning requests or workflow state.
@@ -88,7 +123,8 @@ export function createView(service, snapshot) {
     const file = row.file ? `<div class="meta">${escape(row.file)}</div>` : "";
 
     return `<div class="item">${recordingDetails(row, file)}
-      <div class="actions"><button data-cancel="${row.id}">Cancel</button></div>
+      <div class="actions"><button class="icon-button" data-cancel="${row.id}"
+        aria-label="Cancel ${escape(row.name)}" title="Cancel">${icon("cancel")}</button></div>
       </div>`;
   }
 
@@ -97,11 +133,14 @@ export function createView(service, snapshot) {
     const scheduled = service.isScheduled(row, state.recordings);
     const channel = state.channels.find(channel => channel.url === row.url);
     let label = "Record";
+    let iconName = "record";
 
     if (scheduled) {
       label = "Scheduled";
+      iconName = "check";
     } else if (!row.end) {
       label = "End time unavailable";
+      iconName = "clock";
     }
 
     return `<div class="item"><div class="channel-details">
@@ -109,7 +148,8 @@ export function createView(service, snapshot) {
       <div class="details"><strong>${escape(row.title)}</strong>
       <div class="meta">${escape(row.channel)} · ${escape(format(row.start))} → ${escape(format(row.end))}</div>
       <details><summary>Description</summary><p>${escape(row.description || "No description available.")}</p></details>
-      </div></div><button data-${source}="${row.id}" ${scheduled || !row.end ? "disabled" : ""}>${label}</button></div>`;
+      </div></div><button class="icon-button" data-${source}="${row.id}"
+        aria-label="${label}" title="${label}"${scheduled || !row.end ? " disabled" : ""}>${icon(iconName)}</button></div>`;
   }
 
   function activityHTML(row) {
@@ -121,9 +161,11 @@ export function createView(service, snapshot) {
     let stop = "";
 
     if (row.phase === Status.RECORDING) {
-      stop = `<button data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}">Stop</button>`;
+      stop = `<button class="icon-button" data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}"
+        aria-label="Stop" title="Stop">${icon("stop")}</button>`;
     } else if (row.can_stop || row.phase === EncodingPhase.ENCODING) {
-      stop = `<button data-stop="${escape(row.source)}">Stop</button>`;
+      stop = `<button class="icon-button" data-stop="${escape(row.source)}"
+        aria-label="Stop" title="Stop">${icon("stop")}</button>`;
     }
 
     return `<div class="item">${recordingDetails(row, phase + encoder)}
@@ -209,7 +251,8 @@ export function createView(service, snapshot) {
       return `<div class="item"><div class="channel-details">${channelIcon(channel)}
         <div class="details"><strong>${escape(row.title)}</strong>
         <div class="meta">${escape(row.channel)} · All episodes</div>
-        </div></div><button data-series-delete="${row.id}">Delete</button></div>`;
+        </div></div><button class="icon-button" data-series-delete="${row.id}"
+          aria-label="Delete ${escape(row.title)}" title="Delete series">${icon("trash")}</button></div>`;
     }).join("");
 
     const groups = [
@@ -236,8 +279,10 @@ export function createView(service, snapshot) {
     $("history").innerHTML = state.files.map(row =>
       `<div class="item"><div class="details"><strong>${escape(row.name)}</strong>
         <div class="meta">${escape(format(row.modified))} · ${formatSize(row.size)}</div>
-        </div><div class="actions"><button data-play="${escape(row.name)}">Play</button>
-        <button data-file-delete="${escape(row.name)}"${protectedFiles.has(row.name) ? " disabled" : ""}>Delete</button></div></div>`
+        </div><div class="actions"><button class="play-button" data-play="${escape(row.name)}" data-play-kind="${PlaylistKind.FILE}"
+        aria-label="Play ${escape(row.name)}" title="Play">${PLAY_ICON}</button>
+        <button class="icon-button" data-file-delete="${escape(row.name)}"${protectedFiles.has(row.name) ? " disabled" : ""}
+        aria-label="Delete ${escape(row.name)}" title="Delete">${icon("trash")}</button></div></div>`
     ).join("") || "<p>No recorded files.</p>";
   }
 
@@ -276,8 +321,9 @@ export function createView(service, snapshot) {
          ${row.upcoming.map(programme => `<div class="meta">Up next: ${escape(programme.title)}
            · ${escape(format(programme.start))} → ${escape(format(programme.end))}</div>`).join("")}
         </div></div><div class="actions">
-        <button data-live="${escape(row.name)}" aria-label="Play ${escape(row.name)} live">Play</button>
-        <button data-channel="${escape(row.name)}" data-channel-state="${ChannelState.DISABLED}">Disable</button>
+        <button class="play-button" data-play="${escape(row.name)}" data-play-kind="${PlaylistKind.LIVE}" aria-label="Play ${escape(row.name)} live" title="Play live">${PLAY_ICON}</button>
+        <button class="icon-button" data-channel="${escape(row.name)}" data-channel-state="${ChannelState.DISABLED}"
+          aria-label="Disable ${escape(row.name)}" title="Disable">${icon("disable")}</button>
         </div></div>`
     ).join("") || "<p>No matching channels. Source data may still be loading.</p>";
 
@@ -287,7 +333,8 @@ export function createView(service, snapshot) {
     $("disabled-channels").innerHTML = disabled.map(row =>
       `<div class="item"><div class="channel-details">${channelIcon(row)}
         <div class="details"><strong>${escape(row.name)}</strong></div></div>
-        <button data-channel="${escape(row.name)}" data-channel-state="${ChannelState.ENABLED}">Enable</button></div>`
+        <button class="icon-button" data-channel="${escape(row.name)}" data-channel-state="${ChannelState.ENABLED}"
+          aria-label="Enable ${escape(row.name)}" title="Enable">${icon("enable")}</button></div>`
     ).join("") || "<p>No disabled channels.</p>";
   }
 
@@ -318,11 +365,18 @@ export function createView(service, snapshot) {
     const secondaryButton = $("choice-secondary");
     $("choice-title").textContent = title;
     $("choice-details").textContent = details;
-    primaryButton.textContent = primary.label;
+    primaryButton.innerHTML = icon(primary.icon);
     primaryButton.value = primary.value;
-    secondaryButton.textContent = secondary?.label ?? "";
+    primaryButton.title = primary.label;
+    primaryButton.setAttribute("aria-label", primary.label);
+    secondaryButton.innerHTML = secondary ? icon(secondary.icon) : "";
     secondaryButton.value = secondary?.value ?? Choice.CANCEL;
     secondaryButton.hidden = !secondary;
+
+    if (secondary) {
+      secondaryButton.title = secondary.label;
+      secondaryButton.setAttribute("aria-label", secondary.label);
+    }
 
     // Reset the choice so Escape cancels even after a previous confirmation.
     dialog.returnValue = Choice.CANCEL;
@@ -338,18 +392,27 @@ export function createView(service, snapshot) {
     }
   }
 
-  async function confirmAction(label, details) {
-    const choice = await showChoice(`${label}?`, details, {label, value: Choice.CONFIRM});
+  async function confirmAction(label, details, iconName = "check") {
+    const choice = await showChoice(
+      `${label}?`, details, {label, value: Choice.CONFIRM, icon: iconName}
+    );
     return choice === Choice.CONFIRM;
   }
 
   function chooseStop(phase) {
     const {title, details, discard, keep} = STOP_TEXT[phase];
-    return showChoice(title, details, {label: discard, value: Choice.DISCARD}, {label: keep, value: Choice.KEEP});
+    return showChoice(
+      title, details,
+      {label: discard, value: Choice.DISCARD, icon: "trash"},
+      {label: keep, value: Choice.KEEP, icon: "check"}
+    );
   }
 
   function render() {
     const {state} = snapshot();
+
+    $("stats-uptime").textContent =
+      state.uptime_seconds == null ? "—" : formatUptime(state.uptime_seconds);
 
     for (const id of ["version", "stats-version"]) {
       $(id).textContent = state.version ?? "";

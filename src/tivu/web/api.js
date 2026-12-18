@@ -4,19 +4,20 @@ const REFRESH_PATH = "/api/refresh";
 const RESET_PATH = "/api/reset";
 const RECORDINGS_PATH = "/api/recordings";
 const STOP_RECORDING_PATH = "/api/recordings/stop";
-const PLAY_PATH = "/api/play";
-const LIVE_PATH = "/api/live";
+const FILES_PATH = "/api/files";
+const PLAYLIST_PATH = "/api/playlist";
 const CHANNEL_STATE_PATH = "/api/channels/state";
 const SERIES_PATH = "/api/series";
-const DELETE_FILE_PATH = "/api/files/delete";
+const DELETE_FILE_PATH = `${FILES_PATH}/delete`;
 const AI_QUERY_PATH = "/api/ai/query";
 const AI_RUN_PATH = "/api/ai/run";
 const AI_DISCOVER_PATH = "/api/ai/discover";
 const METHOD = Object.freeze({GET: "GET", POST: "POST"});
+const DEFAULT_ERROR = "Unable to load dashboard";
 
 // Keep HTTP details out of application and rendering code.
 export class RecorderAPI {
-  async #request(path, method, payload) {
+  async #send(path, method, payload) {
     const options = {method};
 
     if (method === METHOD.POST) {
@@ -25,13 +26,18 @@ export class RecorderAPI {
     }
 
     const response = await fetch(path, options);
-    const result = await response.json();
 
     if (!response.ok) {
-      throw new Error(result.error || "Unable to load dashboard");
+      const result = await response.json();
+      throw new Error(result.error || DEFAULT_ERROR);
     }
 
-    return result;
+    return response;
+  }
+
+  async #request(path, method, payload) {
+    const response = await this.#send(path, method, payload);
+    return response.json();
   }
 
   state() {
@@ -78,12 +84,9 @@ export class RecorderAPI {
     return this.#request(`${SERIES_PATH}/${id}/delete`, METHOD.POST, {});
   }
 
-  play(name) {
-    return this.#request(PLAY_PATH, METHOD.POST, {name});
-  }
-
-  playLive(channel) {
-    return this.#request(LIVE_PATH, METHOD.POST, {channel});
+  async playlist(kind, name) {
+    const response = await this.#send(PLAYLIST_PATH, METHOD.POST, {kind, name});
+    return response.blob();
   }
 
   setChannelState(channel, state) {

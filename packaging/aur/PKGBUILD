@@ -1,6 +1,6 @@
 # Maintainer: Nicola Bicocchi <nbicocchi@unimore.it>
 pkgname=tivu-git
-pkgver=0.5.0.r28.4acecf0
+pkgver=0.6.0.r29.ecc93d3
 pkgrel=1
 pkgdesc='AI-enabled IPTV viewer and recorder'
 arch=('any')
@@ -12,10 +12,6 @@ depends=(
 )
 makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('nodejs')
-optdepends=(
-  'mpv: play live channels and recordings (default player)'
-  'vlc: alternative player'
-)
 provides=('tivu')
 conflicts=('tivu')
 source=(

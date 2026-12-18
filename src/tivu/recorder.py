@@ -5,7 +5,7 @@ import math
 import threading
 import time
 from importlib.metadata import version
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from .archive import ArchiveService
 from .archive_driver import ArchiveDriver
@@ -13,10 +13,12 @@ from .capture_driver import CaptureDriver
 from .configuration import CONFIG_TEXT_KEY
 from .domain import (
     CAPTURE_EXTENSION,
+    FILES_ENDPOINT,
     HTTP_SCHEMES,
     MAX_NAME_LENGTH,
     SECONDS_PER_MINUTE,
     ChannelState,
+    PlaylistKind,
     RecordingFolder,
     RecordingGroup,
     RecordingMode,
@@ -24,12 +26,13 @@ from .domain import (
 )
 from .encoding_driver import EncodingDriver
 from .guide import GuideService
-from .library_driver import LibraryDriver, PlaybackDriver, StorageDriver
+from .library_driver import LibraryDriver, StorageDriver
 from .llm import LlmDriver
 from .pipeline import Pipeline
 from .pipeline_driver import PipelineDriver
 from .scheduler import Scheduler
 from .source_driver import SourceReader
+from .sources import format_playlist
 from .storage import Store
 
 _LOG = logging.getLogger(__name__)
@@ -37,6 +40,7 @@ _LOG = logging.getLogger(__name__)
 
 class Recorder:
     def __init__(self, config, store=None, reader=None, captures=None):
+        self._started_at = time.monotonic()
         self._config = config
         self._llm = LlmDriver(config["llm"])
         self._store = store if store is not None else Store(config["storage"]["database"])
@@ -46,8 +50,7 @@ class Recorder:
         directory = config["storage"]["recordings_directory"]
         self._captures = captures if captures is not None else CaptureDriver(directory)
         self._stop_event = threading.Event()
-        self._player = PlaybackDriver(config["playback"]["command"])
-        self._library = LibraryDriver(self._player, config["storage"]["recordings_directory"])
+        self._library = LibraryDriver(config["storage"]["recordings_directory"])
         self._storage = StorageDriver(
             config["storage"]["recordings_directory"], config["storage"]["max_recordings_gb"],
         )
@@ -134,7 +137,10 @@ class Recorder:
     def stop_recording(self, payload):
         recording_id = payload.get("id")
         source = payload.get("source")
-        action = StopAction(payload.get("action", StopAction.DISCARD))
+        if "action" not in payload:
+            raise ValueError("Choose how to stop the recording")
+
+        action = StopAction(payload["action"])
 
         if recording_id is not None and (
             not isinstance(recording_id, int) or isinstance(recording_id, bool) or recording_id <= 0
@@ -185,17 +191,24 @@ class Recorder:
         self._store.set_channel_state(name, state, time.time())
         _LOG.info("Channel state changed: channel=%s state=%s", name, state.value)
 
-    def play(self, payload):
+    def video_path(self, payload):
         filename = payload.get("name")
 
         if not isinstance(filename, str) or not filename:
             raise ValueError("Enter a video filename")
 
-        self._library.play(filename)
-        _LOG.info("Recording playback started: file=%s", filename)
+        return self._library.video(filename)
 
-    def play_live(self, payload):
-        name = payload.get("channel")
+    def playlist(self, payload, base_url):
+        kind = PlaylistKind(payload.get("kind"))
+
+        if kind == PlaylistKind.LIVE:
+            return self._live_playlist(payload)
+
+        return self._file_playlist(payload, base_url)
+
+    def _live_playlist(self, payload):
+        name = payload.get("name")
 
         if not isinstance(name, str) or not name:
             raise ValueError("Choose a channel")
@@ -206,8 +219,14 @@ class Recorder:
         if channel is None or channel["state"] == ChannelState.DISABLED:
             raise ValueError("Channel unavailable")
 
-        self._player.play(channel["url"])
-        _LOG.info("Live playback started: channel=%s", name)
+        _LOG.info("Live playlist requested: channel=%s", name)
+        return format_playlist(name, channel["url"])
+
+    def _file_playlist(self, payload, base_url):
+        path = self.video_path(payload)
+        url = f"{base_url.rstrip('/')}{FILES_ENDPOINT}/{quote(path.name, safe='')}"
+        _LOG.info("Recording playlist requested: file=%s", path.name)
+        return format_playlist(path.name, url)
 
     def delete_file(self, payload):
         filename = payload.get("name")
@@ -286,6 +305,7 @@ class Recorder:
 
         return {
             "version": version("tivu"),
+            "uptime_seconds": int(time.monotonic() - self._started_at),
             "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
             "timezone": self._config["time"]["timezone"],
             "recordings_directory": self._captures.directory,

@@ -1,11 +1,13 @@
 import json
 import logging
 import socket
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from http import HTTPStatus
+from pathlib import Path
 from unittest.mock import Mock, call
 
 from tivu.webserver import make_server
@@ -93,6 +95,7 @@ class WebserverTests(unittest.TestCase):
                 self._base + path, timeout=_REQUEST_TIMEOUT,
             ) as response:
                 self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
                 self.assertTrue(response.read())
 
         self.assertEqual(self._recorder.mock_calls, [])
@@ -152,11 +155,10 @@ class WebserverTests(unittest.TestCase):
             ("/api/reset", "reset_guide", {}, ()),
             ("/api/ai/query", "save_ai_query", query, (query,)),
             ("/api/ai/run", "run_ai", {}, ()),
-            ("/api/play", "play", video, (video,)),
-            ("/api/live", "play_live", channel, (channel,)),
             ("/api/channels/state", "set_channel_state", channel, (channel,)),
             ("/api/files/delete", "delete_file", video, (video,)),
-            ("/api/recordings/stop", "stop_recording", {"source": "video.mkv"}, ({"source": "video.mkv"},)),
+            ("/api/recordings/stop", "stop_recording",
+             {"source": "video.mkv", "action": "discard"}, ({"source": "video.mkv", "action": "discard"},)),
             ("/api/series/7/delete", "delete_series", {}, (7,)),
             ("/api/recordings/7/cancel", "cancel", {}, (7,)),
             ("/api/recordings/clear", "clear_recordings", group, (group,)),
@@ -170,6 +172,59 @@ class WebserverTests(unittest.TestCase):
                 self.assertEqual(json.load(response), {"ok": True})
                 self.assertEqual(self._recorder.mock_calls, [getattr(call, method)(*args)])
 
+    def test_recording_file(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        video = directory / "video.ts"
+        video.write_bytes(b"0123456789")
+        self._recorder.video_path.return_value = video
+
+        with urllib.request.urlopen(self._base + "/api/files/video.ts", timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertEqual(response.headers.get_content_type(), "video/mp2t")
+            self.assertEqual(
+                response.headers["Content-Disposition"],
+                'inline; filename="video.ts"',
+            )
+            self.assertEqual(response.headers["Accept-Ranges"], "bytes")
+            self.assertEqual(response.headers["Content-Length"], "10")
+            self.assertEqual(response.read(), b"0123456789")
+
+        self._recorder.video_path.assert_called_once_with({"name": "video.ts"})
+
+        request = urllib.request.Request(self._base + "/api/files/video.ts", method="HEAD")
+        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertEqual(response.headers["Content-Length"], "10")
+            self.assertEqual(response.read(), b"")
+
+        request = urllib.request.Request(
+            self._base + "/api/files/video.ts", headers={"Range": "bytes=2-5"},
+        )
+        with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+            self.assertEqual(response.status, HTTPStatus.PARTIAL_CONTENT)
+            self.assertEqual(response.headers["Content-Range"], "bytes 2-5/10")
+            self.assertEqual(response.read(), b"2345")
+
+    def test_playlist(self):
+        playlist = "#EXTM3U\n#EXTINF:-1,Channel One\nhttps://example.com/one\n"
+        self._recorder.playlist.return_value = playlist
+        cases = (
+            ({"kind": "live", "name": "Cinema"}, 'attachment; filename="Cinema.m3u"'),
+            ({"kind": "file", "name": "Recorded show.ts"},
+             "attachment; filename*=utf-8''Recorded%20show.ts.m3u"),
+        )
+
+        for payload, disposition in cases:
+            self._recorder.reset_mock()
+            with self.subTest(payload=payload), self._post("/api/playlist", payload) as response:
+                self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertEqual(response.headers.get_content_type(), "audio/x-mpegurl")
+                self.assertEqual(response.headers["Content-Disposition"], disposition)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(response.read().decode(), playlist)
+
+            self._recorder.playlist.assert_called_once_with(payload, self._base + "/")
+
     def test_application_errors(self):
         cases = (
             (ValueError, HTTPStatus.BAD_REQUEST),
@@ -179,10 +234,22 @@ class WebserverTests(unittest.TestCase):
             (RuntimeError, HTTPStatus.SERVICE_UNAVAILABLE),
         )
         for failure, status in cases:
-            self._recorder.play.side_effect = failure("Unavailable")
+            self._recorder.video_path.side_effect = failure("Unavailable")
 
             with self.subTest(failure=failure), self.assertRaises(urllib.error.HTTPError) as error:
-                self._post("/api/play", {"name": "video.ts"})
+                urllib.request.urlopen(
+                    self._base + "/api/files/video.ts", timeout=_REQUEST_TIMEOUT,
+                )
+
+            with error.exception as response:
+                self.assertEqual(response.status, status)
+                self.assertEqual(json.load(response), {"error": "Unavailable"})
+
+        for failure, status in cases:
+            self._recorder.playlist.side_effect = failure("Unavailable")
+
+            with self.subTest(failure=failure), self.assertRaises(urllib.error.HTTPError) as error:
+                self._post("/api/playlist", {"kind": "file", "name": "video.ts"})
 
             with error.exception as response:
                 self.assertEqual(response.status, status)
@@ -193,7 +260,7 @@ class WebserverTests(unittest.TestCase):
             self._post("/api/files/process", {})
 
         with error.exception as response:
-            self.assertEqual(response.status, HTTPStatus.NOT_FOUND)
+            self.assertEqual(response.status, HTTPStatus.METHOD_NOT_ALLOWED)
 
         self.assertEqual(self._recorder.mock_calls, [])
 
@@ -203,7 +270,11 @@ class WebserverTests(unittest.TestCase):
 
         self.assertIn("get", paths["/health"])
         self.assertIn("get", paths["/api/state"])
+        self.assertIn("get", paths["/api/files/{name}"])
+        self.assertIn("post", paths["/api/playlist"])
         self.assertIn("post", paths["/api/recordings/{recording_id}/cancel"])
+        self.assertNotIn("/api/live", paths)
+        self.assertNotIn("/api/play", paths)
         self.assertNotIn("/api/files/process", paths)
         schema = paths["/api/recordings"]["post"]["requestBody"]["content"][_JSON_TYPE]["schema"]
         self.assertEqual(schema["required"], ["name", "url", "start", "end"])

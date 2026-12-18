@@ -76,6 +76,11 @@ class RecordingGroup(str, Enum):
     AI = "ai-scheduled"
 
 
+class PlaylistKind(str, Enum):
+    LIVE = "live"
+    FILE = "file"
+
+
 class LlmDriverType(str, Enum):
     OPENAI = "openai"
     COMPATIBLE = "openai-compatible"
@@ -86,6 +91,7 @@ SECONDS_PER_MINUTE = 60
 HTTP_SCHEMES = ("http", "https")
 DEFAULT_SERVER_HOST = "127.0.0.1"
 LOCALHOST = "localhost"
+FILES_ENDPOINT = "/api/files"
 LOOPBACK_HOSTS = (DEFAULT_SERVER_HOST, LOCALHOST, "::1")
 BYTES_PER_GB = 1_000_000_000
 DEFAULT_MAX_GB = 100

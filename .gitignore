@@ -25,7 +25,8 @@ __pycache__/
 /htmlcov/
 /.playwright-mcp/
 
-# Arch package build outputs.
+# Package build outputs.
+/packaging/debian/dist/
 /packaging/aur/src/
 /packaging/aur/pkg/
 /packaging/aur/tivu/

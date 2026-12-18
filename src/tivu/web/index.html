@@ -35,21 +35,34 @@
     <div class="dashboard-toolbar">
       <nav class="tabs" role="tablist" aria-label="Dashboard">
         <button id="tab-channels" role="tab" aria-selected="true" aria-controls="panel-channels"
-          data-tab="channels">Channels</button>
+          data-tab="channels">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="7" width="20" height="15" rx="2"/><path d="m17 2-5 5-5-5"/>
+          </svg>Channels</button>
         <button id="tab-guide" role="tab" aria-selected="false" aria-controls="panel-guide" tabindex="-1"
-          data-tab="guide">Guide</button>
+          data-tab="guide">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/>
+            <path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/>
+            <path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>
+          </svg>Guide</button>
         <button id="tab-scheduled" role="tab" aria-selected="false" aria-controls="panel-scheduled" tabindex="-1"
-          data-tab="scheduled">Schedule</button>
+          data-tab="scheduled">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>
+            <path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>
+          </svg>Schedule</button>
         <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1"
-          data-tab="history">Files</button>
+          data-tab="history">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+          </svg>Files</button>
         <button id="tab-stats" role="tab" aria-selected="false" aria-controls="panel-stats" tabindex="-1"
-          data-tab="stats" aria-label="Stats" title="Stats">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          data-tab="stats">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M10 2h4l.5 3 1.5.9 2.8-1 2 3.4-2.3 2v3.4l2.3 2-2 3.4-2.8-1-1.5.9-.5 3h-4l-.5-3-1.5-.9-2.8 1-2-3.4 2.3-2v-3.4l-2.3-2 2-3.4 2.8 1 1.5-.9Z"/>
             <circle cx="12" cy="12" r="3"/>
-          </svg>
-        </button>
+          </svg>Stats</button>
       </nav>
     </div>
     <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
@@ -59,11 +72,25 @@
           aria-label="Source statistics"></div>
         <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
         <p><strong>AI</strong> · <span id="ai-status"></span></p>
+        <p><strong>Uptime</strong> · <span id="stats-uptime"></span></p>
         <p><strong>Version</strong> · <span id="stats-version"></span></p>
-        <button id="refresh-guide" type="button"
-          title="Download channels and programme guide; run AI updates when signed in">Refresh guide</button>
-        <button id="reset-guide" type="button"
-          title="Clear guide and schedules; keep configuration, video files and encoding jobs">Reset guide</button>
+        <button id="refresh-guide" class="icon-button" type="button" aria-label="Refresh guide"
+          title="Download channels and programme guide; run AI updates when signed in">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+            <path d="M21 3v5h-5"/>
+            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+            <path d="M8 16H3v5"/>
+          </svg>
+        </button>
+        <button id="reset-guide" class="icon-button" type="button" aria-label="Reset guide"
+          title="Clear guide and schedules; keep configuration, video files and encoding jobs">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            <path d="M10 11v6"/><path d="M14 11v6"/>
+          </svg>
+        </button>
       </section>
       <section>
         <h2>Configuration</h2>
@@ -96,14 +123,24 @@
     <div id="panel-scheduled" role="tabpanel" aria-labelledby="tab-scheduled" hidden>
       <section id="ai-section" hidden>
         <div class="section-heading">
-          <h2>Scheduled recordings (AI)</h2><button id="clear-ai-scheduled" data-clear="ai-scheduled"
-            aria-label="Reset AI query" disabled>Reset query</button>
+          <h2>Scheduled recordings (AI)</h2><button id="clear-ai-scheduled" class="icon-button" data-clear="ai-scheduled"
+            aria-label="Reset AI query" title="Reset AI query" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+              <path d="M10 11v6"/><path d="M14 11v6"/>
+            </svg>
+          </button>
         </div>
         <p>Save your interests to automatically schedule recordings after each guide update.</p>
         <form id="ai-query-form">
           <label>Query<textarea id="ai-query" rows="1"
               placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
-          <button id="ai-run" type="submit">Save</button>
+          <button id="ai-run" class="icon-button" type="submit" aria-label="Save" title="Save">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </button>
         </form>
         <p id="ai-query-status" role="status"></p>
         <div id="ai-scheduled" class="results-scroll" role="region" tabindex="0"
@@ -112,8 +149,14 @@
       <section>
         <div class="section-heading">
           <h2>Scheduled recordings</h2>
-          <button id="clear-scheduled" data-clear="scheduled"
-            aria-label="Cancel all manual scheduled recordings and recurring rules" disabled>Cancel all</button>
+          <button id="clear-scheduled" class="icon-button" data-clear="scheduled"
+            aria-label="Cancel all manual scheduled recordings and recurring rules"
+            title="Cancel all manual scheduled recordings and recurring rules" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M16 5H3"/><path d="M16 12H3"/><path d="M16 19H3"/>
+              <path d="m18 8 4 4"/><path d="m22 8-4 4"/>
+            </svg>
+          </button>
         </div>
         <p>Manage your manually scheduled recordings and recurring rules.</p>
         <div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">
@@ -124,8 +167,14 @@
     </div>
     <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
       <div class="section-heading">
-        <h2>Recorded files</h2><button id="delete-files" data-files-delete
-          aria-label="Delete all recorded files" disabled>Delete all</button>
+        <h2>Recorded files</h2><button id="delete-files" class="icon-button" data-files-delete
+          aria-label="Delete all recorded files" title="Delete all recorded files" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            <path d="M10 11v6"/><path d="M14 11v6"/>
+          </svg>
+        </button>
       </div>
       <p>Play or delete recordings stored on disk.</p>
       <div id="history" class="results-scroll" role="region" tabindex="0"
@@ -134,14 +183,24 @@
     <div id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
       <section id="ai-guide-section" hidden>
         <div class="section-heading">
-          <h2>Programme guide (AI)</h2><button id="clear-ai-guide" type="button"
-            aria-label="Reset AI guide query">Reset query</button>
+          <h2>Programme guide (AI)</h2><button id="clear-ai-guide" class="icon-button" type="button"
+            aria-label="Reset AI guide query" title="Reset AI guide query">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+              <path d="M10 11v6"/><path d="M14 11v6"/>
+            </svg>
+          </button>
         </div>
         <p>Find programmes matching your interests without automatic scheduling.</p>
         <form id="ai-guide-form">
           <label>Query<textarea id="ai-guide-query" rows="1" required
               placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
-          <button id="ai-guide-search" type="submit">Search</button>
+          <button id="ai-guide-search" class="icon-button" type="submit" aria-label="Search" title="Search">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </button>
         </form>
         <p id="ai-guide-status" role="status"></p>
         <div id="ai-guide-results" class="results-scroll" role="region" tabindex="0"
@@ -160,7 +219,9 @@
           <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
         </div>
         <div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"></div>
-        <button id="more" hidden>Show more</button>
+        <button id="more" class="icon-button" aria-label="Show more" title="Show more" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </section>
     </div>
   </main>
@@ -175,17 +236,25 @@
         </select>
       </label>
       <p>Recurring recordings remain until you delete them.</p>
-      <button type="submit">Record</button>
-      <button type="button" id="record-dismiss">Cancel</button>
+      <button class="icon-button" type="submit" aria-label="Record" title="Record">
+        <svg class="icon icon-danger" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3" fill="currentColor"/>
+        </svg>
+      </button>
+      <button class="icon-button" type="button" id="record-dismiss" aria-label="Cancel" title="Cancel">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </form>
   </dialog>
   <dialog id="choice-dialog" aria-labelledby="choice-title" aria-describedby="choice-details">
     <h2 id="choice-title"></h2>
     <p id="choice-details"></p>
     <form method="dialog">
-      <button value="" autofocus>Cancel</button>
-      <button id="choice-primary"></button>
-      <button id="choice-secondary" hidden></button>
+      <button class="icon-button" value="" autofocus aria-label="Cancel" title="Cancel">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+      <button class="icon-button" id="choice-primary"></button>
+      <button class="icon-button" id="choice-secondary" hidden></button>
     </form>
   </dialog>
 </body>

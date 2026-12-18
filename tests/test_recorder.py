@@ -108,7 +108,9 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(state["programmes"], [])
 
         with self.assertRaises(ValueError):
-            self._recorder.play_live({"channel": name})
+            self._recorder.playlist(
+                {"kind": "live", "name": name}, "http://tivu.test/",
+            )
 
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.ENABLED})
         self.assertEqual(self._recorder.state()["channels"][0]["state"], ChannelState.ENABLED)
@@ -439,6 +441,14 @@ class RecorderTests(unittest.TestCase):
 
         version.assert_called_once_with("tivu")
 
+    def test_uptime_state(self):
+        with patch("tivu.recorder.time.monotonic", return_value=100) as clock:
+            recorder = Recorder(self._config)
+            self.assertEqual(recorder.state()["uptime_seconds"], 0)
+
+            clock.return_value += 95.5
+            self.assertEqual(recorder.state()["uptime_seconds"], 95)
+
     def test_config_summary(self):
         self._config["llm"]["api_key"] = "private"
         summary = self._recorder.state()["configuration"]
@@ -525,46 +535,58 @@ class RecorderTests(unittest.TestCase):
         video.unlink()
         self.assertEqual(self._recorder.state()["files"], [])
 
-    def test_play_configured_player(self):
+    def test_video_path(self):
         directory = Path(self._config["storage"]["recordings_directory"])
         video = directory / "- recording.ts"
         video.touch()
-        self._config["playback"]["command"] = ["vlc", "--play-and-exit"]
         recorder = Recorder(self._config)
 
-        with patch("tivu.library_driver.subprocess.Popen") as launch:
-            recorder.play({"name": video.name})
-            self.assertEqual(
-                launch.call_args.args[0], ["vlc", "--play-and-exit", str(video)],
-            )
+        self.assertEqual(recorder.video_path({"name": video.name}), video.resolve())
 
-    def test_play_live_channel(self):
+    def test_live_playlist_channel(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         self._store.save_source(Source.CHANNELS, channels, [], time.time())
 
-        with patch("tivu.library_driver.subprocess.Popen") as launch:
-            self._recorder.play_live({"channel": channels[0]["name"]})
-            self.assertEqual(launch.call_args.args[0], ["mpv", channels[0]["url"]])
+        playlist = self._recorder.playlist(
+            {"kind": "live", "name": channels[0]["name"]}, "http://tivu.test/",
+        )
+        self.assertEqual(
+            playlist,
+            f"#EXTM3U\n#EXTINF:-1,{channels[0]['name']}\n{channels[0]['url']}\n",
+        )
+
+    def test_file_playlist(self):
+        directory = Path(self._config["storage"]["recordings_directory"])
+        video = directory / "Recorded show.ts"
+        video.touch()
+
+        playlist = self._recorder.playlist(
+            {"kind": "file", "name": video.name}, "http://127.0.0.1:8080/",
+        )
+        self.assertEqual(
+            playlist,
+            "#EXTM3U\n#EXTINF:-1,Recorded show.ts\n"
+            "http://127.0.0.1:8080/api/files/Recorded%20show.ts\n",
+        )
 
     def test_unknown_live_channel(self):
         for channel in ("Unknown", "", None, [], _STREAM_URL):
-            with self.subTest(channel=channel), patch("tivu.library_driver.subprocess.Popen") as launch:
-                with self.assertRaises(ValueError):
-                    self._recorder.play_live({"channel": channel})
+            with (
+                self.subTest(channel=channel),
+                self.assertRaises(ValueError),
+            ):
+                self._recorder.playlist(
+                    {"kind": "live", "name": channel}, "http://tivu.test/",
+                )
 
-                launch.assert_not_called()
-
-    def test_play_rejects_bad_files(self):
+    def test_video_rejects_bad_files(self):
         directory = Path(self._config["storage"]["recordings_directory"])
         (directory / "capture.log").touch()
         (directory / "outside.ts").symlink_to(_ROOT / "recorder.py")
 
         for name in ("../outside.ts", "outside.ts", "missing.ts", "capture.log", "", None):
-            with self.subTest(name=name), patch("tivu.library_driver.subprocess.Popen") as launch:
-                with self.assertRaises((ValueError, OSError)):
-                    self._recorder.play({"name": name})
-
-                launch.assert_not_called()
+            with self.subTest(name=name), self.assertRaises((ValueError, OSError)):
+                self._recorder.video_path({"name": name})
 
     def test_delete_recorded_file(self):
         directory = Path(self._config["storage"]["recordings_directory"])
@@ -664,6 +686,14 @@ class RecorderTests(unittest.TestCase):
 
         self.assertEqual(self._store.recording(recording_id)["status"], Status.SCHEDULED)
 
+    def test_stop_requires_action(self):
+        recording_id = self._schedule()
+
+        with self.assertRaisesRegex(ValueError, "Choose how to stop"):
+            self._recorder.stop_recording({"id": recording_id})
+
+        self.assertEqual(self._store.recording(recording_id)["status"], Status.SCHEDULED)
+
     def test_cleanup_keeps_stopping(self):
         recording_id = self._schedule()
 
@@ -689,13 +719,6 @@ class RecorderTests(unittest.TestCase):
                 self._recorder.delete_file({"name": name})
 
         self.assertTrue(log.exists())
-
-    def test_default_player(self):
-        config_path = Path(self._temp.name) / "config.toml"
-        config_path.write_text(
-            (_ROOT / "config.toml").read_text().replace('[playback]\ncommand = ["mpv"]\n', "")
-        )
-        self.assertEqual(load_config(config_path)["playback"]["command"], ["mpv"])
 
     def test_config_relative_paths(self):
         config_path = Path(self._temp.name) / "config.toml"
@@ -775,6 +798,63 @@ class RecorderTests(unittest.TestCase):
                 self.assertEqual(response.status, HTTPStatus.OK)
 
             self.assertEqual(self._store.recording(recording_id)["status"], Status.CANCELLED)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_http_recording_stream(self):
+        directory = Path(self._config["storage"]["recordings_directory"])
+        video = directory / "Recorded show.ts"
+        video.write_bytes(b"0123456789")
+        server = make_server({"hosts": ["127.0.0.1"], "port": 0}, self._recorder)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        try:
+            with urllib.request.urlopen(base + "/api/files/Recorded%20show.ts") as response:
+                self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertEqual(response.headers.get_content_type(), "video/mp2t")
+                self.assertEqual(
+                    response.headers["Content-Disposition"],
+                    "inline; filename*=utf-8''Recorded%20show.ts",
+                )
+                self.assertEqual(response.headers["Accept-Ranges"], "bytes")
+                self.assertEqual(response.read(), b"0123456789")
+
+            request = urllib.request.Request(
+                base + "/api/files/Recorded%20show.ts", headers={"Range": "bytes=2-5"},
+            )
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.status, HTTPStatus.PARTIAL_CONTENT)
+                self.assertEqual(response.headers["Content-Range"], "bytes 2-5/10")
+                self.assertEqual(response.read(), b"2345")
+
+            for path in ("/api/files/missing.ts", "/api/files/..%2Frecorder.py"):
+                with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(base + path)
+
+                self.assertIn(error.exception.code, (HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND))
+                error.exception.close()
+
+            playlist_request = urllib.request.Request(
+                base + "/api/playlist", method="POST",
+                headers={"Content-Type": _JSON_TYPE},
+                data=json.dumps({"kind": "file", "name": video.name}).encode(),
+            )
+            with urllib.request.urlopen(playlist_request) as response:
+                self.assertEqual(response.status, HTTPStatus.OK)
+                self.assertEqual(response.headers.get_content_type(), "audio/x-mpegurl")
+                self.assertEqual(
+                    response.headers["Content-Disposition"],
+                    "attachment; filename*=utf-8''Recorded%20show.ts.m3u",
+                )
+                self.assertEqual(
+                    response.read().decode(),
+                    f"#EXTM3U\n#EXTINF:-1,{video.name}\n"
+                    f"{base}/api/files/Recorded%20show.ts\n",
+                )
         finally:
             server.shutdown()
             server.server_close()

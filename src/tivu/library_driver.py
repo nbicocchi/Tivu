@@ -1,9 +1,7 @@
-"""Video library, playback, and disk usage."""
+"""Video library and disk usage."""
 
 import logging
 import os
-import subprocess
-import threading
 from pathlib import Path
 
 from .domain import (
@@ -16,22 +14,8 @@ _LOG = logging.getLogger(__name__)
 _VIDEO_SUFFIXES = {".ts", ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".mpeg", ".mpg"}
 
 
-class PlaybackDriver:
-    def __init__(self, command):
-        self._command = command
-
-    def play(self, target):
-        # Launch files or trusted channel URLs without a shell; reap on exit.
-        process = subprocess.Popen(
-            [*self._command, target], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        threading.Thread(target=process.wait, daemon=True).start()
-
-
 class LibraryDriver:
-    def __init__(self, player, directory):
-        self._player = player
+    def __init__(self, directory):
         self._directory = Path(directory).resolve()
 
     def _resolve(self, filename):
@@ -68,10 +52,8 @@ class LibraryDriver:
             and not path.is_symlink() and path.is_file()
         ]
 
-    def play(self, filename):
-        path = self._resolve(filename)
-
-        self._player.play(str(path))
+    def video(self, filename):
+        return self._resolve(filename)
 
     def delete(self, filename):
         # Reuse playback validation to restrict deletion to videos in this folder.

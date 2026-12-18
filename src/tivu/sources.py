@@ -11,7 +11,9 @@ from urllib.parse import urlparse
 from .domain import HTTP_SCHEMES, ChannelState
 
 _GZIP_MAGIC = b"\x1f\x8b"
+_M3U_HEADER = "#EXTM3U"
 _M3U_ENTRY_PREFIX = "#EXTINF:"
+_M3U_DURATION = "-1"
 _XMLTV_FORMAT = "%Y%m%d%H%M%S"
 _XMLTV_OFFSET_FORMAT = _XMLTV_FORMAT + " %z"
 _YEAR_DIGITS = 4
@@ -67,6 +69,15 @@ def _deduplicate(channels):
             selected[key] = (score, channel)
 
     return [entry[1] for entry in selected.values()]
+
+
+def format_playlist(name, url):
+    # Emit one extended M3U entry for client-side playback.
+    return (
+        f"{_M3U_HEADER}\n"
+        f"{_M3U_ENTRY_PREFIX}{_M3U_DURATION},{name}\n"
+        f"{url}\n"
+    )
 
 
 def parse_channels(text, disabled=()):
