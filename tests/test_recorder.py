@@ -99,7 +99,7 @@ class RecorderTests(unittest.TestCase):
     def test_channel_disable_enable(self):
         channels = parse_channels(_PLAYLIST)
         programmes = parse_epg(_EPG, channels, time.time())
-        self._store.save_source(Source.CHANNELS, channels, programmes, time.time())
+        self._store.save_source(Source.CHANNELS, channels, programmes, time.time(), self._padding())
         name = channels[0]["name"]
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.DISABLED})
         state = self._recorder.state()
@@ -119,12 +119,13 @@ class RecorderTests(unittest.TestCase):
     def test_channel_state_persists(self):
         channels = parse_channels(_PLAYLIST)
         name = channels[0]["name"]
-        self._store.save_source(Source.CHANNELS, channels, [], time.time())
+        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.DISABLED})
-        self._store.save_source(Source.CHANNELS, [], [], time.time())
+        self._store.save_source(Source.CHANNELS, [], [], time.time(), self._padding())
         channels[0]["url"] = _STREAM_URL
         self._store.save_source(
             Source.CHANNELS, channels, parse_epg(_EPG, channels, time.time()), time.time(),
+            self._padding(),
         )
         restarted = Recorder(self._config)
         self.assertEqual(restarted.state()["channels"][0]["state"], ChannelState.DISABLED)
@@ -143,7 +144,7 @@ class RecorderTests(unittest.TestCase):
         channel = {
             "name": episode["channel"], "epg_id": "one", "alias": "", "url": episode["url"],
         }
-        self._store.save_source(Source.CHANNELS, [channel], [episode], time.time())
+        self._store.save_source(Source.CHANNELS, [channel], [episode], time.time(), self._padding())
         self._series(episode)
         self._recorder.set_channel_state({
             "channel": channel["name"], "state": ChannelState.DISABLED,
@@ -162,12 +163,12 @@ class RecorderTests(unittest.TestCase):
         icon = "https://example.com/logo.png"
         playlist = _PLAYLIST.replace('tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"')
         channels = parse_channels(playlist)
-        self._store.save_source(Source.CHANNELS, channels, [], time.time())
+        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
         self.assertEqual(self._recorder.state()["channels"][0]["icon"], icon)
 
     def test_channel_icons_reopen(self):
         channels = parse_channels(_PLAYLIST)
-        self._store.save_source(Source.CHANNELS, channels, [], time.time())
+        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
         reopened = Store(self._config["storage"]["database"])
 
         self.assertEqual(reopened.channels(), self._store.channels())
@@ -234,12 +235,14 @@ class RecorderTests(unittest.TestCase):
         self._schedule()
         self._store.save_source(Source.CHANNELS, [{
             "name": "Channel One", "epg_id": "one", "alias": "", "url": _STREAM_URL,
-        }], [], time.time())
+        }], [], time.time(), self._padding())
         self._guide([self._episode()])
         self._store.add_series(
-            "Show", "Channel One", {"start": 0, "end": 0}, time.time(),
+            "Show", "Channel One", self._padding(), time.time(),
         )
-        self._store.set_channel_state("Channel One", ChannelState.DISABLED, time.time())
+        self._store.set_channel_state(
+            "Channel One", ChannelState.DISABLED, time.time(), self._padding(),
+        )
         self._store.save_ai_query("Films")
         self._store.fail_source(Source.CHANNELS, time.time(), "Test error")
         video = Path(self._config["storage"]["recordings_directory"]) / "saved.ts"
@@ -270,8 +273,15 @@ class RecorderTests(unittest.TestCase):
 
         self.assertEqual(len(self._store.recordings()), 1)
 
+    def _padding(self):
+        recording = self._config["recording"]
+        return {
+            "start": recording["start_padding_seconds"],
+            "end": recording["end_padding_seconds"],
+        }
+
     def _guide(self, programmes):
-        self._store.save_source(Source.EPG, [], programmes, time.time())
+        self._store.save_source(Source.EPG, [], programmes, time.time(), self._padding())
 
     def _episode(self, offset=0):
         now = time.time()
@@ -410,6 +420,41 @@ class RecorderTests(unittest.TestCase):
 
         self.assertEqual(len(self._store.recordings()), 2)
 
+    def test_series_current_padding(self):
+        first = self._episode()
+        self._guide([first])
+        self._config["recording"]["start_padding_seconds"] = 10
+        self._config["recording"]["end_padding_seconds"] = 20
+        series_id = self._series(first)
+        row = next(
+            row for row in self._store.recordings()
+            if row["programme_start"] == first["start"]
+        )
+        self.assertEqual(row["start"], first["start"] - 10)
+        self.assertEqual(row["end"], first["end"] + 20)
+        self.assertEqual(set(self._store.series()[0]), {"id", "title", "channel"})
+
+        second = self._episode(_FUTURE_END_SECONDS)
+        self._config["recording"]["start_padding_seconds"] = 30
+        self._config["recording"]["end_padding_seconds"] = 40
+        self._guide([first, second])
+        rows = {
+            row["programme_start"]: row
+            for row in self._store.recordings() if row["series_id"] == series_id
+        }
+        self.assertEqual(rows[first["start"]]["start"], first["start"] - 30)
+        self.assertEqual(rows[first["start"]]["end"], first["end"] + 40)
+        self.assertEqual(rows[second["start"]]["start"], second["start"] - 30)
+        self.assertEqual(rows[second["start"]]["end"], second["end"] + 40)
+
+        revised = {**first, "end": first["end"] + 5}
+        self._guide([revised, second])
+        rows = {
+            row["programme_start"]: row
+            for row in self._store.recordings() if row["series_id"] == series_id
+        }
+        self.assertEqual(rows[first["start"]]["end"], revised["end"] + 40)
+
     def test_series_rejects_bad_match(self):
         episode = self._episode()
         self._guide([episode])
@@ -508,7 +553,7 @@ class RecorderTests(unittest.TestCase):
             b"<title>Available programme</title><category>Film</category>",
         )
         programmes = parse_epg(epg, channels, 0)
-        self._store.save_source(Source.CHANNELS, channels, programmes, time.time())
+        self._store.save_source(Source.CHANNELS, channels, programmes, time.time(), self._padding())
         restarted = Recorder(self._config)
         self.assertEqual(restarted.state()["programmes"][0]["categories"], ["Film"])
 
@@ -545,7 +590,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_live_playlist_channel(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
-        self._store.save_source(Source.CHANNELS, channels, [], time.time())
+        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
 
         playlist = self._recorder.playlist(
             {"kind": "live", "name": channels[0]["name"]}, "http://tivu.test/",

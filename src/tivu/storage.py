@@ -123,7 +123,6 @@ class Store:
                 CREATE TABLE IF NOT EXISTS series (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     title TEXT NOT NULL, channel TEXT NOT NULL,
-                    start_padding REAL NOT NULL, end_padding REAL NOT NULL,
                     UNIQUE(title,channel)
                 );
                 CREATE TABLE IF NOT EXISTS series_airings (
@@ -277,11 +276,11 @@ class Store:
                 raise ValueError("Programme not found on this channel")
 
             db.execute(
-                "INSERT INTO series(title,channel,start_padding,end_padding) VALUES(?,?,?,?) "
+                "INSERT INTO series(title,channel) VALUES(?,?) "
                 "ON CONFLICT(title,channel) DO NOTHING",
-                (title, channel, padding["start"], padding["end"]),
+                (title, channel),
             )
-            self._schedule_series(db, now)
+            self._schedule_series(db, now, padding)
             return db.execute(
                 "SELECT id FROM series WHERE title=? AND channel=?", (title, channel),
             ).fetchone()["id"]
@@ -300,10 +299,10 @@ class Store:
                 (Status.CANCELLED, series_id, Status.SCHEDULED),
             )
 
-    def _revise_series(self, db, programmes, now):
+    def _revise_series(self, db, programmes, now, padding):
         # Match pending episodes by rule and broadcast start before adding new airings.
         pending = db.execute(
-            "SELECT r.*, s.channel, s.end_padding FROM recordings r "
+            "SELECT r.*, s.channel FROM recordings r "
             "JOIN series s ON s.id=r.series_id WHERE r.status=? AND r.programme_start>?",
             (Status.SCHEDULED, now),
         ).fetchall()
@@ -328,11 +327,12 @@ class Store:
                 removed += 1
                 continue
 
-            end = programme["end"] + row["end_padding"]
-            if (row["url"], row["end"]) != (programme["url"], end):
+            start = programme["start"] - padding["start"]
+            end = programme["end"] + padding["end"]
+            if (row["url"], row["start"], row["end"]) != (programme["url"], start, end):
                 db.execute(
-                    "UPDATE recordings SET url=?,end=? WHERE id=?",
-                    (programme["url"], end, row["id"]),
+                    "UPDATE recordings SET url=?,start=?,end=? WHERE id=?",
+                    (programme["url"], start, end, row["id"]),
                 )
                 db.execute(
                     "UPDATE series_airings SET end=? WHERE series_id=? AND start=?",
@@ -342,7 +342,7 @@ class Store:
 
         return updated, removed
 
-    def _schedule_series(self, db, now):
+    def _schedule_series(self, db, now, padding):
         # Retain airing identities after pruning history, until their window expires.
         db.execute(
             "DELETE FROM series_airings WHERE end<=? OR series_id NOT IN (SELECT id FROM series)",
@@ -351,7 +351,7 @@ class Store:
         added = db.execute(
             "INSERT OR IGNORE INTO recordings"
             "(name,url,start,end,created,series_id,programme_start) "
-            "SELECT p.title,p.url,p.start-s.start_padding,p.end+s.end_padding,?,s.id,p.start "
+            "SELECT p.title,p.url,p.start-?,p.end+?,?,s.id,p.start "
             "FROM programmes p JOIN series s ON p.title=s.title AND p.channel=s.channel "
             "WHERE p.end>? AND p.end>p.start "
             "AND p.channel NOT IN (SELECT name FROM disabled_channels) AND NOT EXISTS ("
@@ -360,7 +360,7 @@ class Store:
             "SELECT 1 FROM recordings r WHERE r.name=p.title AND r.url=p.url "
             "AND r.start<=p.start AND r.end>=p.end "
             "AND (r.series_id IS NULL OR r.programme_start=p.start))",
-            (now, now),
+            (padding["start"], padding["end"], now, now),
         ).rowcount
         db.execute(
             "INSERT OR IGNORE INTO series_airings "
@@ -427,7 +427,7 @@ class Store:
             (ChannelState.ENABLED, ChannelState.DISABLED),
         )
 
-    def set_channel_state(self, name, state, now):
+    def set_channel_state(self, name, state, now, padding):
         # Store preferences separately so playlist replacement preserves them.
         with self._connect() as db:
             if not db.execute("SELECT 1 FROM channels WHERE name=?", (name,)).fetchone():
@@ -438,7 +438,7 @@ class Store:
                 return
 
             db.execute("DELETE FROM disabled_channels WHERE name=?", (name,))
-            self._schedule_series(db, now)
+            self._schedule_series(db, now, padding)
 
     def programmes(self, now):
         rows = self._rows(
@@ -455,7 +455,7 @@ class Store:
     def source_status(self):
         return self._rows("SELECT * FROM source_status")
 
-    def save_source(self, source, channels, programmes, attempted):
+    def save_source(self, source, channels, programmes, attempted, padding):
         # Publish one snapshot so the guide never sees a partial refresh.
         updated = removed = 0
         with self._connect() as db:
@@ -494,9 +494,9 @@ class Store:
                 (source, attempted, attempted),
             )
             if source == Source.EPG:
-                updated, removed = self._revise_series(db, programmes, attempted)
+                updated, removed = self._revise_series(db, programmes, attempted, padding)
 
-            added = self._schedule_series(db, attempted)
+            added = self._schedule_series(db, attempted, padding)
 
         if added or updated or removed:
             _LOG.info(

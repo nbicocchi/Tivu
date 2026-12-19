@@ -292,9 +292,9 @@ class AiRecordingTests(unittest.TestCase):
             "name": self._programme["channel"], "epg_id": "cinema",
             "alias": "", "url": self._programme["url"],
         }
-        self._store.save_source(Source.CHANNELS, [channel], [], self._now)
+        self._store.save_source(Source.CHANNELS, [channel], [], self._now, _PADDING)
 
-        self._store.set_channel_state(channel["name"], ChannelState.DISABLED, self._now)
+        self._store.set_channel_state(channel["name"], ChannelState.DISABLED, self._now, _PADDING)
         self._schedule()
         self.assertEqual(self._store.recordings(), [])
 

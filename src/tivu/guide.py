@@ -55,6 +55,13 @@ class GuideService:
             if errors:
                 raise RuntimeError("; ".join(errors))
 
+    def _padding(self):
+        recording = self._config["recording"]
+        return {
+            "start": recording["start_padding_seconds"],
+            "end": recording["end_padding_seconds"],
+        }
+
     def _is_fresh(self, max_age):
         cutoff = time.time() - max_age
         fresh = {
@@ -83,7 +90,9 @@ class GuideService:
                 self._genres.normalize(programmes)
 
             self._reader.cache(source, data)
-            self._store.save_source(source, channels, programmes, attempted)
+            self._store.save_source(
+                source, channels, programmes, attempted, self._padding(),
+            )
             _LOG.info(
                 "Refreshed %s: channels=%d programmes=%d",
                 source.value, len(channels), len(programmes),
@@ -111,12 +120,7 @@ class GuideService:
     def _schedule_ai(self):
         _LOG.info("AI scheduling started")
         programmes = Recommender(self._config, store=self._store, llm=self._llm).select()
-        recording = self._config["recording"]
-        padding = {
-            "start": recording["start_padding_seconds"],
-            "end": recording["end_padding_seconds"],
-        }
-        schedule_ai(self._store, programmes, padding, time.time())
+        schedule_ai(self._store, programmes, self._padding(), time.time())
         _LOG.info("AI scheduling completed: selected=%d", len(programmes))
 
     def run_ai(self):

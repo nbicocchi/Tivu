@@ -20,7 +20,11 @@ class RefreshLoopTests(unittest.TestCase):
         llm = Mock()
         llm.available.return_value = False
         instance = GuideService(
-            {"sources": {"disable_channels": []}, "llm": {}},
+            {
+                "sources": {"disable_channels": []},
+                "recording": {"start_padding_seconds": 0, "end_padding_seconds": 0},
+                "llm": {},
+            },
             store, reader, llm, threading.Lock(), threading.Event(),
         )
         instance.refresh_sources()
@@ -63,7 +67,10 @@ class RefreshLoopTests(unittest.TestCase):
 
     def _check_startup(self, now, interval, successes, expected):
         clock = [0]
-        config = {"sources": {"refresh_minutes": interval / SECONDS_PER_MINUTE, "disable_channels": []}}
+        config = {
+            "sources": {"refresh_minutes": interval / SECONDS_PER_MINUTE, "disable_channels": []},
+            "recording": {"start_padding_seconds": 0, "end_padding_seconds": 0},
+        }
         stop = Mock()
         stop.is_set.side_effect = lambda: clock[0] > 2 * interval
         store = Mock()

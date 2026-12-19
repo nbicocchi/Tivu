@@ -147,7 +147,11 @@ class GenreTests(unittest.TestCase):
         reader.cached.return_value = b"<tv/>"
         store = Mock()
         instance = GuideService(
-            {"llm": self._settings, "sources": {"disable_channels": []}},
+            {
+                "llm": self._settings,
+                "recording": {"start_padding_seconds": 0, "end_padding_seconds": 0},
+                "sources": {"disable_channels": []},
+            },
             store, reader, self._driver, threading.Lock(), threading.Event(),
         )
         with patch("tivu.guide.parse_epg", return_value=self._programmes):

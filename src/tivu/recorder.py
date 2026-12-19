@@ -83,6 +83,13 @@ class Recorder:
     def wait(self):
         self._stop_event.wait()
 
+    def _padding(self):
+        recording = self._config["recording"]
+        return {
+            "start": recording["start_padding_seconds"],
+            "end": recording["end_padding_seconds"],
+        }
+
     def schedule(self, payload):
         mode = RecordingMode(payload.get("mode", RecordingMode.ONCE))
         name = str(payload.get("name", "")).strip()
@@ -105,11 +112,9 @@ class Recorder:
             raise ValueError("The end must be in the future and after the start")
 
         if mode == RecordingMode.SERIES:
-            padding = {
-                "start": self._config["recording"]["start_padding_seconds"],
-                "end": self._config["recording"]["end_padding_seconds"],
-            }
-            series_id = self._store.add_series(name, payload.get("channel"), padding, time.time())
+            series_id = self._store.add_series(
+                name, payload.get("channel"), self._padding(), time.time(),
+            )
             _LOG.info("Series scheduled: id=%s", series_id)
             return series_id
 
@@ -188,7 +193,7 @@ class Recorder:
             raise ValueError("Choose a channel")
 
         state = ChannelState(payload.get("state"))
-        self._store.set_channel_state(name, state, time.time())
+        self._store.set_channel_state(name, state, time.time(), self._padding())
         _LOG.info("Channel state changed: channel=%s state=%s", name, state.value)
 
     def video_path(self, payload):
@@ -325,8 +330,5 @@ class Recorder:
             ],
             "programmes": self._store.programmes(time.time()),
             "sources": self._store.source_status(),
-            "padding": {
-                "start": self._config["recording"]["start_padding_seconds"],
-                "end": self._config["recording"]["end_padding_seconds"],
-            },
+            "padding": self._padding(),
         }

@@ -11,6 +11,7 @@ from tivu.sources import parse_epg
 from tivu.storage import Store
 
 _NOW = 1_800_000_000
+_PADDING = {"start": 0, "end": 0}
 _QUERY = "I like classic movies."
 _SETTINGS = {
     "endpoints": [{
@@ -241,12 +242,12 @@ class RecommendationDataTests(unittest.TestCase):
         </programme></tv>"""
         programmes = parse_epg(epg, channels, _NOW)
         store = Store(self._path)
-        store.save_source(Source.CHANNELS, channels, programmes, _NOW)
+        store.save_source(Source.CHANNELS, channels, programmes, _NOW, _PADDING)
         loaded = store.programmes(_NOW)[0]
         self.assertEqual(loaded["year"], "1954")
         self.assertEqual(loaded["subtitle"], "Restored edition")
         self.assertEqual(loaded["description"], "A classic film.")
-        store.set_channel_state("Cinema", ChannelState.DISABLED, _NOW)
+        store.set_channel_state("Cinema", ChannelState.DISABLED, _NOW, _PADDING)
         self.assertEqual(store.programmes(_NOW), [])
 
     def test_optional_metadata_reopen(self):
@@ -254,7 +255,7 @@ class RecommendationDataTests(unittest.TestCase):
         programme = _programme("Classic movie")
         programme.pop("year", None)
         programme.pop("subtitle", None)
-        store.save_source(Source.EPG, [], [programme], _NOW)
+        store.save_source(Source.EPG, [], [programme], _NOW, _PADDING)
         programme = Store(self._path).programmes(_NOW)[0]
         self.assertEqual(programme["title"], "Classic movie")
         self.assertEqual(programme["year"], "")
@@ -269,8 +270,8 @@ class RecommendationDataTests(unittest.TestCase):
         allowed = {**_programme("Allowed movie"), "start": _NOW + 2}
         store = Store(self._path)
         store.save_ai_query(_QUERY)
-        store.save_source(Source.CHANNELS, channels, [blocked, allowed], _NOW)
-        store.set_channel_state("Blocked", ChannelState.DISABLED, _NOW)
+        store.save_source(Source.CHANNELS, channels, [blocked, allowed], _NOW, _PADDING)
+        store.set_channel_state("Blocked", ChannelState.DISABLED, _NOW, _PADDING)
         driver = Mock()
         driver.select.return_value = [1]
         settings = {**_SETTINGS, "max_programmes": 1}

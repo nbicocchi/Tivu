@@ -38,7 +38,7 @@ class ClearRecordingTests(unittest.TestCase):
             }
             for index in range(3)
         ]
-        self._store.save_source(Source.EPG, [], programmes, self._now)
+        self._store.save_source(Source.EPG, [], programmes, self._now, {"start": 0, "end": 0})
 
         for programme in programmes:
             self._store.add_series(
