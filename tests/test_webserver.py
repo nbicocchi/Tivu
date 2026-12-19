@@ -33,6 +33,27 @@ class WebserverTests(unittest.TestCase):
                 server.shutdown()
                 worker.join(_REQUEST_TIMEOUT)
 
+    def test_wildcard_listener(self):
+        with make_server({"hosts": ["0.0.0.0"], "port": 0}, Mock()) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                url = f"http://{_HOST}:{server.server_port}/health"
+                for host in (_HOST, "localhost"):
+                    request = urllib.request.Request(url, headers={"Host": host})
+                    with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT) as response:
+                        self.assertEqual(response.status, HTTPStatus.OK)
+
+                request = urllib.request.Request(url, headers={"Host": "untrusted.example"})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT)
+
+                with error.exception as response:
+                    self.assertEqual(response.status, HTTPStatus.FORBIDDEN)
+            finally:
+                server.shutdown()
+                worker.join(_REQUEST_TIMEOUT)
+
     def setUp(self):
         self._recorder = Mock()
         self._server = make_server({"hosts": [_HOST, _SECOND_HOST], "port": 0}, self._recorder)

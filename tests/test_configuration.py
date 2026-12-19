@@ -74,7 +74,10 @@ class ConfigValueTests(unittest.TestCase):
         self._base = (_ROOT / "config.toml").read_text()
 
     def _load(self, value):
-        self._path.write_text(self._base.replace("refresh_minutes = 720", value))
+        setting = next(
+            line for line in self._base.splitlines() if line.startswith("refresh_minutes =")
+        )
+        self._path.write_text(self._base.replace(setting, value))
         return load_config(self._path)["sources"]
 
     def _server(self, setting):
@@ -94,6 +97,7 @@ class ConfigValueTests(unittest.TestCase):
         for setting, hosts in (
             ('hosts = ["127.0.0.1", "192.168.1.20"]', ["127.0.0.1", "192.168.1.20"]),
             ('hosts = ["192.168.1.20"]', ["192.168.1.20"]),
+            ('hosts = ["0.0.0.0", "::"]', ["0.0.0.0", "::"]),
             ("", ["127.0.0.1"]),
         ):
             with self.subTest(setting=setting):
@@ -102,11 +106,16 @@ class ConfigValueTests(unittest.TestCase):
     def test_bad_server_hosts(self):
         for setting in (
             'hosts = []', 'hosts = "127.0.0.1"', 'hosts = [1]', 'hosts = ["tivu.example"]',
-            'hosts = ["0.0.0.0"]', 'hosts = ["::"]', 'hosts = ["ff02::1"]',
+            'hosts = ["0.0.0.0", "127.0.0.1"]', 'hosts = ["::", "::1"]',
+            'hosts = ["ff02::1"]',
             'hosts = ["localhost", "127.0.0.1"]', 'hosts = ["::1", "0:0:0:0:0:0:0:1"]',
         ):
             with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "server.hosts"):
                 self._server(setting)
+
+    def test_template_hosts(self):
+        self._path.write_text(self._base)
+        self.assertEqual(load_config(self._path)["server"]["hosts"], ["0.0.0.0"])
 
     def test_removed_settings(self):
         for section, setting in (
@@ -182,7 +191,7 @@ class ConfigValueTests(unittest.TestCase):
         config = load_config(self._path)
 
         self.assertTrue(config["encoding"]["enabled"])
-        self.assertIn("hevc_nvenc", config["encoding"]["command"])
+        self.assertIn("libx264", config["encoding"]["command"])
         self.assertEqual(set(config["encoding"]), {"enabled", "command"})
 
 
@@ -212,13 +221,10 @@ class EncodingConfigTests(unittest.TestCase):
         self._path.write_text(self._base + section)
         return load_config(self._path)["encoding"]
 
-    def test_missing_uses_defaults(self):
-        settings = self._load()
-        self.assertFalse(settings["enabled"])
-        self.assertEqual(set(settings), {"enabled", "command"})
-        self.assertEqual(settings["command"][0], "ffmpeg")
-        self.assertIn("{input}", settings["command"])
-        self.assertIn("{output}", settings["command"])
+    def test_missing_command_disables(self):
+        for section in ("", "[encoding]\nenabled = true\n"):
+            with self.subTest(section=section):
+                self.assertEqual(self._load(section), {"enabled": False})
 
     def test_configured_command(self):
         self.assertEqual(self._load(
@@ -240,11 +246,6 @@ class EncodingConfigTests(unittest.TestCase):
         for setting in ('encoder = "libx264"', "quality = 26"):
             with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "Unknown encoding"):
                 self._load("[encoding]\n" + setting)
-
-    def test_independent_defaults(self):
-        first = self._load()
-        first["command"].append("changed")
-        self.assertNotIn("changed", self._load()["command"])
 
 
 class LlmConfigTests(unittest.TestCase):

@@ -1,13 +1,13 @@
 [server]
-# Add the machine's LAN IP to accept connections from the network.
-hosts = ["127.0.0.1"]
+# Use 127.0.0.1 to restrict native installations to local connections.
+hosts = ["0.0.0.0"]
 port = 17863
 
 [sources]
 channels_url = "https://iptv-org.github.io/iptv/countries/it.m3u"
 epg_url = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz"
 # Periodic guide refresh and archive verification.
-refresh_minutes = 720
+refresh_minutes = 360
 disable_channels = ["*Sky*", "*blocked*"]
 
 [storage]
@@ -18,20 +18,20 @@ max_recordings_gb = 100
 [recording]
 max_parallel = 4
 reconnect_attempts = 3
-start_padding_seconds = 60
-end_padding_seconds = 60
+start_padding_seconds = 120
+end_padding_seconds = 120
 
 [encoding]
 enabled = true
 
 # NVIDIA NVENC HEVC encoding (requires NVIDIA GPU and drivers).
-command = [
-  "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
-  "-i", "{input}", "-map", "0:v", "-map", "0:a?",
-  "-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "29", "-b:v", "0",
-  "-c:a", "copy", "-fps_mode", "passthrough",
-  "-f", "matroska", "{output}",
-]
+# command = [
+#   "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+#   "-i", "{input}", "-map", "0:v", "-map", "0:a?",
+#   "-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "28", "-b:v", "0",
+#   "-c:a", "copy", "-fps_mode", "passthrough",
+#   "-f", "matroska", "{output}",
+# ]
 
 # VAAPI H.264 alternative for Intel/AMD GPUs.
 # command = [
@@ -42,6 +42,14 @@ command = [
 #   "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "28",
 #   "-c:a", "copy", "-f", "matroska", "{output}",
 # ]
+
+# CPU H.264 (x264).
+command = [
+  "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+  "-i", "{input}", "-map", "0:v", "-map", "0:a?",
+  "-c:v", "libx264", "-crf", "28", "-c:a", "copy",
+  "-f", "matroska", "{output}",
+]
 
 [time]
 timezone = "Europe/Rome"

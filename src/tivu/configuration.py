@@ -8,7 +8,6 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from .domain import (
-    DEFAULT_ENCODING,
     DEFAULT_MAX_GB,
     DEFAULT_SERVER_HOST,
     ENCODING_INPUT,
@@ -79,11 +78,13 @@ def _check_url(value, key):
 def _load_encoding(config):
     settings = config.setdefault("encoding", {})
 
-    for key, default in DEFAULT_ENCODING.items():
-        settings.setdefault(key, default.copy() if isinstance(default, list) else default)
-
-    if type(settings["enabled"]) is not bool:
+    if type(settings.setdefault("enabled", False)) is not bool:
         raise ValueError("encoding.enabled must be a boolean")
+
+    # Publish the original unless an encoder was explicitly configured.
+    if "command" not in settings:
+        settings["enabled"] = False
+        return
 
     command = settings["command"]
     if not isinstance(command, list) or not command or any(
@@ -208,17 +209,24 @@ def _load_hosts(server):
 
         if (
             not isinstance(host, str) or address is None or "%" in host
-            or address.is_unspecified or address.is_multicast
+            or address.is_multicast
             or (address.version == 6 and (address.ipv4_mapped or address.is_link_local))
             or (address.version == 4 and address.is_reserved)
         ):
-            raise ValueError("server.hosts must contain explicit unicast IP addresses or localhost")
+            raise ValueError("server.hosts must contain IP bind addresses or localhost")
 
         if address in addresses:
             raise ValueError("server.hosts contains duplicate addresses")
 
         addresses.add(address)
         normalized.append(LOCALHOST if host == LOCALHOST else str(address))
+
+    # A wildcard already covers every listener in its address family.
+    for address in addresses:
+        if address.is_unspecified and any(
+            other.version == address.version and other != address for other in addresses
+        ):
+            raise ValueError("server.hosts cannot mix a wildcard with addresses of the same family")
 
     server["hosts"] = normalized
 

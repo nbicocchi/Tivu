@@ -1,0 +1,15 @@
+services:
+  tivu:
+    image: tivu:local
+    build: .
+    user: "${TIVU_UID:-1000}:${TIVU_GID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "17863:17863"
+    devices:
+      - "${TIVU_RENDER_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128"
+    group_add:
+      - "${TIVU_RENDER_GID:?Set TIVU_RENDER_GID to the render device group ID}"
+    volumes:
+      - ./config:/config/tivu
+      - ./data:/data/tivu

@@ -114,18 +114,20 @@ def _playlist_response(name, playlist):
     )
 
 
-def _check_request(request, allowed):
+def _check_request(request, allowed, wildcard_versions):
     headers = request.headers
     host = headers.get("host", "")
+    version = None
     try:
         authority = urlparse("//" + host)
         name = authority.hostname
         if name != LOCALHOST:
-            name = str(ip_address(name))
+            address = ip_address(name)
+            name, version = str(address), address.version
     except ValueError:
         name = None
 
-    if name not in allowed:
+    if name not in allowed and version not in wildcard_versions:
         return _error(HTTPStatus.FORBIDDEN, "Use a configured server address")
 
     if request.method != "POST":
@@ -158,7 +160,10 @@ def _check_request(request, allowed):
 
 def _create_app(recorder, hosts):
     allowed = set(hosts)
-    if allowed.intersection(LOOPBACK_HOSTS):
+    addresses = (ip_address(host) for host in hosts)
+    wildcard_versions = {address.version for address in addresses if address.is_unspecified}
+    # Wildcard listeners accept IP literals, never arbitrary hostnames.
+    if wildcard_versions or allowed.intersection(LOOPBACK_HOSTS):
         allowed.add(LOCALHOST)
 
     app = FastAPI(
@@ -172,7 +177,7 @@ def _create_app(recorder, hosts):
 
     @app.middleware("http")
     async def check_requests(request, call_next):
-        response = _check_request(request, allowed)
+        response = _check_request(request, allowed, wildcard_versions)
         if response is None:
             response = await call_next(request)
 

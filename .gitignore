@@ -11,6 +11,7 @@ __pycache__/
 
 # Runtime data and recordings.
 /.tivu/
+/config/
 /config.toml
 /data/
 /recordings/

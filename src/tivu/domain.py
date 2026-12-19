@@ -27,15 +27,6 @@ CAPTURE_EXTENSION = ".mkv"
 MATROSKA = "matroska"
 ENCODING_INPUT = "{input}"
 ENCODING_OUTPUT = "{output}"
-DEFAULT_ENCODING = {
-    "enabled": False,
-    "command": [
-        FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
-        "-i", ENCODING_INPUT, "-map", "0:v", "-map", "0:a?",
-        "-c:v", "libx264", "-crf", "26", "-c:a", "copy", "-fps_mode", "passthrough",
-        "-f", MATROSKA, ENCODING_OUTPUT,
-    ],
-}
 
 
 class RecordingFolder(str, Enum):

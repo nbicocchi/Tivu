@@ -8,7 +8,7 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from tivu.configuration import load_config
-from tivu.domain import DEFAULT_ENCODING, RecordingFolder
+from tivu.domain import RecordingFolder
 from tivu.encoding_driver import EncodingDriver
 from tivu.recorder import Recorder
 
@@ -24,7 +24,6 @@ class PipelineTests(unittest.TestCase):
         for key in ("database", "recordings_directory"):
             self._config["storage"][key] = str(root / key)
 
-        self._config["encoding"].update(enabled=True, command=DEFAULT_ENCODING["command"].copy())
         self._recorder = Recorder(self._config)
         self._directory = Path(self._config["storage"]["recordings_directory"])
         self._queued = self._directory / RecordingFolder.TO_ENCODE.value / _NAME
