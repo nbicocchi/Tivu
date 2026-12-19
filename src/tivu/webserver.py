@@ -280,6 +280,12 @@ def _routes(app, recorder):
         recorder.run_ai()
         return {"ok": True}
 
+    @app.post("/api/ai/reset", tags=["AI"])
+    def reset_ai(_payload: _Empty) -> _Ok:
+        """Reset AI preferences, scheduled recordings and exclusions."""
+        recorder.reset_ai()
+        return {"ok": True}
+
     @app.post("/api/ai/discover", tags=["AI"])
     def discover(payload: _Query) -> dict[str, list[dict]]:
         """Find programmes without saving preferences or scheduling recordings."""

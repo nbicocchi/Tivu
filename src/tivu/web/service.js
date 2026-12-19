@@ -46,6 +46,10 @@ export class RecorderService {
     return this.#api.runAi();
   }
 
+  resetAi() {
+    return this.#api.resetAi();
+  }
+
   discoverAi(query) {
     return this.#api.discoverAi(query);
   }
@@ -54,12 +58,12 @@ export class RecorderService {
     return this.#api.schedule(payload);
   }
 
-  recordProgramme(programme, padding, mode = RecordingMode.ONCE) {
+  recordProgramme(programme, mode = RecordingMode.ONCE) {
     const payload = {
       name: programme.title,
       url: programme.url,
-      start: programme.start - padding.start,
-      end: programme.end + padding.end
+      start: programme.start,
+      end: programme.end
     };
 
     if (mode === RecordingMode.SERIES) {

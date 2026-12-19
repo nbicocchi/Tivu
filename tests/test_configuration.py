@@ -289,7 +289,9 @@ class LlmConfigTests(unittest.TestCase):
         base = self._base + "\n[llm]\n"
 
         for section in ("server", "storage", "sources", "recording", "encoding", "time", "llm"):
-            self._path.write_text(base.replace(f"[{section}]", f"[{section}]\ntypo = 1"))
+            self._path.write_text(base.replace(
+                f"[{section}]\n", f"[{section}]\ntypo = 1\n", 1,
+            ))
 
             with self.subTest(section=section), self.assertRaisesRegex(
                 ValueError, f"Unknown {section} settings: typo",

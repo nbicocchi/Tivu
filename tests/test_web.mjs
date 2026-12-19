@@ -30,6 +30,7 @@ test("service sends API commands with their payloads", async context => {
       {source: name, action: "discard"}],
     ["saveAiQuery", [query], "/api/ai/query", {query}],
     ["runAi", [], "/api/ai/run", {}],
+    ["resetAi", [], "/api/ai/reset", {}],
     ["discoverAi", [query], "/api/ai/discover", {query}],
     ["setChannelState", [channel, ChannelState.DISABLED], "/api/channels/state",
       {channel, state: ChannelState.DISABLED}],
@@ -137,14 +138,15 @@ test("API reports server errors", async context => {
   await assert.rejects(new RecorderAPI().schedule(PROGRAMME), /Invalid schedule/);
 });
 
-test("single and recurring recordings apply padding", () => {
+test("recordings send programme times without applying padding", () => {
   const service = new RecorderService({schedule: payload => payload});
   const programme = {...PROGRAMME, channel: "Channel One"};
-  const padding = {start: 60, end: 120};
-  const expected = {name: PROGRAMME.title, url: PROGRAMME.url, start: 940, end: 2120};
+  const expected = {
+    name: PROGRAMME.title, url: PROGRAMME.url, start: PROGRAMME.start, end: PROGRAMME.end
+  };
 
-  assert.deepEqual(service.recordProgramme(programme, padding), expected);
-  assert.deepEqual(service.recordProgramme(programme, padding, RecordingMode.SERIES), {
+  assert.deepEqual(service.recordProgramme(programme), expected);
+  assert.deepEqual(service.recordProgramme(programme, RecordingMode.SERIES), {
     ...expected, mode: RecordingMode.SERIES, channel: programme.channel
   });
 });
@@ -941,8 +943,8 @@ test("AI query reset clears saved and unsaved preferences without scheduling", a
     }
 
     queryResets.push(path);
-    assert.equal(path, "/api/ai/query");
-    assert.deepEqual(JSON.parse(options.body), {query: ""});
+    assert.equal(path, "/api/ai/reset");
+    assert.deepEqual(JSON.parse(options.body), {});
     state.ai_query = "";
     state.recordings = state.recordings.filter(row => row.origin !== RecordingOrigin.AI);
     return {ok: true, json: async () => ({ok: true})};
@@ -956,7 +958,7 @@ test("AI query reset clears saved and unsaved preferences without scheduling", a
   assert.deepEqual(queryResets, []);
   assert.equal(element("ai-query").value, "Discard this query");
   await choose(clickReset(), "confirm");
-  assert.deepEqual(queryResets, ["/api/ai/query"]);
+  assert.deepEqual(queryResets, ["/api/ai/reset"]);
   assert.equal(element("ai-query").value, "");
   assert.equal(element("ai-query-status").textContent, "");
   assert.equal(resetQuery.disabled, false);

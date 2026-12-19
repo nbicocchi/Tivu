@@ -91,6 +91,24 @@ class AiRecordingTests(unittest.TestCase):
                 row, = self._store.recordings()
                 self.assertEqual(row["status"], Status.SCHEDULED)
 
+    def test_reset_ai(self):
+        self._recorder.save_ai_query({"query": "Films"})
+        self._schedule()
+        first, = self._store.recordings()
+        self._recorder.cancel(first["id"])
+        self._store.prune_recordings()
+        self._schedule({**self._programme, "title": "Other film"})
+        scheduled, = self._store.recordings()
+
+        self._recorder.reset_ai()
+
+        self.assertEqual(self._store.ai_query(), "")
+        self.assertEqual(self._store.recording(scheduled["id"])["status"], Status.CANCELLED)
+        self._store.prune_recordings()
+        self._schedule()
+        row, = self._store.recordings()
+        self.assertEqual(row["status"], Status.SCHEDULED)
+
     def test_save_keeps_captures(self):
         self._schedule()
         row, = self._store.recordings()

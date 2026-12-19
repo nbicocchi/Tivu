@@ -11,6 +11,7 @@ const SERIES_PATH = "/api/series";
 const DELETE_FILE_PATH = `${FILES_PATH}/delete`;
 const AI_QUERY_PATH = "/api/ai/query";
 const AI_RUN_PATH = "/api/ai/run";
+const AI_RESET_PATH = "/api/ai/reset";
 const AI_DISCOVER_PATH = "/api/ai/discover";
 const METHOD = Object.freeze({GET: "GET", POST: "POST"});
 const DEFAULT_ERROR = "Unable to load dashboard";
@@ -58,6 +59,10 @@ export class RecorderAPI {
 
   runAi() {
     return this.#request(AI_RUN_PATH, METHOD.POST, {});
+  }
+
+  resetAi() {
+    return this.#request(AI_RESET_PATH, METHOD.POST, {});
   }
 
   discoverAi(query) {

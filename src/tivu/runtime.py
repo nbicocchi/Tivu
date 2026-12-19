@@ -8,7 +8,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .chatgpt import ChatGPTSession
-from .configuration import load_config
+from .configuration import CONFIG_PATH_KEY, load_config
+from .credentials import credentials_path
 from .domain import FFMPEG_COMMAND, FFPROBE_COMMAND, server_url
 from .instance_lock import InstanceLock
 from .recorder import Recorder
@@ -59,7 +60,9 @@ def main(args, cli_error):
 
     if args.chatgpt_login or args.chatgpt_logout or args.chatgpt_status:
         try:
-            session = ChatGPTSession()
+            session = ChatGPTSession(
+                path=credentials_path(config.get(CONFIG_PATH_KEY)),
+            )
 
             if args.chatgpt_login:
                 label = session.login()

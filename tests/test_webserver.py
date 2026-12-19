@@ -155,6 +155,7 @@ class WebserverTests(unittest.TestCase):
             ("/api/reset", "reset_guide", {}, ()),
             ("/api/ai/query", "save_ai_query", query, (query,)),
             ("/api/ai/run", "run_ai", {}, ()),
+            ("/api/ai/reset", "reset_ai", {}, ()),
             ("/api/channels/state", "set_channel_state", channel, (channel,)),
             ("/api/files/delete", "delete_file", video, (video,)),
             ("/api/recordings/stop", "stop_recording",

@@ -10,7 +10,9 @@ from urllib.parse import quote, urlparse
 from .archive import ArchiveService
 from .archive_driver import ArchiveDriver
 from .capture_driver import CaptureDriver
-from .configuration import CONFIG_TEXT_KEY
+from .chatgpt import ChatGPTSession
+from .configuration import CONFIG_PATH_KEY, CONFIG_TEXT_KEY
+from .credentials import credentials_path
 from .domain import (
     CAPTURE_EXTENSION,
     FILES_ENDPOINT,
@@ -42,7 +44,8 @@ class Recorder:
     def __init__(self, config, store=None, reader=None, captures=None):
         self._started_at = time.monotonic()
         self._config = config
-        self._llm = LlmDriver(config["llm"])
+        credentials = credentials_path(config.get(CONFIG_PATH_KEY))
+        self._llm = LlmDriver(config["llm"], ChatGPTSession(path=credentials))
         self._store = store if store is not None else Store(config["storage"]["database"])
         self._reader = reader if reader is not None else SourceReader(
             config["sources"], config["storage"]["cache_directory"],
@@ -108,12 +111,16 @@ class Recorder:
         except (KeyError, TypeError, ValueError):
             raise ValueError("Enter valid start and end times")
 
+        padding = self._padding()
+        start -= padding["start"]
+        end += padding["end"]
+
         if not all(map(math.isfinite, (start, end))) or end <= start or end <= time.time():
             raise ValueError("The end must be in the future and after the start")
 
         if mode == RecordingMode.SERIES:
             series_id = self._store.add_series(
-                name, payload.get("channel"), self._padding(), time.time(),
+                name, payload.get("channel"), padding, time.time(),
             )
             _LOG.info("Series scheduled: id=%s", series_id)
             return series_id
@@ -173,6 +180,11 @@ class Recorder:
         with self._source_lock:
             self._store.save_ai_query(query)
             _LOG.info("AI preferences saved")
+
+    def reset_ai(self):
+        with self._source_lock:
+            self._store.reset_ai()
+            _LOG.info("AI scheduling reset")
 
     def run_ai(self):
         self._guide.run_ai()
@@ -330,5 +342,4 @@ class Recorder:
             ],
             "programmes": self._store.programmes(time.time()),
             "sources": self._store.source_status(),
-            "padding": self._padding(),
         }

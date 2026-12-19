@@ -23,10 +23,11 @@ reconnect_attempts = 3
 start_padding_seconds = 60
 end_padding_seconds = 60
 
+
 [encoding]
 enabled = true
-# Arguments, not a shell command. Keep both placeholders as separate arguments.
-# Output stays Matroska (.mkv); Tivu manages its temporary path and progress.
+
+# NVIDIA NVENC HEVC encoding (requires NVIDIA GPU and drivers).
 command = [
   "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
   "-i", "{input}", "-map", "0:v", "-map", "0:a?",
@@ -34,6 +35,16 @@ command = [
   "-c:a", "copy", "-fps_mode", "passthrough",
   "-f", "matroska", "{output}",
 ]
+
+# VAAPI H.264 alternative for Intel/AMD GPUs.
+# command = [
+#   "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+#   "-vaapi_device", "/dev/dri/renderD128",
+#   "-i", "{input}", "-map", "0:v", "-map", "0:a?",
+#   "-vf", "format=nv12,hwupload",
+#   "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "23",
+#   "-c:a", "copy", "-f", "matroska", "{output}",
+# ]
 
 [time]
 timezone = "Europe/Rome"

@@ -774,6 +774,17 @@ class RecorderTests(unittest.TestCase):
             str(config_path.parent / "recordings"),
         )
 
+    def test_schedule_padding(self):
+        self._config["recording"]["start_padding_seconds"] = 10
+        self._config["recording"]["end_padding_seconds"] = 20
+        now = time.time()
+        start, end = now + _FUTURE_START_SECONDS, now + _FUTURE_END_SECONDS
+        recording_id = self._recorder.schedule({
+            "name": "Test", "url": _STREAM_URL, "start": start, "end": end,
+        })
+        row = self._store.recording(recording_id)
+        self.assertEqual((row["start"], row["end"]), (start - 10, end + 20))
+
     def test_invalid_schedule(self):
         for url, start, end in [
             ("file:///etc/passwd", time.time(), time.time() + _FUTURE_START_SECONDS),

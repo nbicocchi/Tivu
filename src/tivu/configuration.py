@@ -19,6 +19,7 @@ from .domain import (
 )
 
 CONFIG_TEXT_KEY = "_source_text"
+CONFIG_PATH_KEY = "_source_path"
 _DEFAULT_REFRESH_MINUTES = 720
 _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
@@ -242,6 +243,7 @@ def load_config(path=None):
             raise ValueError(f"Unknown {section} settings: {', '.join(sorted(unknown))}")
 
     config[CONFIG_TEXT_KEY] = text
+    config[CONFIG_PATH_KEY] = str(path)
 
     # Resolve relative paths against the config, not the working directory.
     for key in ("database", "recordings_directory", "cache_directory"):

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -20,9 +22,12 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from tivu import cli, oauth
 from tivu import runtime as recorder
+from tivu.auth import PLAN_SCOPE
 from tivu.chatgpt import ChatGPTSession
+from tivu.configuration import load_config
 from tivu.credentials import CredentialStore
 from tivu.oauth import OAuthDriver, SessionExpired
+from tivu.recorder import Recorder
 
 _CLIENT = "oaiapp_test"
 _SUBJECT = "user-test"
@@ -283,6 +288,52 @@ class SessionTests(unittest.TestCase):
 
         with self.assertRaises(OSError):
             self._session.token()
+
+
+class CredentialPathTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self._root = Path(temp.name)
+        self._config = self._root / ".tivu/config.toml"
+        self._config.parent.mkdir()
+        self._config.write_text((files("tivu") / "config.toml").read_text())
+        self._xdg = self._root / "xdg"
+
+    def test_lock_beside_config(self):
+        with (
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self._xdg)}),
+            patch.object(sys, "argv", [
+                "tivu", "--chatgpt-status", "--config", str(self._config),
+            ]),
+            patch.object(recorder.logging, "basicConfig"),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            cli.main()
+
+        self.assertIn("No saved ChatGPT accounts", output.getvalue())
+        self.assertTrue((self._config.parent / "chatgpt.json.lock").exists())
+        self.assertFalse((self._xdg / "tivu/chatgpt.json.lock").exists())
+
+    def test_recorder_credentials(self):
+        config = load_config(self._config)
+
+        for key in ("database", "recordings_directory", "cache_directory"):
+            config["storage"][key] = str(self._root / key)
+
+        credentials = self._config.parent / "chatgpt.json"
+        credentials.write_text(json.dumps({
+            "host_id": "urn:uuid:test", "active": "test-client",
+            "accounts": {"test-client": {
+                "access_token": "access", "expires_at": time.time() + 3600,
+                "scopes": [PLAN_SCOPE],
+            }},
+        }))
+        credentials.chmod(0o600)
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self._xdg)}):
+            service = Recorder(config)
+            self.assertTrue(service.state()["ai_enabled"])
 
 
 class OAuthTests(unittest.TestCase):

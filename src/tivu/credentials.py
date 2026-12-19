@@ -11,6 +11,11 @@ from pathlib import Path
 
 _PRIVATE_MODE = 0o600
 _DIRECTORY_MODE = 0o700
+_CREDENTIALS_FILE = "chatgpt.json"
+
+
+def credentials_path(config_path):
+    return Path(config_path).with_name(_CREDENTIALS_FILE) if config_path else None
 
 
 class CredentialStore:
@@ -21,7 +26,7 @@ class CredentialStore:
         if not directory.is_absolute():
             directory = home
 
-        self._path = Path(path) if path is not None else directory / "tivu/chatgpt.json"
+        self._path = Path(path) if path is not None else directory / "tivu" / _CREDENTIALS_FILE
 
     def snapshot(self):
         # Atomic replacement keeps status reads independent of browser login.

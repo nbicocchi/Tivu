@@ -41,8 +41,8 @@ def _tokens(response, previous):
 
 
 class ChatGPTSession:
-    def __init__(self, store=None, driver=None):
-        self._store = store if store is not None else CredentialStore()
+    def __init__(self, store=None, driver=None, path=None):
+        self._store = store if store is not None else CredentialStore(path)
         self._driver = driver if driver is not None else OAuthDriver()
 
     def available(self):

@@ -115,7 +115,8 @@ for the OpenAPI schema.
 ### Enable AI
 
 For the template’s ChatGPT endpoint, run `tivu --chatgpt-login` as the user
-running Tivu. For a local or remote OpenAI-compatible endpoint, use:
+running Tivu. Credentials are stored beside `config.toml`. For a local or remote
+OpenAI-compatible endpoint, use:
 
 ```toml
 [[llm.endpoints]]

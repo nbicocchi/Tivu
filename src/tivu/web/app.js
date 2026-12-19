@@ -159,7 +159,7 @@ async function submitRecording(event) {
   button.disabled = true;
 
   try {
-    await service.recordProgramme(selectedProgramme, state.padding, $("record-mode").value);
+    await service.recordProgramme(selectedProgramme, $("record-mode").value);
     $("record-dialog").close();
     $("error").hidden = true;
     await refresh();
@@ -223,8 +223,7 @@ async function clearRecordings(button) {
 
   try {
     if (group === RecordingGroup.AI) {
-      // Saving an empty query resets the AI queue and exclusions atomically.
-      await service.saveAiQuery("");
+      await service.resetAi();
       $("ai-query").value = "";
       aiQueryDirty = false;
       $("ai-query-status").textContent = "";

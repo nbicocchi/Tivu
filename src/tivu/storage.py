@@ -167,16 +167,26 @@ class Store:
         # Start each saved query with a fresh AI queue and no exclusions.
         with self._connect() as db:
             db.execute(_WRITE_TRANSACTION)
-            db.execute(
-                "UPDATE recordings SET status=? WHERE origin=? AND status=?",
-                (Status.CANCELLED, RecordingOrigin.AI, Status.SCHEDULED),
-            )
-            db.execute("DELETE FROM ai_exclusions")
+            self._clear_ai(db)
             db.execute(
                 "INSERT INTO preferences(name,value) VALUES(?,?) "
                 "ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                 (_AI_QUERY_KEY, query),
             )
+
+    def reset_ai(self):
+        # Reset preferences, scheduled picks and exclusions atomically.
+        with self._connect() as db:
+            db.execute(_WRITE_TRANSACTION)
+            self._clear_ai(db)
+            db.execute("DELETE FROM preferences WHERE name=?", (_AI_QUERY_KEY,))
+
+    def _clear_ai(self, db):
+        db.execute(
+            "UPDATE recordings SET status=? WHERE origin=? AND status=?",
+            (Status.CANCELLED, RecordingOrigin.AI, Status.SCHEDULED),
+        )
+        db.execute("DELETE FROM ai_exclusions")
 
     def recover(self, now):
         # The scheduler removes partial files before rescheduling interrupted captures.
