@@ -1,5 +1,6 @@
 services:
   tivu:
+    container_name: tivu
     image: tivu:local
     build: .
     user: "${TIVU_UID:-1000}:${TIVU_GID:-1000}"
