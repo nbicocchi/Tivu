@@ -111,7 +111,6 @@ class GenreTests(unittest.TestCase):
         reader = Mock()
         reader.fetch.return_value = b"<tv/>"
         store = Mock()
-        store.channels.return_value = []
         instance = GuideService(
             {
                 "llm": self._settings,
@@ -121,7 +120,7 @@ class GenreTests(unittest.TestCase):
         )
 
         with (
-            patch("tivu.guide.parse_epg", return_value=self._programmes),
+            patch("tivu.guide.parse_epg", return_value=({}, self._programmes)),
             patch("tivu.guide.schedule_ai") as schedule,
             patch("tivu.guide.Recommender") as recommender,
             self.assertLogs("tivu", level="DEBUG") as logs,
@@ -137,14 +136,13 @@ class GenreTests(unittest.TestCase):
         )
         self.assertLess(downloaded, normalized)
         self.assertNotIn("Invoking LLM: categories=", "\n".join(logs.output))
-        saved = store.save_source.call_args.args[2]
+        saved = store.save_epg.call_args.args[1]
         self.assertEqual(saved[0]["categories"], ["Film", "Commedia"])
         schedule.assert_called_once()
 
     def test_skip_playlist_genres(self):
         reader = Mock()
         reader.fetch.return_value = b"#EXTINF:-1,Channel\nhttps://example.com/live\n"
-        reader.cached.return_value = b"<tv/>"
         store = Mock()
         instance = GuideService(
             {
@@ -154,11 +152,12 @@ class GenreTests(unittest.TestCase):
             },
             store, reader, self._driver, threading.Lock(), threading.Event(),
         )
-        with patch("tivu.guide.parse_epg", return_value=self._programmes):
+        with patch("tivu.guide.parse_epg") as parse_epg:
             instance.refresh(Source.CHANNELS)
 
-        saved = store.save_source.call_args.args[2]
-        self.assertEqual(saved[0]["categories"], ["Movie", "Film", "Comedy"])
+        parse_epg.assert_not_called()
+        store.save_channels.assert_called_once()
+        store.save_epg.assert_not_called()
         self._driver.normalize.assert_not_called()
         store.ai_queue.assert_not_called()
 

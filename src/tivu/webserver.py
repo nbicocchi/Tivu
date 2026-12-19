@@ -2,7 +2,6 @@
 
 import logging
 from http import HTTPStatus
-from importlib.metadata import version
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated
@@ -27,6 +26,7 @@ from .domain import (
     StopAction,
 )
 from .http_driver import bind_app
+from .release import release_version
 
 _LOG = logging.getLogger(__name__)
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -162,7 +162,7 @@ def _create_app(recorder, hosts):
         allowed.add(LOCALHOST)
 
     app = FastAPI(
-        title="Tivu API", version=version("tivu"), redirect_slashes=False,
+        title="Tivu API", version=release_version(), redirect_slashes=False,
         docs_url=None, redoc_url=None,
         responses={
             "4XX": {"model": _Error, "description": "Invalid request or access denied"},

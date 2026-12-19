@@ -1,5 +1,7 @@
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from guide_data import _EPG, _PLAYLIST
@@ -7,16 +9,14 @@ from guide_data import _EPG, _PLAYLIST
 from tivu.domain import SECONDS_PER_MINUTE, Source
 from tivu.guide import GuideService
 from tivu.recorder import Recorder
-from tivu.sources import parse_channels
+from tivu.storage import Store
 
 
 class RefreshLoopTests(unittest.TestCase):
     def test_manual_refresh(self):
         reader = Mock()
         reader.fetch.side_effect = [_PLAYLIST.encode(), _EPG]
-        reader.cached.return_value = None
         store = Mock()
-        store.channels.return_value = parse_channels(_PLAYLIST)
         llm = Mock()
         llm.available.return_value = False
         instance = GuideService(
@@ -31,6 +31,43 @@ class RefreshLoopTests(unittest.TestCase):
         self.assertEqual(
             [call.args for call in reader.fetch.call_args_list],
             [(Source.CHANNELS,), (Source.EPG,)],
+        )
+
+    def test_rematch_after_reopen(self):
+        config = {
+            "sources": {"disable_channels": []},
+            "recording": {"start_padding_seconds": 0, "end_padding_seconds": 0},
+        }
+        reader = Mock()
+        reader.fetch.side_effect = [
+            _PLAYLIST.encode(), _EPG,
+            _PLAYLIST.encode() + b"#EXTINF:-1,Channel Two HD\nhttps://example.com/two\n",
+        ]
+        llm = Mock()
+        llm.available.return_value = False
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "guide.sqlite"
+            store = Store(path)
+            guide = GuideService(config, store, reader, llm, threading.Lock(), threading.Event())
+            guide.refresh_sources()
+            self.assertEqual(
+                [row["title"] for row in store.programmes(0)], ["Available programme"],
+            )
+
+            store = Store(path)
+            guide = GuideService(config, store, reader, llm, threading.Lock(), threading.Event())
+            self.assertIsNone(guide.refresh(Source.CHANNELS))
+            self.assertEqual(
+                [(row["channel"], row["title"], row["url"]) for row in store.programmes(0)],
+                [
+                    ("Channel One HD", "Available programme", "https://example.com/one"),
+                    ("Channel Two HD", "Unavailable programme", "https://example.com/two"),
+                ],
+            )
+
+        self.assertEqual(
+            reader.fetch.call_args_list, [call(Source.CHANNELS), call(Source.EPG), call(Source.CHANNELS)],
         )
 
     def test_manual_refresh_failure(self):
@@ -77,9 +114,7 @@ class RefreshLoopTests(unittest.TestCase):
         store.source_status.return_value = [
             {"name": source, "last_success": success} for source, success in successes.items()
         ]
-        store.channels.return_value = parse_channels(_PLAYLIST)
         reader = Mock()
-        reader.cached.return_value = None
         reader.fetch.side_effect = [_PLAYLIST.encode(), _EPG]
         llm = Mock()
         llm.available.return_value = False

@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from guide_data import _EPG, _PLAYLIST
+from guide_data import _EPG, _PLAYLIST, matched_epg
 
 from tivu.domain import ChannelState
 from tivu.sources import parse_channels, parse_epg
@@ -9,13 +9,11 @@ from tivu.sources import parse_channels, parse_epg
 
 class SourceTests(unittest.TestCase):
     def test_invalid_programme_window(self):
-        channels = parse_channels(_PLAYLIST)
-
         for stop in (b"20991210190000", b"20991210200000"):
             epg = _EPG.replace(b"20991210210000", stop)
 
             with self.subTest(stop=stop):
-                self.assertEqual(parse_epg(epg, channels, 0), [])
+                self.assertEqual(parse_epg(epg, 0)[1], [])
 
     def test_playlist_metadata(self):
         playlist = '#EXTINF:-1 tvg-name="Rai, HD" tvg-logo="https://example.com/logo.png",Radio, Italia'
@@ -39,14 +37,14 @@ class SourceTests(unittest.TestCase):
             b"<category> Film </category><category>Commedia</category>"
             b"<category>Film</category><category> </category><category/>",
         )
-        programmes = parse_epg(epg, parse_channels(_PLAYLIST, ["*Sky*"]), 0)
+        _, programmes = parse_epg(epg, 0)
         self.assertEqual(programmes[0]["categories"], ["Film", "Commedia"])
 
     def test_available_channels(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         self.assertEqual(len(channels), 2)
         self.assertEqual(channels[1]["state"], ChannelState.DISABLED)
-        programmes = parse_epg(_EPG, channels, time.time())
+        programmes = matched_epg(_EPG, channels, time.time())
         self.assertEqual([row["title"] for row in programmes], ["Available programme"])
         self.assertEqual(programmes[0]["categories"], [])
 
@@ -55,7 +53,7 @@ class SourceTests(unittest.TestCase):
             parse_channels("<html>Error</html>")
 
         with self.assertRaises(ValueError):
-            parse_epg(b"<html/>", [], 0)
+            parse_epg(b"<html/>", 0)
 
     def test_quality_selection(self):
         channels = parse_channels(
@@ -67,4 +65,4 @@ class SourceTests(unittest.TestCase):
         epg = _EPG.replace(b"Channel Two", b"Channel One")
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
         channels[0]["epg_id"] = ""
-        self.assertEqual(parse_epg(epg, channels, 0), [])
+        self.assertEqual(matched_epg(epg, channels, 0), [])

@@ -318,7 +318,7 @@ class CredentialPathTests(unittest.TestCase):
     def test_recorder_credentials(self):
         config = load_config(self._config)
 
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             config["storage"][key] = str(self._root / key)
 
         credentials = self._config.parent / "chatgpt.json"

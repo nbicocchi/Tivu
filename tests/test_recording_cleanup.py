@@ -32,7 +32,7 @@ class RecordingCleanupTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self._config = load_config(_ROOT / "config.toml")
 
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             self._config["storage"][key] = str(Path(temp.name) / key)
 
         self._store = Store(self._config["storage"]["database"])

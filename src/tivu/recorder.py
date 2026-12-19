@@ -4,7 +4,6 @@ import logging
 import math
 import threading
 import time
-from importlib.metadata import version
 from urllib.parse import quote, urlparse
 
 from .archive import ArchiveService
@@ -32,6 +31,7 @@ from .library_driver import LibraryDriver, StorageDriver
 from .llm import LlmDriver
 from .pipeline import Pipeline
 from .pipeline_driver import PipelineDriver
+from .release import release_version
 from .scheduler import Scheduler
 from .source_driver import SourceReader
 from .sources import format_playlist
@@ -47,9 +47,7 @@ class Recorder:
         credentials = credentials_path(config.get(CONFIG_PATH_KEY))
         self._llm = LlmDriver(config["llm"], ChatGPTSession(path=credentials))
         self._store = store if store is not None else Store(config["storage"]["database"])
-        self._reader = reader if reader is not None else SourceReader(
-            config["sources"], config["storage"]["cache_directory"],
-        )
+        self._reader = reader if reader is not None else SourceReader(config["sources"])
         directory = config["storage"]["recordings_directory"]
         self._captures = captures if captures is not None else CaptureDriver(directory)
         self._stop_event = threading.Event()
@@ -321,7 +319,7 @@ class Recorder:
             encoding = self._archive.jobs() + self._pipeline.activity()
 
         return {
-            "version": version("tivu"),
+            "version": release_version(),
             "uptime_seconds": int(time.monotonic() - self._started_at),
             "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
             "timezone": self._config["time"]["timezone"],

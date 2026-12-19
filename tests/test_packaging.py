@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from importlib.metadata import distributions
 from pathlib import Path
@@ -143,8 +144,10 @@ check
             env = {**os.environ, "PYTHONPATH": str(app.parent)}
             distribution, = distributions(path=[str(app.parent)])
             self.assertEqual(distribution.metadata.get_all("Provides-Extra"), ["test"])
+            release = tomllib.loads((checkout / "pyproject.toml").read_text())["project"]["version"]
+            self.assertEqual(distribution.version, release)
 
-            for argument, expected in (("--version", "Tivu"), ("--help", "--version")):
+            for argument, expected in (("--version", f"Tivu {release}"), ("--help", "--version")):
                 result = subprocess.run(
                     [sys.executable, str(command), argument],
                     cwd=root, env=env, check=True, capture_output=True, text=True,
@@ -155,7 +158,7 @@ check
                 [sys.executable, "-m", "tivu", "--version"],
                 cwd=root, env=env, check=True, capture_output=True, text=True,
             )
-            self.assertIn("Tivu", result.stdout)
+            self.assertEqual(f"Tivu {release}\n", result.stdout)
 
             # Check every shipped module and dashboard asset.
             source_app = checkout / "src/tivu"
@@ -183,7 +186,8 @@ check
         with (
             patch.object(sys, "argv", ["tivu", "--version"]),
             patch("sys.stdout", output),
-            patch.object(_LAUNCHER, "_version", return_value="0.1.0"),
+            patch("tivu.release.project_file", return_value=None),
+            patch("tivu.release.version", return_value="0.1.0") as version,
             patch.object(_LAUNCHER, "_config") as config,
             self.assertRaises(SystemExit) as exit,
         ):
@@ -191,7 +195,22 @@ check
 
         self.assertEqual(exit.exception.code, 0)
         self.assertEqual(output.getvalue(), "Tivu 0.1.0\n")
+        version.assert_called_once_with("tivu")
         config.assert_not_called()
+
+    def test_checkout_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src"
+            shutil.copytree(Path(_LAUNCHER.__file__).parent, source / "tivu")
+            (root / "pyproject.toml").write_text('[project]\nname = "tivu"\nversion = "1.2.3"\n')
+            result = subprocess.run(
+                [sys.executable, "-m", "tivu", "--version"],
+                cwd=root, env={**os.environ, "PYTHONPATH": str(source)},
+                check=True, capture_output=True, text=True,
+            )
+
+        self.assertEqual(result.stdout, "Tivu 1.2.3\n")
 
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
@@ -200,7 +219,6 @@ check
         self._env = {
             "XDG_CONFIG_HOME": str(self._home / "config"),
             "XDG_DATA_HOME": str(self._home / 'data "TV" 📺'),
-            "XDG_CACHE_HOME": str(self._home / "cache"),
         }
         self._patch = patch.dict(os.environ, self._env)
         self._patch.start()
@@ -211,12 +229,16 @@ check
         config = load_config(path)
         data = Path(self._env["XDG_DATA_HOME"]) / "tivu"
         self.assertEqual(path, self._home / "config/tivu/config.toml")
-        self.assertEqual(config["storage"]["database"], str(data / "recorder.sqlite"))
+        self.assertEqual(config["storage"]["data_directory"], str(data))
+        self.assertEqual(config["storage"]["database"], str(data / "db/recorder.sqlite"))
         self.assertEqual(config["storage"]["recordings_directory"], str(data / "recordings"))
-        self.assertEqual(
-            config["storage"]["cache_directory"],
-            str(Path(self._env["XDG_CACHE_HOME"]) / "tivu"),
-        )
+        self.assertNotIn("cache_directory", config["storage"])
+
+    def test_shared_xdg_parent(self):
+        with patch.dict(os.environ, {"XDG_DATA_HOME": self._env["XDG_CONFIG_HOME"]}):
+            path = _LAUNCHER._config()
+
+        self.assertEqual(load_config(path)["storage"]["data_directory"], str(path.parent / "data"))
 
     def test_existing_config_is_kept(self):
         path = _LAUNCHER._config()
@@ -228,7 +250,7 @@ check
         with (
             patch.object(Path, "home", return_value=self._home),
             patch.dict(os.environ, {
-                "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "relative", "XDG_CACHE_HOME": "",
+                "XDG_CONFIG_HOME": "", "XDG_DATA_HOME": "relative",
             }),
         ):
             path = _LAUNCHER._config()
@@ -237,10 +259,7 @@ check
         self.assertEqual(path, self._home / ".config/tivu/config.toml")
         self.assertEqual(
             config["storage"]["database"],
-            str(self._home / ".local/share/tivu/recorder.sqlite"),
-        )
-        self.assertEqual(
-            config["storage"]["cache_directory"], str(self._home / ".cache/tivu"),
+            str(self._home / ".local/share/tivu/db/recorder.sqlite"),
         )
 
     def test_launcher_arguments(self):
@@ -253,7 +272,7 @@ check
             with self.subTest(arguments=arguments):
                 with (
                     patch.object(sys, "argv", ["tivu", *arguments]),
-                    patch.object(_LAUNCHER, "_source_checkout", return_value=False),
+                    patch.object(_LAUNCHER, "project_file", return_value=None),
                     patch("tivu.runtime.main") as run,
                 ):
                     _LAUNCHER.main()
@@ -273,7 +292,7 @@ check
         with (
             patch.object(sys, "argv", ["python -m tivu"]),
             # Simulate a checkout even when check() imports the installed wheel.
-            patch.object(_LAUNCHER, "_source_checkout", return_value=True),
+            patch.object(_LAUNCHER, "project_file", return_value=_ROOT / "pyproject.toml"),
             patch.object(Path, "cwd", return_value=self._home),
             patch("tivu.runtime.main", side_effect=lambda args, error: load_config(args.config)),
         ):

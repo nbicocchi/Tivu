@@ -54,7 +54,7 @@ class FFmpegTests(unittest.TestCase):
         ], check=True, timeout=_TEST_TIMEOUT_SECONDS)
         url = self._serve(root)
         config = load_config(_ROOT / "config.toml")
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             config["storage"][key] = str(root / key)
 
         config["encoding"].update(enabled=True, command=[
@@ -115,7 +115,7 @@ class FFmpegTests(unittest.TestCase):
             config = load_config(_ROOT / "config.toml")
             config["encoding"]["enabled"] = False
 
-            for key in ("database", "recordings_directory", "cache_directory"):
+            for key in ("database", "recordings_directory"):
                 config["storage"][key] = str(root / key)
 
             # Pace the finite fixture; production sources already arrive live.

@@ -68,6 +68,10 @@ The installed app creates `$XDG_CONFIG_HOME/tivu/config.toml` on first launch
 `.tivu/config.toml` in the working directory. Use `--config PATH` for an
 existing file. Edit the file and restart Tivu.
 
+Set `storage.data_directory` to the data root. Tivu stores the database in
+`db/recorder.sqlite` and recordings in `recordings/` under that root.
+`config.toml` and `chatgpt*` stay outside it.
+
 Set `channels_url` and `epg_url` under `[sources]`, then select **Refresh
 guide** in **Stats**. See the [template](src/tivu/config.toml) for all settings.
 At startup Tivu refreshes the guide in the background if either source has no

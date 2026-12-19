@@ -24,9 +24,14 @@ _DEFAULT_REFRESH_MINUTES = 720
 _LOCAL_DIRECTORY = ".tivu"
 _CONFIG_FILE = "config.toml"
 _MAX_PORT = 65535
+_DATA_KEY = "data_directory"
+_STORAGE_PATHS = {
+    "database": Path("db") / "recorder.sqlite",
+    "recordings_directory": Path("recordings"),
+}
 _SECTION_KEYS = {
     "server": {"hosts", "port"},
-    "storage": {"database", "recordings_directory", "cache_directory", "max_recordings_gb"},
+    "storage": {_DATA_KEY, "max_recordings_gb"},
     "sources": {"channels_url", "epg_url", "refresh_minutes", "disable_channels"},
     "recording": {
         "max_parallel", "reconnect_attempts",
@@ -218,6 +223,22 @@ def _load_hosts(server):
     server["hosts"] = normalized
 
 
+def _load_storage(storage, config_path):
+    value = storage.get(_DATA_KEY)
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("storage.data_directory must be a non-empty path")
+
+    root = (config_path.parent / Path(value).expanduser()).resolve()
+
+    if config_path.is_relative_to(root):
+        raise ValueError("storage.data_directory must not contain the configuration file")
+
+    storage[_DATA_KEY] = str(root)
+    for key, relative in _STORAGE_PATHS.items():
+        storage[key] = str(root / relative)
+
+
 def load_config(path=None):
     if path is None:
         path = _ensure_config(Path.cwd() / _LOCAL_DIRECTORY / _CONFIG_FILE)
@@ -245,13 +266,7 @@ def load_config(path=None):
     config[CONFIG_TEXT_KEY] = text
     config[CONFIG_PATH_KEY] = str(path)
 
-    # Resolve relative paths against the config, not the working directory.
-    for key in ("database", "recordings_directory", "cache_directory"):
-        value = Path(config["storage"][key]).expanduser()
-        config["storage"][key] = str(
-            value if value.is_absolute() else path.parent / value
-        )
-
+    _load_storage(config.setdefault("storage", {}), path)
     ZoneInfo(config["time"]["timezone"])
     maximum = config["storage"].setdefault("max_recordings_gb", DEFAULT_MAX_GB)
 

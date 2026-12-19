@@ -4,19 +4,11 @@ import argparse
 import json
 import os
 import re
-from importlib.metadata import version
 from pathlib import Path
 
+from .release import project_file, release_version
+
 _TEMPLATE = Path(__file__).with_name("config.toml")
-
-
-def _version():
-    return version("tivu")
-
-
-def _source_checkout():
-    source = Path(__file__).resolve().parent.parent
-    return source.name == "src" and (source.parent / "pyproject.toml").is_file()
 
 
 def _xdg(name, default):
@@ -32,17 +24,14 @@ def _config():
         return config
 
     data = _xdg("XDG_DATA_HOME", home / ".local/share") / "tivu"
-    cache = _xdg("XDG_CACHE_HOME", home / ".cache") / "tivu"
-    paths = {
-        "database": data / "recorder.sqlite",
-        "recordings_directory": data / "recordings",
-        "cache_directory": cache,
-    }
+
+    if config.resolve().is_relative_to(data.resolve()):
+        data = config.parent / "data"
 
     # Adapt the shipped defaults without changing existing user settings.
     text = re.sub(
-        r"^(database|recordings_directory|cache_directory) = .*$",
-        lambda match: f"{match[1]} = {json.dumps(str(paths[match[1]]), ensure_ascii=False)}",
+        r"^data_directory = .*$",
+        lambda _: f"data_directory = {json.dumps(str(data), ensure_ascii=False)}",
         _TEMPLATE.read_text(), flags=re.MULTILINE,
     )
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +48,7 @@ def _config():
 def main():
     parser = argparse.ArgumentParser(description="TV recording daemon and local dashboard")
     parser.add_argument(
-        "--version", action="version", version=f"Tivu {_version()}",
+        "--version", action="version", version=f"Tivu {release_version()}",
         help="show the Tivu version and exit",
     )
     parser.add_argument("--config", type=Path, help="use a custom configuration file")
@@ -70,7 +59,7 @@ def main():
     args = parser.parse_args()
 
     # Checkouts use local defaults; installed launches keep per-user paths.
-    if args.config is None and not _source_checkout():
+    if args.config is None and project_file() is None:
         args.config = _config()
 
     # Help and version exit before loading runtime dependencies.

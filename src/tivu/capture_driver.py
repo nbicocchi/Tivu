@@ -4,6 +4,7 @@ import logging
 import re
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from .domain import (
@@ -72,11 +73,9 @@ class Capture:
         if self._process is None:
             return
 
-        try:
+        with suppress(OSError, ValueError):
             self._process.stdin.write(b"q\n")
             self._process.stdin.flush()
-        except (OSError, ValueError):
-            pass
 
     def poll(self):
         if self._result is not None:
@@ -93,10 +92,8 @@ class Capture:
         if code is None:
             return None
 
-        try:
+        with suppress(OSError):
             self._process.stdin.close()
-        except OSError:
-            pass
 
         if code != _CLEAN_EXIT and self._reason not in (Status.CANCELLED, Status.INTERRUPTED):
             self._log_failure(code)

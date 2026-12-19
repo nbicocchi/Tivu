@@ -25,7 +25,7 @@ class AiRecordingTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self._config = load_config(_ROOT / "config.toml")
 
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             self._config["storage"][key] = str(Path(temp.name) / key)
 
         driver = patch("tivu.recorder.LlmDriver")
@@ -310,7 +310,7 @@ class AiRecordingTests(unittest.TestCase):
             "name": self._programme["channel"], "epg_id": "cinema",
             "alias": "", "url": self._programme["url"],
         }
-        self._store.save_source(Source.CHANNELS, [channel], [], self._now, _PADDING)
+        self._store.save_channels([channel], self._now, _PADDING)
 
         self._store.set_channel_state(channel["name"], ChannelState.DISABLED, self._now, _PADDING)
         self._schedule()

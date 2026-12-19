@@ -4,8 +4,10 @@ import unittest
 from importlib.resources import files
 from pathlib import Path
 
+from guide_data import seed_guide
+
 from tivu.configuration import load_config
-from tivu.domain import RecordingGroup, Source, Status
+from tivu.domain import RecordingGroup, Status
 from tivu.planning import schedule_ai
 from tivu.recorder import Recorder
 from tivu.storage import Store
@@ -19,7 +21,7 @@ class ClearRecordingTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         config = load_config(_ROOT / "config.toml")
 
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             config["storage"][key] = str(Path(temp.name) / key)
 
         self._store = Store(config["storage"]["database"])
@@ -38,7 +40,7 @@ class ClearRecordingTests(unittest.TestCase):
             }
             for index in range(3)
         ]
-        self._store.save_source(Source.EPG, [], programmes, self._now, {"start": 0, "end": 0})
+        seed_guide(self._store, programmes, self._now, {"start": 0, "end": 0})
 
         for programme in programmes:
             self._store.add_series(

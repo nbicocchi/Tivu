@@ -5,7 +5,9 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tivu.domain import ChannelState, Source
+from guide_data import seed_guide
+
+from tivu.domain import ChannelState
 from tivu.recommendations import Recommender
 from tivu.sources import parse_epg
 from tivu.storage import Store
@@ -240,9 +242,9 @@ class RecommendationDataTests(unittest.TestCase):
         <title>Classic movie</title><sub-title>Restored edition</sub-title>
         <date>19540101</date><category>Film</category><desc>A classic film.</desc>
         </programme></tv>"""
-        programmes = parse_epg(epg, channels, _NOW)
         store = Store(self._path)
-        store.save_source(Source.CHANNELS, channels, programmes, _NOW, _PADDING)
+        store.save_channels(channels, _NOW, _PADDING)
+        store.save_epg(*parse_epg(epg, _NOW), _NOW, _PADDING)
         loaded = store.programmes(_NOW)[0]
         self.assertEqual(loaded["year"], "1954")
         self.assertEqual(loaded["subtitle"], "Restored edition")
@@ -252,25 +254,24 @@ class RecommendationDataTests(unittest.TestCase):
 
     def test_optional_metadata_reopen(self):
         store = Store(self._path)
-        programme = _programme("Classic movie")
-        programme.pop("year", None)
-        programme.pop("subtitle", None)
-        store.save_source(Source.EPG, [], [programme], _NOW, _PADDING)
+        store.save_channels([
+            {"name": "Cinema", "epg_id": "cinema", "alias": "", "url": "https://example.com/stream"},
+        ], _NOW, _PADDING)
+        epg = b"""<tv><channel id="cinema"/>
+        <programme channel="cinema" start="20990101000000" stop="20990101020000">
+        <title>Classic movie</title></programme></tv>"""
+        store.save_epg(*parse_epg(epg, _NOW), _NOW, _PADDING)
         programme = Store(self._path).programmes(_NOW)[0]
         self.assertEqual(programme["title"], "Classic movie")
         self.assertEqual(programme["year"], "")
         self.assertEqual(programme["subtitle"], "")
 
     def test_disabled_not_sent(self):
-        channels = [
-            {"name": name, "epg_id": name, "alias": "", "url": "https://example.com/stream"}
-            for name in ("Blocked", "Cinema")
-        ]
         blocked = {**_programme("Disabled show"), "channel": "Blocked", "start": _NOW + 1}
         allowed = {**_programme("Allowed movie"), "start": _NOW + 2}
         store = Store(self._path)
         store.save_ai_query(_QUERY)
-        store.save_source(Source.CHANNELS, channels, [blocked, allowed], _NOW, _PADDING)
+        seed_guide(store, [blocked, allowed], _NOW, _PADDING)
         store.set_channel_state("Blocked", ChannelState.DISABLED, _NOW, _PADDING)
         driver = Mock()
         driver.select.return_value = [1]

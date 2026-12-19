@@ -161,7 +161,7 @@ export function createView(service, snapshot) {
     let stop = "";
 
     if (row.phase === Status.RECORDING) {
-      stop = `<button class="icon-button" data-stop="${escape(row.file ?? "")}" data-recording-id="${row.id}"
+      stop = `<button class="icon-button" data-stop="${escape(row.file)}" data-recording-id="${row.id}"
         aria-label="Stop" title="Stop">${icon("stop")}</button>`;
     } else if (row.can_stop || row.phase === EncodingPhase.ENCODING) {
       stop = `<button class="icon-button" data-stop="${escape(row.source)}"

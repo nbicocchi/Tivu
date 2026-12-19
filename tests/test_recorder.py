@@ -12,7 +12,7 @@ from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from guide_data import _EPG, _PLAYLIST
+from guide_data import _EPG, _PLAYLIST, seed_guide
 
 from tivu import recorder
 from tivu.configuration import load_config
@@ -98,8 +98,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_channel_disable_enable(self):
         channels = parse_channels(_PLAYLIST)
-        programmes = parse_epg(_EPG, channels, time.time())
-        self._store.save_source(Source.CHANNELS, channels, programmes, time.time(), self._padding())
+        self._save_playlist(channels)
         name = channels[0]["name"]
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.DISABLED})
         state = self._recorder.state()
@@ -114,19 +113,16 @@ class RecorderTests(unittest.TestCase):
 
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.ENABLED})
         self.assertEqual(self._recorder.state()["channels"][0]["state"], ChannelState.ENABLED)
-        self.assertEqual(len(self._recorder.state()["programmes"]), len(programmes))
+        self.assertEqual(len(self._recorder.state()["programmes"]), 1)
 
     def test_channel_state_persists(self):
         channels = parse_channels(_PLAYLIST)
         name = channels[0]["name"]
-        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
+        self._store.save_channels(channels, time.time(), self._padding())
         self._recorder.set_channel_state({"channel": name, "state": ChannelState.DISABLED})
-        self._store.save_source(Source.CHANNELS, [], [], time.time(), self._padding())
+        self._store.save_channels([], time.time(), self._padding())
         channels[0]["url"] = _STREAM_URL
-        self._store.save_source(
-            Source.CHANNELS, channels, parse_epg(_EPG, channels, time.time()), time.time(),
-            self._padding(),
-        )
+        self._save_playlist(channels)
         restarted = Recorder(self._config)
         self.assertEqual(restarted.state()["channels"][0]["state"], ChannelState.DISABLED)
         self.assertEqual(restarted.state()["programmes"], [])
@@ -141,13 +137,10 @@ class RecorderTests(unittest.TestCase):
 
     def test_disabled_channel_series(self):
         episode = self._episode()
-        channel = {
-            "name": episode["channel"], "epg_id": "one", "alias": "", "url": episode["url"],
-        }
-        self._store.save_source(Source.CHANNELS, [channel], [episode], time.time(), self._padding())
+        self._guide([episode])
         self._series(episode)
         self._recorder.set_channel_state({
-            "channel": channel["name"], "state": ChannelState.DISABLED,
+            "channel": episode["channel"], "state": ChannelState.DISABLED,
         })
         later = self._episode(_FUTURE_END_SECONDS)
         self._guide([episode, later])
@@ -155,7 +148,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(self._store.recordings()[0]["status"], Status.SCHEDULED)
 
         self._recorder.set_channel_state({
-            "channel": channel["name"], "state": ChannelState.ENABLED,
+            "channel": episode["channel"], "state": ChannelState.ENABLED,
         })
         self.assertEqual(len(self._store.recordings()), 2)
 
@@ -163,16 +156,21 @@ class RecorderTests(unittest.TestCase):
         icon = "https://example.com/logo.png"
         playlist = _PLAYLIST.replace('tvg-id="one"', f'tvg-id="one" tvg-logo="{icon}"')
         channels = parse_channels(playlist)
-        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
+        self._store.save_channels(channels, time.time(), self._padding())
         self.assertEqual(self._recorder.state()["channels"][0]["icon"], icon)
 
     def test_channel_icons_reopen(self):
         channels = parse_channels(_PLAYLIST)
-        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
+        self._store.save_channels(channels, time.time(), self._padding())
         reopened = Store(self._config["storage"]["database"])
 
         self.assertEqual(reopened.channels(), self._store.channels())
         self.assertEqual(reopened.channels()[0]["icon"], "")
+
+    def _save_playlist(self, channels, epg=_EPG):
+        now = time.time()
+        self._store.save_channels(channels, now, self._padding())
+        self._store.save_epg(*parse_epg(epg, now), now, self._padding())
 
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
@@ -181,13 +179,11 @@ class RecorderTests(unittest.TestCase):
         driver.start().return_value.available.return_value = False
         self.addCleanup(driver.stop)
 
-        for key in ("database", "recordings_directory", "cache_directory"):
+        for key in ("database", "recordings_directory"):
             self._config["storage"][key] = str(Path(self._temp.name) / key)
 
         self._store = Store(self._config["storage"]["database"])
-        self._reader = SourceReader(
-            self._config["sources"], self._config["storage"]["cache_directory"],
-        )
+        self._reader = SourceReader(self._config["sources"])
         self._recorder = Recorder(self._config, store=self._store, reader=self._reader)
 
     def tearDown(self):
@@ -233,9 +229,6 @@ class RecorderTests(unittest.TestCase):
 
     def test_reset_guide(self):
         self._schedule()
-        self._store.save_source(Source.CHANNELS, [{
-            "name": "Channel One", "epg_id": "one", "alias": "", "url": _STREAM_URL,
-        }], [], time.time(), self._padding())
         self._guide([self._episode()])
         self._store.add_series(
             "Show", "Channel One", self._padding(), time.time(),
@@ -281,7 +274,7 @@ class RecorderTests(unittest.TestCase):
         }
 
     def _guide(self, programmes):
-        self._store.save_source(Source.EPG, [], programmes, time.time(), self._padding())
+        seed_guide(self._store, programmes, time.time(), self._padding())
 
     def _episode(self, offset=0):
         now = time.time()
@@ -481,10 +474,10 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(recorder.state()["recordings_directory"], str(directory))
 
     def test_version_state(self):
-        with patch("tivu.recorder.version", return_value="1.2.3") as version:
+        with patch("tivu.recorder.release_version", return_value="1.2.3") as version:
             self.assertEqual(self._recorder.state()["version"], "1.2.3")
 
-        version.assert_called_once_with("tivu")
+        version.assert_called_once_with()
 
     def test_uptime_state(self):
         with patch("tivu.recorder.time.monotonic", return_value=100) as clock:
@@ -552,8 +545,7 @@ class RecorderTests(unittest.TestCase):
             b"<title>Available programme</title>",
             b"<title>Available programme</title><category>Film</category>",
         )
-        programmes = parse_epg(epg, channels, 0)
-        self._store.save_source(Source.CHANNELS, channels, programmes, time.time(), self._padding())
+        self._save_playlist(channels, epg)
         restarted = Recorder(self._config)
         self.assertEqual(restarted.state()["programmes"][0]["categories"], ["Film"])
 
@@ -590,7 +582,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_live_playlist_channel(self):
         channels = parse_channels(_PLAYLIST, ["*Sky*"])
-        self._store.save_source(Source.CHANNELS, channels, [], time.time(), self._padding())
+        self._store.save_channels(channels, time.time(), self._padding())
 
         playlist = self._recorder.playlist(
             {"kind": "live", "name": channels[0]["name"]}, "http://tivu.test/",
@@ -768,11 +760,15 @@ class RecorderTests(unittest.TestCase):
     def test_config_relative_paths(self):
         config_path = Path(self._temp.name) / "config.toml"
         config_path.write_text((_ROOT / "config.toml").read_text())
-        config = load_config(config_path)
+        recorder = Recorder(load_config(config_path))
+        data = config_path.parent / "data"
+
         self.assertEqual(
-            config["storage"]["recordings_directory"],
-            str(config_path.parent / "recordings"),
+            recorder.state()["recordings_directory"],
+            str(data / "recordings"),
         )
+        self.assertTrue((data / "db/recorder.sqlite").is_file())
+        self.assertTrue((data / "recordings").is_dir())
 
     def test_schedule_padding(self):
         self._config["recording"]["start_padding_seconds"] = 10

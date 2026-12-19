@@ -22,17 +22,17 @@ class GuideService:
         self._lock = lock
         self._stop_event = stop_event
 
-    def _source_snapshot(self, source, data, now):
+    def _publish_source(self, source, data, now):
         if source == Source.EPG:
-            channels = self._store.channels()
-            return channels, parse_epg(data, channels, now)
+            definitions, programmes = parse_epg(data, now)
+            self._genres.normalize(programmes)
+            self._store.save_epg(definitions, programmes, now, self._padding())
+            return
 
         channels = parse_channels(
             data.decode("utf-8-sig"), self._config["sources"]["disable_channels"],
         )
-        cached = self._reader.cached(Source.EPG)
-        programmes = parse_epg(cached, channels, now) if cached is not None else []
-        return channels, programmes
+        self._store.save_channels(channels, now, self._padding())
 
     def refresh_sources(self, *, stale_after=None):
         # Check freshness under the same lock as refresh and reset.
@@ -84,19 +84,8 @@ class GuideService:
                 return None
 
             _LOG.debug("Downloaded %s", source.value)
-            channels, programmes = self._source_snapshot(source, data, attempted)
-
-            if source == Source.EPG:
-                self._genres.normalize(programmes)
-
-            self._reader.cache(source, data)
-            self._store.save_source(
-                source, channels, programmes, attempted, self._padding(),
-            )
-            _LOG.info(
-                "Refreshed %s: channels=%d programmes=%d",
-                source.value, len(channels), len(programmes),
-            )
+            self._publish_source(source, data, attempted)
+            _LOG.info("Refreshed %s", source.value)
         except Exception as error:
             _LOG.exception("Could not refresh %s", source.value)
             self._store.fail_source(source, attempted, str(error))

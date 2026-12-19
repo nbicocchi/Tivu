@@ -11,10 +11,8 @@ refresh_minutes = 720
 disable_channels = ["*Sky*", "*blocked*"]
 
 [storage]
-database = "data/recorder.sqlite"
 # Absolute path, ~/path, or a path relative to this configuration file.
-recordings_directory = "recordings"
-cache_directory = "data/cache"
+data_directory = "data"
 max_recordings_gb = 100
 
 [recording]
@@ -22,7 +20,6 @@ max_parallel = 4
 reconnect_attempts = 3
 start_padding_seconds = 60
 end_padding_seconds = 60
-
 
 [encoding]
 enabled = true
@@ -42,7 +39,7 @@ command = [
 #   "-vaapi_device", "/dev/dri/renderD128",
 #   "-i", "{input}", "-map", "0:v", "-map", "0:a?",
 #   "-vf", "format=nv12,hwupload",
-#   "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "23",
+#   "-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "28",
 #   "-c:a", "copy", "-f", "matroska", "{output}",
 # ]
 

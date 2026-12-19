@@ -36,6 +36,13 @@ def _process_error(command, code, detail):
     return RuntimeError(f"{command} failed ({status}): {detail}")
 
 
+def _file_size(path):
+    try:
+        return path.stat().st_size
+    except OSError:
+        return "unknown"
+
+
 class EncodingDriver:
     def __init__(self, directory, *, library):
         self._directory = Path(directory).resolve()
@@ -193,10 +200,17 @@ class EncodingDriver:
         elif original.exists() and (not temporary.exists() or not output.samefile(temporary)):
             raise FileExistsError(f"Cannot verify existing encoded output: {output.name}")
 
+        # Measure the input before cleanup removes it.
+        input_size = _file_size(original)
         original.unlink(missing_ok=True)
         self._path(source + ".log").unlink(missing_ok=True)
         self._path(source + _LOG_SUFFIX).unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
+
+        _LOG.info(
+            "Encoding published: source=%s input_bytes=%s output_bytes=%s",
+            source, input_size, _file_size(output),
+        )
 
     def discard(self, source):
         # Remove partial media but retain diagnostics until the next attempt.

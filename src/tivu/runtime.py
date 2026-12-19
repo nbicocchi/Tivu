@@ -4,7 +4,6 @@ import logging
 import shutil
 import signal
 import threading
-from importlib.metadata import version
 from pathlib import Path
 
 from .chatgpt import ChatGPTSession
@@ -13,6 +12,7 @@ from .credentials import credentials_path
 from .domain import FFMPEG_COMMAND, FFPROBE_COMMAND, server_url
 from .instance_lock import InstanceLock
 from .recorder import Recorder
+from .release import release_version
 from .webserver import make_server
 
 _LOG = logging.getLogger(__name__)
@@ -20,7 +20,7 @@ _RECORDINGS_LOCK = ".tivu"
 
 
 def _serve(config):
-    _LOG.info("Tivu %s starting", version("tivu"))
+    _LOG.info("Tivu %s starting", release_version())
     recorder = Recorder(config)
     server = make_server(config["server"], recorder)
 

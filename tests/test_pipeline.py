@@ -21,7 +21,7 @@ class PipelineTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self._config = load_config(files("tivu") / "config.toml")
-        for key in ("database", "cache_directory", "recordings_directory"):
+        for key in ("database", "recordings_directory"):
             self._config["storage"][key] = str(root / key)
 
         self._config["encoding"].update(enabled=True, command=DEFAULT_ENCODING["command"].copy())

@@ -1,18 +1,16 @@
-"""Source downloads and atomic cache replacement."""
+"""Download guide sources."""
 
 import urllib.request
-from importlib.metadata import version
-from pathlib import Path
+
+from .release import release_version
 
 _DOWNLOAD_TIMEOUT = 60
-_USER_AGENT = f"Tivu/{version('tivu')}"
+_USER_AGENT = f"Tivu/{release_version()}"
 
 
 class SourceReader:
-    def __init__(self, settings, directory):
+    def __init__(self, settings):
         self._settings = settings
-        self._directory = Path(directory)
-        self._directory.mkdir(parents=True, exist_ok=True)
 
     def fetch(self, source):
         request = urllib.request.Request(
@@ -22,12 +20,3 @@ class SourceReader:
 
         with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response:
             return response.read()
-
-    def cached(self, source):
-        path = self._directory / source.value
-        return path.read_bytes() if path.exists() else None
-
-    def cache(self, source, data):
-        temporary = self._directory / (source.value + ".tmp")
-        temporary.write_bytes(data)
-        temporary.replace(self._directory / source.value)

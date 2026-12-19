@@ -1,4 +1,5 @@
 import tempfile
+import tomllib
 import unittest
 from importlib.resources import files
 from pathlib import Path
@@ -22,18 +23,22 @@ class LocalConfigTests(unittest.TestCase):
     def test_create_local_config(self):
         config = load_config()
 
-        self.assertEqual(self._path.read_text(), (_ROOT / "config.toml").read_text())
+        text = self._path.read_text()
+        self.assertEqual(text, (_ROOT / "config.toml").read_text())
+        self.assertEqual(
+            tomllib.loads(text)["storage"], {"data_directory": "data", "max_recordings_gb": 100},
+        )
 
         for key, relative in (
-            ("database", "data/recorder.sqlite"),
-            ("recordings_directory", "recordings"),
-            ("cache_directory", "data/cache"),
+            ("data_directory", "data"),
+            ("database", "data/db/recorder.sqlite"),
+            ("recordings_directory", "data/recordings"),
         ):
             self.assertEqual(config["storage"][key], str(self._path.parent / relative))
 
     def test_preserve_local_config(self):
         text = "# Original configuration\r\n" + (_ROOT / "config.toml").read_text().replace(
-            'recordings_directory = "recordings"', 'recordings_directory = "saved"',
+            'data_directory = "data"', 'data_directory = "saved"',
         )
         self._path.parent.mkdir()
         self._path.write_bytes(text.encode())
@@ -41,7 +46,8 @@ class LocalConfigTests(unittest.TestCase):
 
         self.assertEqual(self._path.read_bytes(), text.encode())
         self.assertEqual(config["_source_text"], text)
-        self.assertEqual(config["storage"]["recordings_directory"], str(self._path.parent / "saved"))
+        self.assertEqual(config["storage"]["database"], str(self._path.parent / "saved/db/recorder.sqlite"))
+        self.assertEqual(config["storage"]["recordings_directory"], str(self._path.parent / "saved/recordings"))
 
     def test_explicit_config(self):
         custom = self._directory / "custom.toml"
@@ -76,6 +82,14 @@ class ConfigValueTests(unittest.TestCase):
         self._path.write_text(f"[server]\n{setting}\nport = 17863\n\n{rest}")
         return load_config(self._path)["server"]
 
+    def test_bad_data_directory(self):
+        for setting in ('data_directory = ""', 'data_directory = "."', 'data_directory = 42'):
+            with self.subTest(setting=setting):
+                self._path.write_text(self._base.replace('data_directory = "data"', setting))
+
+                with self.assertRaisesRegex(ValueError, "storage.data_directory"):
+                    load_config(self._path)
+
     def test_server_hosts(self):
         for setting, hosts in (
             ('hosts = ["127.0.0.1", "192.168.1.20"]', ["127.0.0.1", "192.168.1.20"]),
@@ -95,7 +109,13 @@ class ConfigValueTests(unittest.TestCase):
                 self._server(setting)
 
     def test_removed_settings(self):
-        for section, setting in (("server", 'host = "::1"'), ("recording", 'container = "mkv"')):
+        for section, setting in (
+            ("server", 'host = "::1"'),
+            ("recording", 'container = "mkv"'),
+            ("storage", 'database = "old.sqlite"'),
+            ("storage", 'recordings_directory = "old"'),
+            ("storage", 'cache_directory = "old"'),
+        ):
             with self.subTest(section=section):
                 header = f"[{section}]"
                 text = self._base.replace(header, f"{header}\n{setting}")

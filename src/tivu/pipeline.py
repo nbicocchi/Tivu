@@ -178,7 +178,6 @@ class Pipeline:
     def _publish_encoded(self, name):
         self._encoder.publish(name)
         self._files.forget(name)
-        _LOG.info("Encoding published: source=%s", name)
 
     def _publish_original(self, name):
         self._files.move(name, RecordingFolder.TO_ENCODE, RecordingFolder.LIBRARY)

@@ -75,7 +75,7 @@ def _handler(result, state, client_id):
             super().setup()
             self.connection.settimeout(_CLIENT_TIMEOUT)
 
-        def log_message(self, format, *args):
+        def log_message(self, _format, *_args):
             # Callback URLs contain authorization codes; never log requests.
             pass
 

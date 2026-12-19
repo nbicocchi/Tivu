@@ -100,9 +100,11 @@ class EncodingDriverTests(unittest.TestCase):
         self._temp.write_bytes(b"encoded")
         self._output.hardlink_to(self._temp)
 
-        self._driver.publish(_SOURCE)
-        self._driver.publish(_SOURCE)
+        with self.assertLogs("tivu.encoding_driver", level="INFO") as logs:
+            self._driver.publish(_SOURCE)
+            self._driver.publish(_SOURCE)
 
+        self.assertIn(f"source={_SOURCE} input_bytes=8 output_bytes=7", logs.output[0])
         self.assertEqual(list(self._queue.iterdir()), [])
         self.assertEqual(self._output.read_bytes(), b"encoded")
 

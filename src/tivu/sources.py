@@ -3,11 +3,11 @@
 import fnmatch
 import gzip
 import re
-import unicodedata
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+from .channel_match import channel_key
 from .domain import HTTP_SCHEMES, ChannelState
 
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -30,13 +30,6 @@ def _icon_url(value):
         return ""
 
     return value if parsed.scheme in HTTP_SCHEMES and parsed.netloc else ""
-
-
-def _normalize(value):
-    value = unicodedata.normalize("NFKD", value).casefold()
-    value = re.sub(r"\[[^]]*]|\([^)]*\)", "", value)
-    value = re.sub(r"\b(?:uhd|fhd|hd|sd|4k|\d{3,4}p)\b", "", value)
-    return "".join(c for c in value if c.isalnum())
 
 
 def _matches(channel, patterns):
@@ -62,7 +55,7 @@ def _deduplicate(channels):
     selected = {}
 
     for channel in channels:
-        key = _normalize(channel["name"])
+        key = channel_key(channel["name"])
         score = (_quality(channel), channel["url"].startswith("https://"))
 
         if key not in selected or score > selected[key][0]:
@@ -133,35 +126,7 @@ def _xmltv_time(value):
     return datetime.strptime(" ".join(parts), _XMLTV_OFFSET_FORMAT).timestamp()
 
 
-def _match_channels(root, channels):
-    definitions = {}
-
-    for element in root.findall("channel"):
-        definitions[element.get("id", "")] = [
-            node.text or "" for node in element.findall("display-name")
-        ]
-
-    matches = {}
-
-    # Ambiguous names cannot select a guide safely.
-    for channel in channels:
-        if channel["epg_id"] in definitions:
-            matches.setdefault(channel["epg_id"], []).append(channel)
-            continue
-
-        names = {_normalize(channel["name"]), _normalize(channel["alias"])} - {""}
-        candidates = [
-            key for key, aliases in definitions.items()
-            if names & {_normalize(name) for name in aliases}
-        ]
-
-        if len(candidates) == 1:
-            matches.setdefault(candidates[0], []).append(channel)
-
-    return matches
-
-
-def parse_epg(data, channels, now):
+def parse_epg(data, now):
     if data.startswith(_GZIP_MAGIC):
         data = gzip.decompress(data)
 
@@ -170,13 +135,17 @@ def parse_epg(data, channels, now):
     if root.tag != "tv":
         raise ValueError("The EPG must be an XMLTV document")
 
-    matches = _match_channels(root, channels)
+    definitions = {
+        element.get("id", ""): [node.text or "" for node in element.findall("display-name")]
+        for element in root.findall("channel")
+    }
     programmes = []
 
+    # Keep guide entries even when the playlist has no matching channel yet.
     for element in root.findall("programme"):
-        matched = matches.get(element.get("channel"))
+        epg_id = element.get("channel")
 
-        if not matched:
+        if epg_id not in definitions:
             continue
 
         try:
@@ -198,15 +167,14 @@ def parse_epg(data, channels, now):
             if node.text and node.text.strip()
         ))
 
-        for channel in matched:
-            programmes.append({
-                "channel": channel["name"], "url": channel["url"],
-                "title": element.findtext("title") or "Untitled programme",
-                "description": element.findtext("desc") or "",
-                "subtitle": element.findtext("sub-title") or "",
-                "year": (element.findtext("date") or "").strip()[:_YEAR_DIGITS],
-                "categories": categories,
-                "start": start, "end": end,
-            })
+        programmes.append({
+            "epg_id": epg_id,
+            "title": element.findtext("title") or "Untitled programme",
+            "description": element.findtext("desc") or "",
+            "subtitle": element.findtext("sub-title") or "",
+            "year": (element.findtext("date") or "").strip()[:_YEAR_DIGITS],
+            "categories": categories,
+            "start": start, "end": end,
+        })
 
-    return sorted(programmes, key=lambda p: (p["start"], p["channel"], p["title"]))
+    return definitions, programmes

@@ -1,10 +1,10 @@
 import signal
 import sys
 import unittest
-from importlib.metadata import version
 from unittest.mock import patch
 
 from tivu import cli, runtime
+from tivu.release import release_version
 
 _SERVER = {"hosts": ["::1"], "port": 8000}
 
@@ -65,7 +65,7 @@ class RuntimeTests(unittest.TestCase):
             runtime._serve({"server": _SERVER})
 
         startup = "\n".join(logs.output)
-        self.assertIn(f"Tivu {version('tivu')} starting", startup)
+        self.assertIn(f"Tivu {release_version()} starting", startup)
         self.assertIn(f"Dashboard: http://[::1]:{_SERVER['port']}", startup)
         service.wait.assert_called_once_with()
         server.return_value.shutdown.assert_called_once_with()

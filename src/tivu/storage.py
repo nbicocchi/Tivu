@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from .channel_match import match_programmes
 from .domain import (
     ChannelState,
     RecordingGroup,
@@ -23,7 +24,8 @@ _AI_QUERY_KEY = "ai_query"
 _WRITE_TRANSACTION = "BEGIN IMMEDIATE"
 _RESET_TABLES = (
     "recordings", "series_airings", "series", "programmes", "channels",
-    "disabled_channels", "preferences", "source_status", "ai_exclusions",
+    "epg_programmes", "epg_channels", "disabled_channels", "preferences",
+    "source_status", "ai_exclusions",
 )
 _RECORDINGS_SCHEMA = f"""
     CREATE TABLE IF NOT EXISTS recordings (
@@ -116,6 +118,14 @@ class Store:
                     description TEXT, start REAL, end REAL,
                     categories TEXT NOT NULL DEFAULT '[]',
                     subtitle TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS epg_channels (
+                    epg_id TEXT PRIMARY KEY NOT NULL, names TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS epg_programmes (
+                    epg_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+                    start REAL NOT NULL, end REAL, categories TEXT NOT NULL,
+                    subtitle TEXT NOT NULL, year TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS source_status (
                     name TEXT PRIMARY KEY, last_success REAL, last_attempt REAL, error TEXT
@@ -465,49 +475,80 @@ class Store:
     def source_status(self):
         return self._rows("SELECT * FROM source_status")
 
-    def save_source(self, source, channels, programmes, attempted, padding):
-        # Publish one snapshot so the guide never sees a partial refresh.
-        updated = removed = 0
+    def _matched_guide(self, db, now):
+        channels = db.execute("SELECT name,epg_id,alias,url FROM channels")
+        definitions = {
+            row["epg_id"]: json.loads(row["names"])
+            for row in db.execute("SELECT epg_id,names FROM epg_channels")
+        }
+        entries = (
+            {**row, "categories": json.loads(row["categories"])}
+            for row in db.execute(
+                "SELECT * FROM epg_programmes WHERE COALESCE(end,start)>?", (now,),
+            )
+        )
+        return match_programmes(definitions, channels, entries)
+
+    def save_channels(self, channels, attempted, padding):
         with self._connect() as db:
-            if source == Source.CHANNELS:
-                db.execute("DELETE FROM channels")
-                db.executemany(
-                    "INSERT INTO channels(name,epg_id,alias,url,icon) "
-                    "VALUES(:name,:epg_id,:alias,:url,:icon)",
-                    [{**row, "icon": row.get("icon", "")} for row in channels],
-                )
-                # Apply configured patterns through the same preferences as the GUI.
-                db.executemany(
-                    "INSERT OR IGNORE INTO disabled_channels(name) VALUES(?)",
-                    [
-                        (row["name"],) for row in channels
-                        if row.get("state") == ChannelState.DISABLED
-                    ],
-                )
-
-            db.execute("DELETE FROM programmes")
+            db.execute(_WRITE_TRANSACTION)
+            db.execute("DELETE FROM channels")
             db.executemany(
-                "INSERT INTO programmes(channel,url,title,description,start,end,categories,subtitle,year) "
-                "VALUES(:channel,:url,:title,:description,:start,:end,:categories,:subtitle,:year)",
-                [
-                    {
-                        **row, "categories": json.dumps(row.get("categories", [])),
-                        "subtitle": row.get("subtitle", ""), "year": row.get("year", ""),
-                    }
-                    for row in programmes
-                ],
+                "INSERT INTO channels(name,epg_id,alias,url,icon) "
+                "VALUES(:name,:epg_id,:alias,:url,:icon)",
+                ({**row, "icon": row.get("icon", "")} for row in channels),
             )
-            db.execute(
-                "INSERT INTO source_status VALUES(?,?,?,NULL) ON CONFLICT(name) "
-                "DO UPDATE SET last_success=excluded.last_success,"
-                "last_attempt=excluded.last_attempt,error=NULL",
-                (source, attempted, attempted),
+
+            # Apply configured patterns through the same preferences as the GUI.
+            db.executemany(
+                "INSERT OR IGNORE INTO disabled_channels(name) VALUES(?)",
+                ((row["name"],) for row in channels if row.get("state") == ChannelState.DISABLED),
             )
-            if source == Source.EPG:
-                updated, removed = self._revise_series(db, programmes, attempted, padding)
+            changes = self._publish_guide(db, Source.CHANNELS, attempted, padding)
 
-            added = self._schedule_series(db, attempted, padding)
+        self._log_series(*changes)
 
+    def save_epg(self, definitions, programmes, attempted, padding):
+        with self._connect() as db:
+            db.execute(_WRITE_TRANSACTION)
+            db.execute("DELETE FROM epg_programmes")
+            db.execute("DELETE FROM epg_channels")
+            db.executemany(
+                "INSERT INTO epg_channels(epg_id,names) VALUES(?,?)",
+                ((epg_id, json.dumps(names)) for epg_id, names in definitions.items()),
+            )
+            db.executemany(
+                "INSERT INTO epg_programmes(epg_id,title,description,start,end,categories,subtitle,year) "
+                "VALUES(:epg_id,:title,:description,:start,:end,:categories,:subtitle,:year)",
+                ({**row, "categories": json.dumps(row["categories"])} for row in programmes),
+            )
+            changes = self._publish_guide(db, Source.EPG, attempted, padding)
+
+        self._log_series(*changes)
+
+    def _publish_guide(self, db, source, attempted, padding):
+        # Publish the matched guide in the same transaction as its source.
+        programmes = self._matched_guide(db, attempted)
+        db.execute("DELETE FROM programmes")
+        db.executemany(
+            "INSERT INTO programmes(channel,url,title,description,start,end,categories,subtitle,year) "
+            "VALUES(:channel,:url,:title,:description,:start,:end,:categories,:subtitle,:year)",
+            ({**row, "categories": json.dumps(row["categories"])} for row in programmes),
+        )
+        db.execute(
+            "INSERT INTO source_status VALUES(?,?,?,NULL) ON CONFLICT(name) "
+            "DO UPDATE SET last_success=excluded.last_success,"
+            "last_attempt=excluded.last_attempt,error=NULL",
+            (source, attempted, attempted),
+        )
+        updated = removed = 0
+        if source == Source.EPG:
+            updated, removed = self._revise_series(db, programmes, attempted, padding)
+
+        added = self._schedule_series(db, attempted, padding)
+        return added, updated, removed
+
+    def _log_series(self, added, updated, removed):
         if added or updated or removed:
             _LOG.info(
                 "Recurring schedules refreshed: added=%d updated=%d removed=%d", added, updated, removed,
