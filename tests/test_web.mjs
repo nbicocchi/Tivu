@@ -360,7 +360,7 @@ async function dashboard(context) {
       {...PROGRAMME, id: 6, title: "Earlier programme", url: "", start: PROGRAMME.start - 1}
     ],
     sources: [], recordings: [], series: [], files: [], encoding: [],
-    ai_query: "Classic films", ai_enabled: false,
+    ai_query: "Classic films", ai_enabled: false, encoding_enabled: true,
     storage: {used: 25_000_000_000, maximum: 100_000_000_000}, timezone: "UTC",
     configuration: configText, version: "0.1.0"
   };
@@ -378,9 +378,12 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   assert.equal(element("ai-section").hidden, true);
   assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-status").textContent, "Disabled");
+  assert.equal(element("encoding-status").textContent, "Enabled");
+  state.encoding_enabled = false;
+  await poll();
+  assert.equal(element("encoding-status").textContent, "Disabled");
   assert.equal(element("configuration").textContent, configText);
   assert.equal(element("version").textContent, "0.1.0");
-  assert.equal(element("stats-version").textContent, "0.1.0");
   assert.equal(element("ai-guide-section").hidden, true);
   state.ai_enabled = true;
   await poll();
@@ -399,18 +402,6 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   listeners.get("ai-query:input")();
   await poll();
   assert.equal(element("ai-query").value, "Unsaved query");
-});
-
-test("Stats updates server uptime on refresh", async context => {
-  const {element, state, poll} = await dashboard(context);
-
-  state.uptime_seconds = 0;
-  await poll();
-  assert.equal(element("stats-uptime").textContent, "00:00:00");
-
-  state.uptime_seconds = 90_061;
-  await poll();
-  assert.equal(element("stats-uptime").textContent, "1d 01:01:01");
 });
 
 test("activity shows active processing", async context => {
@@ -519,7 +510,8 @@ test("dashboard renders logos, programme filters and expired guide rows", async 
   const guide = element("guide").innerHTML;
   assert.equal(elements.has("date"), false);
   assert.equal(element("sources").innerHTML,
-    "<p><strong>Channels (3)</strong> · <strong>EPG (6)</strong> · Last successful refresh: Unknown</p>");
+    "<p><strong>Channels (3)</strong> · Last successful refresh: Unknown</p>" +
+    "<p><strong>EPG (6)</strong> · Last successful refresh: Unknown</p>");
   assert.equal(element("storage-usage").textContent, "25.00 / 100.00 GB used (25.0%)");
   assert.equal((guide.match(/<img /g) ?? []).length, 1);
   assert.ok(guide.indexOf('class="channel-icon"') < guide.indexOf("<strong>Test</strong>"));

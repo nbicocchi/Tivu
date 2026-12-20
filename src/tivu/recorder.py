@@ -42,7 +42,6 @@ _LOG = logging.getLogger(__name__)
 
 class Recorder:
     def __init__(self, config, store=None, reader=None, captures=None):
-        self._started_at = time.monotonic()
         self._config = config
         credentials = credentials_path(config.get(CONFIG_PATH_KEY))
         self._llm = LlmDriver(config["llm"], ChatGPTSession(path=credentials))
@@ -320,13 +319,13 @@ class Recorder:
 
         return {
             "version": release_version(),
-            "uptime_seconds": int(time.monotonic() - self._started_at),
             "configuration": self._config.get(CONFIG_TEXT_KEY, ""),
             "timezone": self._config["time"]["timezone"],
             "recordings_directory": self._captures.directory,
             "storage": self._storage.usage(),
             "recordings": self._store.recordings(),
             "encoding": encoding,
+            "encoding_enabled": self._config["encoding"]["enabled"],
             "series": self._store.series(),
             "ai_enabled": self._llm.available(),
             "ai_query": self._store.ai_query(),

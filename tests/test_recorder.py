@@ -479,13 +479,10 @@ class RecorderTests(unittest.TestCase):
 
         version.assert_called_once_with()
 
-    def test_uptime_state(self):
-        with patch("tivu.recorder.time.monotonic", return_value=100) as clock:
-            recorder = Recorder(self._config)
-            self.assertEqual(recorder.state()["uptime_seconds"], 0)
-
-            clock.return_value += 95.5
-            self.assertEqual(recorder.state()["uptime_seconds"], 95)
+    def test_encoding_enabled_state(self):
+        self.assertTrue(self._recorder.state()["encoding_enabled"])
+        self._config["encoding"]["enabled"] = False
+        self.assertFalse(self._recorder.state()["encoding_enabled"])
 
     def test_config_summary(self):
         self._config["llm"]["api_key"] = "private"

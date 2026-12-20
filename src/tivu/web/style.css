@@ -56,8 +56,12 @@ h2 { font-size: 1.2rem; }
 /* Keep long paths and source URLs inside the Stats box. */
 #configuration { overflow-x: auto; }
 
-/* Avoid doubled paragraph margins inside the scrollable Stats summary. */
-#sources p { margin: 0; }
+/* Space every Stats row equally, including the scrollable sources list. */
+#panel-stats { --stats-gap: 12px; }
+#panel-stats p { margin: 0; }
+#panel-stats p + p { margin-top: var(--stats-gap); }
+#panel-stats p + button { margin-top: var(--stats-gap); }
+#sources { margin-bottom: var(--stats-gap); }
 
 /* Keep queue-wide actions beside their section title on narrow screens too. */
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }

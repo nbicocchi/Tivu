@@ -1,9 +1,6 @@
 import {RecordingGroup, RecordingMode, Status, ChannelState, EncodingPhase, PlaylistKind} from "./service.js";
 
 const MILLISECONDS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
-const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 const PERCENT_MAX = 100;
 const BYTES_PER_GB = 1_000_000_000;
 const BYTES_PER_MB = 1_000_000;
@@ -40,7 +37,7 @@ const ICONS = Object.freeze({
   enable: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   listX: '<path d="M16 5H3"/><path d="M16 12H3"/><path d="M16 19H3"/><path d="m18 8 4 4"/><path d="m22 8-4 4"/>',
   more: '<path d="m6 9 6 6 6-6"/>',
-  record: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3" fill="currentColor"/>',
+  record: '<circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/>',
   refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   stop: '<rect x="5" y="5" width="14" height="14" rx="1" fill="currentColor"/>',
@@ -71,17 +68,6 @@ function formatSize(bytes) {
   }
 
   return `${bytes} B`;
-}
-
-// Show elapsed time without wrapping after 24 hours.
-function formatUptime(seconds) {
-  const days = Math.floor(seconds / SECONDS_PER_DAY);
-  const hours = Math.floor(seconds % SECONDS_PER_DAY / SECONDS_PER_HOUR);
-  const minutes = Math.floor(seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE);
-  const clock = [hours, minutes, seconds % SECONDS_PER_MINUTE]
-    .map(value => String(value).padStart(2, "0")).join(":");
-
-  return days ? `${days}d ${clock}` : clock;
 }
 
 // Read controller snapshots without owning requests or workflow state.
@@ -220,19 +206,16 @@ export function createView(service, snapshot) {
 
   function renderSources() {
     const {state} = snapshot();
-    const counts = SOURCES.map(({name, label}) => {
+    const rows = SOURCES.map(({name, label}) => {
       const count = name === "channels" ? state.channels.length : state.programmes.length;
-      return `<strong>${label} (${count})</strong>`;
-    }).join(" · ");
-
-    // Retain errors while showing the latest successful refresh once.
-    const refreshed = state.sources.map(row => row.last_success).filter(value => value != null);
-    const latest = refreshed.length ? Math.max(...refreshed) : null;
-    const errors = SOURCES.map(({name, label}) => {
       const source = state.sources.find(row => row.name === name);
-      return source?.error ? `<br><span class="warning">${label}: ${escape(source.error)}</span>` : "";
-    }).join("");
-    $("sources").innerHTML = `<p>${counts} · Last successful refresh: ${escape(format(latest))}${errors}</p>`;
+      const error = source?.error
+        ? `<br><span class="warning">${label}: ${escape(source.error)}</span>` : "";
+      return `<p><strong>${label} (${count})</strong> · Last successful refresh: ` +
+        `${escape(format(source?.last_success))}${error}</p>`;
+    });
+
+    $("sources").innerHTML = rows.join("");
   }
 
   function renderRecordings() {
@@ -411,12 +394,7 @@ export function createView(service, snapshot) {
   function render() {
     const {state} = snapshot();
 
-    $("stats-uptime").textContent =
-      state.uptime_seconds == null ? "—" : formatUptime(state.uptime_seconds);
-
-    for (const id of ["version", "stats-version"]) {
-      $(id).textContent = state.version ?? "";
-    }
+    $("version").textContent = state.version ?? "";
 
     $("connection").hidden = true;
     const {used, maximum} = state.storage;
@@ -424,6 +402,7 @@ export function createView(service, snapshot) {
     $("storage-usage").textContent =
       `${(used / BYTES_PER_GB).toFixed(2)} / ${(maximum / BYTES_PER_GB).toFixed(2)} GB used (${percent.toFixed(1)}%)`;
     $("ai-status").textContent = state.ai_enabled ? "Enabled" : "Disabled";
+    $("encoding-status").textContent = state.encoding_enabled ? "Enabled" : "Disabled";
     $("configuration").textContent = state.configuration ?? "";
 
     renderSources();

@@ -69,13 +69,6 @@ timeout_seconds = 30
 # timeout_seconds = 120
 # max_input_tokens = 20000
 
-# OpenRouter
-# [[llm.endpoints]]
-# driver = "openai-compatible"
-# base_url = "https://openrouter.ai/api/v1"
-# model = "openrouter/free"
-# api_key_env = "OPENROUTER_API_KEY"
-
 [[llm.endpoints]]
 driver = "openai"
 model = "gpt-6.2-sol"
