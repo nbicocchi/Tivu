@@ -41,5 +41,14 @@ See the [template](src/tivu/config.toml) for examples.
   `libx264`; `compose.nvidia.yaml` needs NVIDIA Container Toolkit;
   `compose.vaapi.yaml` needs `TIVU_RENDER_GID`. Set `enabled = false` to
   keep the original recordings.
-- **AI (optional):** Sign in with `--chatgpt-login` or configure an
-  `[[llm.endpoints]]` entry.
+- **AI (optional):** Configure an `[[llm.endpoints]]` entry or sign in to
+  ChatGPT from the repository root:
+
+  ```bash
+  docker --context default run --rm -it --network host \
+    --user "${TIVU_UID:-$(id -u)}:${TIVU_GID:-$(id -g)}" \
+    -v "$PWD/config:/config/tivu" \
+    tivu:local --chatgpt-login
+  ```
+
+  Open the printed link in your browser. The login is saved in `./config`.
