@@ -28,15 +28,29 @@ _LOG_SUFFIX = ".log"
 _LOG = logging.getLogger(__name__)
 
 
+def _metadata_int(value):
+    # FFprobe may omit numeric fields or report them as N/A.
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _video_rank(stream):
     # HLS variants may expose bitrate as a tag rather than a stream field.
     tags = {key.lower(): value for key, value in stream.get("tags", {}).items()}
-    try:
-        bitrate = int(tags.get("variant_bitrate") or stream.get("bit_rate") or 0)
-    except (TypeError, ValueError):
-        bitrate = 0
+    bitrate = _metadata_int(tags.get("variant_bitrate") or stream.get("bit_rate"))
 
     return stream["width"] * stream["height"], bitrate
+
+
+def _audio_rank(stream):
+    # Prefer more channels, then compare track bitrate and sample rate.
+    return (
+        _metadata_int(stream.get("channels")),
+        _metadata_int(stream.get("bit_rate")),
+        _metadata_int(stream.get("sample_rate")),
+    )
 
 
 class Capture:
@@ -118,7 +132,9 @@ class Capture:
                 raise ValueError("Stream contains no readable video")
 
             video = max(videos, key=_video_rank)
-            self._start(video["index"])
+            audios = (stream for stream in info["streams"] if stream.get("codec_type") == "audio")
+            audio = max(audios, key=_audio_rank, default=None)
+            self._start(video["index"], audio["index"] if audio is not None else None)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             _LOG.error("Capture preparation failed for %s: %s", self._output.name, error)
             self._result = _FAILED_EXIT
@@ -129,14 +145,17 @@ class Capture:
 
         return self._result
 
-    def _start(self, index):
+    def _start(self, video_index, audio_index):
         duration = max(_MIN_DURATION, self._recording["end"] - time.time())
         command = [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
             "-rw_timeout", str(_STREAM_TIMEOUT_US), "-i", self._recording["url"],
-            "-t", str(duration), "-map", f"0:{index}", "-map", "0:a?",
-            "-c", "copy", "-f", MATROSKA, str(self._output),
+            "-t", str(duration), "-map", f"0:{video_index}",
         ]
+        if audio_index is not None:
+            command.extend(["-map", f"0:{audio_index}"])
+
+        command.extend(["-c", "copy", "-f", MATROSKA, str(self._output)])
 
         # Preserve partial output and a separate log for every attempt.
         log_file = self._output.with_suffix(self._output.suffix + _LOG_SUFFIX)

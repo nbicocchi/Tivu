@@ -48,8 +48,26 @@ class CaptureDriverTests(unittest.TestCase):
         ]}
         self._capture()
         maps = [self._command[i + 1] for i, arg in enumerate(self._command) if arg == "-map"]
-        self.assertEqual(maps, ["0:6", "0:a?"])
+        self.assertEqual(maps, ["0:6", "0:5"])
         self.assertEqual(self._command[self._command.index("-c") + 1], "copy")
+
+    def test_best_audio_only(self):
+        audio = {"codec_type": "audio"}
+        self._probe.poll.return_value["streams"].extend([
+            {**audio, "index": 1, "channels": 1, "bit_rate": "320000"},
+            {**audio, "index": 2, "channels": 2, "bit_rate": "N/A", "sample_rate": "96000"},
+            {**audio, "index": 3, "channels": 2, "bit_rate": "128000", "sample_rate": "96000"},
+            {**audio, "index": 4, "channels": 2, "bit_rate": "192000", "sample_rate": "44100"},
+            {**audio, "index": 5, "channels": 2, "bit_rate": "192000", "sample_rate": "48000"},
+        ])
+        self._capture()
+        maps = [self._command[i + 1] for i, arg in enumerate(self._command) if arg == "-map"]
+        self.assertEqual(maps, ["0:0", "0:5"])
+
+    def test_capture_without_audio(self):
+        self._capture()
+        maps = [self._command[i + 1] for i, arg in enumerate(self._command) if arg == "-map"]
+        self.assertEqual(maps, ["0:0"])
 
     def test_bitrate_breaks_tie(self):
         video = {"codec_type": "video", "width": 1280, "height": 720}
