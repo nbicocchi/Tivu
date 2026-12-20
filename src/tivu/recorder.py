@@ -74,8 +74,9 @@ class Recorder:
             self._file_lock, self._stop_event, self._pipeline,
         )
 
-        # Report login availability before starting background workers.
+        # Report service status before starting background workers.
         _LOG.info("AI service: %s", "enabled" if self._llm.available() else "disabled")
+        _LOG.info("Encoding service: %s", "enabled" if config["encoding"]["enabled"] else "disabled")
 
     def stop(self):
         self._stop_event.set()

@@ -86,15 +86,20 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(len(channels), 2)
         self.assertTrue(all(row["state"] == ChannelState.DISABLED for row in channels))
 
-    def test_log_ai_startup(self):
-        for available, status in ((False, "disabled"), (True, "enabled")):
-            with self.subTest(status=status), patch("tivu.recorder.LlmDriver") as driver:
+    def test_log_services_startup(self):
+        cases = ((False, "disabled", "enabled"), (True, "enabled", "disabled"))
+        for available, ai_status, encoding_status in cases:
+            with self.subTest(ai=ai_status), patch("tivu.recorder.LlmDriver") as driver:
                 driver.return_value.available.return_value = available
+                self._config["encoding"]["enabled"] = not available
 
                 with self.assertLogs("tivu", level="INFO") as logs:
                     Recorder(self._config, store=self._store)
 
-                self.assertEqual(logs.output, [f"INFO:tivu.recorder:AI service: {status}"])
+                self.assertEqual(logs.output, [
+                    f"INFO:tivu.recorder:AI service: {ai_status}",
+                    f"INFO:tivu.recorder:Encoding service: {encoding_status}",
+                ])
 
     def test_channel_disable_enable(self):
         channels = parse_channels(_PLAYLIST)
