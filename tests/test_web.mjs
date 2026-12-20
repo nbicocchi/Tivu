@@ -376,7 +376,6 @@ async function dashboard(context) {
 test("dashboard follows login changes and preserves unsaved queries", async context => {
   const {element, listeners, state, poll, configText} = await dashboard(context);
   assert.equal(element("ai-section").hidden, true);
-  assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-status").textContent, "Disabled");
   assert.equal(element("encoding-status").textContent, "Enabled");
   state.encoding_enabled = false;
@@ -390,13 +389,11 @@ test("dashboard follows login changes and preserves unsaved queries", async cont
   assert.equal(element("ai-status").textContent, "Enabled");
   assert.equal(element("ai-section").hidden, false);
   assert.equal(element("ai-guide-section").hidden, false);
-  assert.equal(element("ai-login").hidden, true);
   state.ai_enabled = false;
   await poll();
   assert.equal(element("ai-status").textContent, "Disabled");
   assert.equal(element("ai-section").hidden, true);
   assert.equal(element("ai-guide-section").hidden, true);
-  assert.equal(element("ai-login").hidden, false);
   assert.equal(element("ai-query").value, state.ai_query);
   element("ai-query").value = "Unsaved query";
   listeners.get("ai-query:input")();
@@ -875,6 +872,9 @@ test("AI discovery retains its snapshot across polling and reports failures", as
     target: {closest: () => ({dataset: {aiProgramme: String(discovery.id)}})}
   });
   assert.match(element("record-details").textContent, /Discovered <film> · Cinema/);
+  const recordIcon = element("record-submit").innerHTML;
+  assert.match(recordIcon, /class="icon icon-danger"[^>]*><circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"\/><\/svg>/);
+  assert.ok(element("ai-guide-results").innerHTML.includes(recordIcon));
 
   context.mock.method(globalThis, "fetch", async () => ({
     ok: false, json: async () => ({error: "Discovery unavailable"})

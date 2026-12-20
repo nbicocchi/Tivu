@@ -221,7 +221,6 @@ export function createView(service, snapshot) {
   function renderRecordings() {
     const {state, aiQueryDirty, aiQueryBusy, deletingFiles, clearingGroups} = snapshot();
     $("ai-section").hidden = !state.ai_enabled;
-    $("ai-login").hidden = state.ai_enabled;
 
     // Polling must not overwrite unsaved query edits.
     if (!aiQueryDirty) {
@@ -334,6 +333,7 @@ export function createView(service, snapshot) {
     $("record-details").textContent =
       `${row.title} · ${row.channel}\n${format(row.start)} → ${format(row.end)}`;
     $("record-mode").value = RecordingMode.ONCE;
+    $("record-submit").innerHTML = icon("record");
     $("record-dialog").showModal();
   }
 

@@ -25,8 +25,6 @@
   <main>
     <div id="error" role="alert" hidden></div>
     <p id="connection" role="status" hidden></p>
-    <p id="ai-login" role="status" hidden>Configure an LLM endpoint or sign in with <code>--chatgpt-login</code> to use AI.
-      Login enables automatic AI guide updates and sends metadata to OpenAI.</p>
     <section>
       <h2 id="activity-heading">Activity</h2>
       <div id="activity" class="results-scroll" role="region" tabindex="0"
@@ -234,11 +232,7 @@
         </select>
       </label>
       <p>Recurring recordings remain until you delete them.</p>
-      <button class="icon-button" type="submit" aria-label="Record" title="Record">
-        <svg class="icon icon-danger" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3" fill="currentColor"/>
-        </svg>
-      </button>
+      <button class="icon-button" type="submit" id="record-submit" aria-label="Record" title="Record"></button>
       <button class="icon-button" type="button" id="record-dismiss" aria-label="Cancel" title="Cancel">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
