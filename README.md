@@ -37,18 +37,42 @@ See the [template](src/tivu/config.toml) for examples.
 - **Guide:** Set `[sources].channels_url` (M3U) and `epg_url` (XMLTV).
 - **Recordings:** Set padding under `[recording]` and the size limit under
   `[storage]`. The database and recordings are saved in `./data`.
-- **Encoding:** Match `[encoding].command` to the Compose file. CPU uses
-  `libx264`; `compose.nvidia.yaml` needs NVIDIA Container Toolkit;
-  `compose.vaapi.yaml` needs `TIVU_RENDER_GID`. Set `enabled = false` to
-  keep the original recordings.
-- **AI (optional):** Configure an `[[llm.endpoints]]` entry or sign in to
-  ChatGPT from the repository root:
 
-  ```bash
-  docker --context default run --rm -it --network host \
-    --user "${TIVU_UID:-$(id -u)}:${TIVU_GID:-$(id -g)}" \
-    -v "$PWD/config:/config/tivu" \
-    tivu:local --chatgpt-login
-  ```
+## Encoding
 
-  Open the printed link in your browser. The login is saved in `./config`.
+Match `[encoding].command` to the Compose file: `libx264` (CPU), `h264_vaapi`
+(VAAPI), or `hevc_nvenc` (NVIDIA). Set `enabled = false` to keep the original
+recordings.
+
+### VAAPI
+
+Set the render device's group ID before starting Compose:
+
+```bash
+export TIVU_RENDER_GID="$(stat -Lc '%g' /dev/dri/renderD128)"
+docker compose -f compose.vaapi.yaml up -d --build
+```
+
+If your render device differs, export `TIVU_RENDER_DEVICE` and use the same
+path with `stat`.
+
+### NVIDIA
+
+Use `compose.nvidia.yaml` with native Docker Engine on Linux, the NVIDIA
+driver, and NVIDIA Container Toolkit. Verify GPU access with
+`docker run --rm --gpus all ubuntu nvidia-smi -L`. Docker Desktop on Linux
+does not support this GPU passthrough.
+
+## AI (optional)
+
+Configure an `[[llm.endpoints]]` entry or sign in to ChatGPT from the
+repository root:
+
+```bash
+docker --context default run --rm -it --network host \
+  --user "${TIVU_UID:-$(id -u)}:${TIVU_GID:-$(id -g)}" \
+  -v "$PWD/config:/config/tivu" \
+  tivu:local --chatgpt-login
+```
+
+Open the printed link in your browser. The login is saved in `./config`.
