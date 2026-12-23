@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" width="480" height="270" role="img">
+<defs>
+  <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0a1630"/><stop offset="1" stop-color="#1a4c5c"/>
+  </linearGradient>
+  <filter id="lgrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="480" height="270" rx="18" fill="url(#lbg)"/>
+<circle cx="430" cy="30" r="120" fill="#8ff0d0" opacity="0.08"/><circle cx="430" cy="30" r="78" fill="none" stroke="#8ff0d0" stroke-width="2" opacity="0.18"/><path d="M0 238 C90 214 180 252 270 232 C340 216 410 244 480 226 L480 270 L0 270 Z" fill="#000" opacity="0.16"/>
+<polygon points="92,88 102,126 140,136 102,146 92,184 82,146 44,136 82,126" fill="#8ff0d0"/><path d="M28 190 C58 160 126 164 156 138" fill="none" stroke="#8ff0d0" stroke-width="4" opacity="0.6" stroke-linecap="round"/><path d="M32 166 C62 138 122 142 152 118" fill="none" stroke="#8ff0d0" stroke-width="2" opacity="0.35" stroke-linecap="round"/>
+<text x="182" y="168" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="800" letter-spacing="2.5" fill="#8ff0d0">NORTHLIGHT</text>
+<line x1="184" y1="188" x2="384" y2="188" stroke="#8ff0d0" stroke-width="3" opacity="0.85"/>
+<rect width="480" height="270" rx="18" filter="url(#lgrain)" opacity="0.06"/>
+</svg>

@@ -1,15 +1,6 @@
 services:
   tivu:
-    container_name: tivu
-    image: tivu:local
-    build: .
-    user: "${TIVU_UID:-1000}:${TIVU_GID:-1000}"
-    restart: unless-stopped
     gpus: all
     environment:
+      TIVU_ENCODER: nvidia
       NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
-    ports:
-      - "17863:17863"
-    volumes:
-      - ./config:/config/tivu
-      - ./data:/data/tivu

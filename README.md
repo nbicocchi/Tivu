@@ -1,78 +1,56 @@
-<h1><img src="src/tivu/web/icon.svg" width="48" height="48" alt=""> Tivu</h1>
+<h1><img src="src/tivu/web/assets/favicon.svg" width="48" height="48" alt=""> Tivu</h1>
 
-An IPTV guide and recorder for Linux.
-
-![Tivu channels with current and upcoming programmes](docs/screenshot.png)
+A personal TV streaming library and recorder for IPTV-org.
 
 ## Features
 
-- Browse M3U channels and the XMLTV guide by channel, genre or title.
-- Schedule individual or recurring recordings, with optional padding.
-- Download M3U playlists for live TV and recordings; manage files from the dashboard.
-- Encode recordings with FFmpeg (NVIDIA, VAAPI or CPU).
-- Use AI to group genres, discover programmes or schedule matches
-  when the guide updates. AI sends queries and guide metadata to your chosen model.
+- Browse a local library with Favorites, TV Series, Continue Watching, Discover and fixed genre collections.
+- Use the EPG guide with text/country/channel/genre filters, scheduled recordings and one-off AI discovery.
+- Automatically curate recordings from a persistent interest query with configurable exploration.
+- Record broadcasts as verified H.264/AAC MP4 using CPU, VAAPI or NVIDIA encoding.
+- Play recordings in the browser with resume progress, favorites and local artwork.
+- Download M3U playlists for live channels for use with an external player.
+- Manage storage with rolling 90%/80% cleanup and 90-day favorite protection.
 
 ## Install
 
 From the repository root, with Docker Engine and Compose:
 
 ```bash
-mkdir -p config data
+mkdir -p tivu-data/{data,epg}
 export TIVU_UID="$(id -u)" TIVU_GID="$(id -g)"
-docker compose -f compose.cpu.yaml up -d --build
+docker compose up -d --build
 ```
 
-Open [the dashboard](http://127.0.0.1:17863). Follow the logs with:
+Open `http://<server-LAN-IP>:17863` and configure countries in Settings. `TIVU_HOST` and `TIVU_PORT` change the listen address and port; Compose defaults to `0.0.0.0:17863`. The private EPG service reads `tivu-data/epg/channels.xml` at its next six-hour grab. Guide coverage and stream availability vary by channel.
 
-```bash
-docker logs --tail 100 -f tivu
-```
+**Trusted LAN only.** Tivu has no login. Anyone who can reach the port can change settings, schedule recordings or delete files. Do not forward the port to the internet. Set `TIVU_BIND=127.0.0.1` for access only on the Docker host. Use only streams you are authorized to access.
 
 ## Configure
 
-Edit `config/config.toml` after the first start, then restart Tivu.
-See the [template](src/tivu/config.toml) for examples.
+Use **Settings** for countries, timezone, automatic curation, storage cap, appearance and Advanced options (AI provider/model/endpoint and credentials, padding, concurrency). Tivu saves preferences in SQLite under `tivu-data/data`.
 
-- **Guide:** Set `[sources].channels_url` (M3U) and `epg_url` (XMLTV).
-- **Recordings:** Set padding under `[recording]` and the size limit under
-  `[storage]`. The database and recordings are saved in `./data`.
+There is no configuration file: deployment uses environment variables (`TIVU_HOST`, `TIVU_PORT`, `TIVU_BIND`, `TIVU_ENCODER`, `TIVU_EPG_DIR`, `TIVU_EPG_URL`, `TIVU_REFRESH_MINUTES`, `TIVU_RESERVE_FREE_GB`, ...).
+
+Enter the AI credential in Settings → Advanced, or supply `TIVU_AI_API_KEY`. Saved credentials live in the SQLite `credentials` table and are never returned by the API. Keep backups private. Automatic curation uses the saved interest query and exploration percentage; guide AI search never schedules anything.
+
+At 90% of the storage cap, Tivu deletes the oldest eligible recordings until usage falls below 80%. Active jobs, active playback and unexpired favorites are protected. Favorites last 90 days and can be renewed.
 
 ## Encoding
 
-Match `[encoding].command` to the Compose file: `libx264` (CPU), `h264_vaapi`
-(VAAPI), or `hevc_nvenc` (NVIDIA). Set `enabled = false` to keep the original
-recordings.
-
-### VAAPI
-
-Set the render device's group ID before starting Compose:
+All variants require verified H.264/AAC MP4 with fast-start metadata before publication. The default CPU encoder uses libx264.
 
 ```bash
 export TIVU_RENDER_GID="$(stat -Lc '%g' /dev/dri/renderD128)"
-docker compose -f compose.vaapi.yaml up -d --build
+docker compose -f compose.yaml -f compose.vaapi.yaml up -d --build
 ```
 
-If your render device differs, export `TIVU_RENDER_DEVICE` and use the same
-path with `stat`.
-
-### NVIDIA
-
-Use `compose.nvidia.yaml` with native Docker Engine on Linux, the NVIDIA
-driver, and NVIDIA Container Toolkit. Verify GPU access with
-`docker run --rm --gpus all ubuntu nvidia-smi -L`. Docker Desktop on Linux
-does not support this GPU passthrough.
-
-## AI (optional)
-
-Configure an `[[llm.endpoints]]` entry or sign in to ChatGPT from the
-repository root:
+For NVIDIA drivers and NVIDIA Container Toolkit:
 
 ```bash
-docker --context default run --rm -it --network host \
-  --user "${TIVU_UID:-$(id -u)}:${TIVU_GID:-$(id -g)}" \
-  -v "$PWD/config:/config/tivu" \
-  tivu:local --chatgpt-login
+docker compose -f compose.yaml -f compose.nvidia.yaml up -d --build
 ```
 
-Open the printed link in your browser. The login is saved in `./config`.
+View the active encoder, queue and source freshness under Settings → Advanced.
+
+

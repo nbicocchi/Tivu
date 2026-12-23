@@ -1,0 +1,39 @@
+name: tivu-next
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  tivu:
+    container_name: tivu
+    image: tivu:local
+    build: .
+    user: "${TIVU_UID:-1000}:${TIVU_GID:-1000}"
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      TIVU_HOST: "${TIVU_HOST:-0.0.0.0}"
+      TIVU_PORT: "${TIVU_PORT:-17863}"
+      TIVU_ENCODER: cpu
+      TIVU_EPG_DIR: /epg
+      TIVU_AI_API_KEY:
+    ports:
+      - "${TIVU_BIND:-0.0.0.0}:${TIVU_PORT:-17863}:${TIVU_PORT:-17863}"
+    volumes:
+      - ${TIVU_DATA_DIR:-./tivu-data/data}:/data/tivu-data
+      - ${TIVU_EPG_DIR:-./tivu-data/epg}:/epg
+
+  epg:
+    container_name: epg
+    image: ghcr.io/iptv-org/epg@sha256:c77d5ea8234bd9badb0c36811896baea56bd31072110cd361efdde594112685a
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      CRON_SCHEDULE: "0 */6 * * *"
+      RUN_AT_STARTUP: "false"
+    volumes:
+      - ${TIVU_EPG_DIR:-./tivu-data/epg}:/epg/public
+

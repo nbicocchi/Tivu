@@ -1,0 +1,595 @@
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from unittest.mock import patch
+
+from tivu.artwork import Artwork
+from tivu.configuration import load_config
+from tivu.domain import (
+    ACTIVITY_RETENTION_SECONDS,
+    FAVORITE_SECONDS,
+    AiUnavailable,
+    ChannelState,
+    Conflict,
+    Toggle,
+)
+from tivu.genres import GENRES
+from tivu.recorder import Recorder
+from tivu.source_service import SourceService
+from tivu.storage import Store
+from tivu.webserver import make_server
+
+
+class RecorderTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": directory}))
+        self.config = load_config()
+        self.store = Store(self.config["storage"]["database"])
+        self.now = time.time()
+        self.store.save_channels([{
+            "id": "test.us", "name": "Fixture", "country": "US",
+            "streams": ["https://example.com/fixture.ts"],
+        }], self.now)
+
+    def test_startup(self):
+        recorder = Recorder(self.config, self.store)
+        self.assertEqual(recorder.get_settings()["max_parallel"], 4)
+
+    def test_environment_config_and_saved_settings(self):
+        with patch.dict(os.environ, {
+            "TIVU_HOST": "127.0.0.1", "TIVU_PORT": "18000",
+            "TIVU_EPG_DIR": "/tmp/epg", "TIVU_RESERVE_FREE_GB": "2",
+        }):
+            config = load_config()
+        self.assertEqual(config["server"], {"hosts": ["127.0.0.1"], "port": 18000})
+        self.assertEqual(config["storage"]["data_directory"], self.config["storage"]["data_directory"])
+        self.assertEqual(config["storage"]["reserve_free_gb"], 2.0)
+        self.assertEqual(config["sources"]["epg_shared_directory"], "/tmp/epg")
+        recorder = Recorder(config, self.store)
+        settings = recorder.get_settings()
+        self.assertEqual(settings["countries"], [])
+        self.assertEqual(settings["timezone"], "Europe/Rome")
+        self.assertEqual(settings["max_parallel"], 4)
+        self.assertEqual(settings["storage_cap_bytes"], 100_000_000_000)
+        self.assertFalse(settings["ai_configured"])
+        recorder.save_settings({
+            "revision": settings["revision"], "countries": ["IT"], "timezone": "Europe/Paris",
+            "max_parallel": 7, "ai_model": "from-settings", "ai_endpoint": "https://example.com/v1",
+        })
+        restarted = Recorder(load_config()).get_settings()
+        self.assertEqual(restarted["countries"], ["IT"])
+        self.assertEqual(restarted["timezone"], "Europe/Paris")
+        self.assertEqual(restarted["max_parallel"], 7)
+        self.assertEqual(restarted["ai_model"], "from-settings")
+        self.assertTrue(restarted["ai_configured"])
+
+    def test_channel_disable_persists_and_excludes_epg(self):
+        shared = Path(self.config["storage"]["data_directory"]) / "epg"
+        self.config["sources"]["epg_shared_directory"] = str(shared)
+        self.store.save_channels([{
+            "id": "test.us", "name": "Fixture", "country": "US",
+            "streams": ["https://example.com/fixture.ts"],
+            "guide_id": "Fixture.us@SD", "guide_site": "example.com",
+            "guide_site_id": "1", "guide_lang": "en",
+        }], self.now)
+        recorder = Recorder(self.config, self.store)
+        self.store.replace_programmes([{
+            "id": "live-fixture", "title": "Fixture", "channel_id": "test.us",
+            "start": self.now + 60, "end": self.now + 120,
+        }], self.now)
+        result = recorder.set_channel_state("test.us", ChannelState.DISABLED, self.now)
+        self.assertFalse(result["enabled"])
+        self.assertEqual(self.store.channel("test.us")["state"], "disabled")
+        available = {row["id"]: row for row in recorder.channels()["available"]}
+        self.assertFalse(available["test.us"]["enabled"])
+        self.assertEqual(recorder.guide(now=self.now)["items"], [])
+        with self.assertRaises(KeyError):
+            recorder.channel_playlist("test.us", "http://localhost", self.now)
+        self.assertNotIn("Fixture.us@SD", (shared / "channels.xml").read_text())
+        self.store.save_channels([{
+            "id": "test.us", "name": "Fixture", "country": "US",
+            "streams": ["https://example.com/fixture.ts"], "state": "enabled",
+            "guide_id": "Fixture.us@SD", "guide_site": "example.com",
+            "guide_site_id": "1", "guide_lang": "en",
+        }], self.now)
+        self.assertEqual(self.store.channel("test.us")["state"], "disabled")
+        self.assertTrue(recorder.set_channel_state("test.us", ChannelState.ENABLED, self.now)["enabled"])
+        self.assertEqual(self.store.channel("test.us")["state"], "enabled")
+        self.assertIn("Fixture.us@SD", (shared / "channels.xml").read_text())
+        self.assertIn("Fixture.us@SD", recorder.channel_playlist(
+            "test.us", "http://localhost", self.now,
+        )[0])
+
+    def test_guide_live_now_filter(self):
+        recorder = Recorder(self.config, self.store)
+        self.store.replace_programmes([
+            {"id": "past", "title": "Past", "channel_id": "test.us", "start": self.now - 200, "end": self.now - 100},
+            {"id": "live", "title": "Live", "channel_id": "test.us", "start": self.now - 100, "end": self.now + 100},
+            {"id": "future", "title": "Future", "channel_id": "test.us", "start": self.now + 100, "end": self.now + 200},
+        ], self.now)
+        guide = recorder.guide(date="live", now=self.now)
+        self.assertEqual([item["id"] for item in guide["items"]], ["live"])
+
+    def test_tmdb_is_not_supported(self):
+        self.assertNotIn("metadata", self.config)
+        recorder = Recorder(self.config, self.store)
+        settings = recorder.get_settings()
+        self.assertNotIn("tmdb_api_key_set", settings)
+        self.assertNotIn("tmdb_enabled", settings)
+        self.assertNotIn("metadata_languages", settings["options"])
+        status = recorder.status()
+        self.assertNotIn("metadata", status)
+        for payload in (
+            {"revision": settings["revision"], "tmdb_enabled": False},
+            {"revision": settings["revision"], "tmdb_api_key": "fixture"},
+            {"revision": settings["revision"], "metadata_language": "it"},
+        ):
+            with self.assertRaisesRegex(ValueError, "Unknown setting"):
+                recorder.save_settings(payload)
+        self.assertEqual(self.store.credential("tmdb_api_key"), "")
+
+    def test_legacy_credentials_file_migrates_to_database(self):
+        config_dir = Path(self.config["storage"]["config_directory"])
+        config_dir.mkdir(parents=True, exist_ok=True)
+        legacy = config_dir / "credentials.json"
+        legacy.write_text(json.dumps({"ai_api_key": "legacy-key"}))
+        recorder = Recorder(self.config, self.store)
+        self.assertTrue(recorder.get_settings()["ai_api_key_set"])
+        self.assertEqual(self.store.credential("ai_api_key"), "legacy-key")
+        self.assertFalse(legacy.exists())
+
+    def test_country_playlist_codes(self):
+        source = SourceService(self.config, self.store)
+        with patch("tivu.source_service.fetch_url") as fetch:
+            response = fetch.return_value = (unittest.mock.Mock(), b"#EXTM3U\n")
+            response[0].headers.get_content_charset.return_value = "utf-8"
+            source._fetch_manifest("GB")
+        self.assertTrue(fetch.call_args.args[0].endswith("/countries/uk.m3u"))
+
+    def test_source_refresh_preserves_guide(self):
+        recorder = Recorder(self.config, self.store)
+        recorder.save_settings({"revision": 1, "countries": ["IT", "GB"]})
+        shared = Path(self.config["storage"]["data_directory"]) / "epg"
+        self.config["sources"]["epg_shared_directory"] = str(shared)
+        source = SourceService(self.config, self.store)
+        manifest = '#EXTM3U\n#EXTINF:-1 tvg-id="{0}",Fixture\nhttps://example.com/fixture.ts\n'
+        mapping = {"channel": "Fixture.it", "site": "example.com", "site_id": "4", "lang": "it"}
+        with (
+            patch.object(source, "_fetch_manifest", side_effect=[
+                manifest.format("Fixture.it"), manifest.format("NoGuide.uk"),
+            ]),
+            patch("tivu.source_service.fetch_json", return_value=[mapping]),
+        ):
+            self.assertTrue(source.refresh_channels(self.now))
+        self.assertIn('site_id="4"', (shared / "channels.xml").read_text())
+        xml = b'''<tv><channel id="Fixture.it"/>
+          <programme channel="Fixture.it" start="20990329010000 +0100" stop="20990329040000 +0200">
+            <title>Sea</title><category>Documentari</category>
+          </programme></tv>'''
+        with patch.object(source, "_fetch_epg", side_effect=[xml, b"<broken>"]):
+            self.assertTrue(source.refresh_epg(self.now))
+            self.assertFalse(source.refresh_epg(self.now))
+        with patch.object(source, "_fetch_epg", return_value=b"\x1f\x8b\x08\x00"):
+            self.assertFalse(source.refresh_epg(self.now))
+        guide = recorder.guide(now=self.now)
+        self.assertEqual(guide["items"][0]["end"] - guide["items"][0]["start"], 7200)
+        self.assertEqual(guide["categories"], ["Documentari"])
+        self.assertEqual(len(recorder.channels()["available"]), 2)
+
+    def test_http_media_and_playlist(self):
+        recorder = Recorder(self.config, self.store)
+        path = Path(self.config["storage"]["recordings_directory"]) / "fixture.mp4"
+        content = b"fixture file contents"
+        path.write_bytes(content)
+        self.store.insert_media({
+            "id": "fixture", "origin_job_id": "job", "relative_path": path.name,
+            "title": "Fixture", "recorded_at": 1, "added_at": 1, "size": len(content),
+        })
+        server = make_server({"hosts": ["127.0.0.1"], "port": 0}, recorder)
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def request(method, path, headers=None, body=None):
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request(method, path, body=body, headers=headers or {})
+                response = connection.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+            finally:
+                connection.close()
+
+        video = "/api/media/fixture/video"
+        self.assertIn("text/html", request("GET", "/")[1]["content-type"])
+        status, _, body = request("GET", "/api/media?q=fixture")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["items"][0]["id"], "fixture")
+        self.assertEqual(request("GET", video)[2], content)
+        status, headers, body = request("HEAD", video)
+        self.assertEqual((status, int(headers["content-length"]), body), (200, len(content), b""))
+        status, headers, body = request("GET", video, {"Range": "bytes=0-6"})
+        self.assertEqual((status, headers["content-range"], body), (206, f"bytes 0-6/{len(content)}", b"fixture"))
+        self.assertEqual(request("GET", video, {"Range": "bytes=100-"})[0], 416)
+        status, headers, body = request("GET", "/api/channels/test.us/playlist")
+        self.assertEqual(status, 200)
+        self.assertIn("attachment", headers["content-disposition"])
+        self.assertIn(b"https://example.com/fixture.ts\n", body)
+        self.assertEqual(request("GET", "/api/status", {"Host": "untrusted.example"})[0], 400)
+        with patch.object(recorder, "discover", side_effect=AiUnavailable("AI request failed: timeout")):
+            status, _, body = request(
+                "POST", "/api/guide/discover",
+                {"Content-Type": "application/json"}, b'{"query":"fixture"}',
+            )
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body)["error"]["code"], "ai_unavailable")
+        with patch.object(recorder, "finish_recording", return_value={"ok": True, "id": "job"}) as finish:
+            status, _, _ = request(
+                "POST", "/api/activity/job/finish",
+                {"Content-Type": "application/json"}, b"{}",
+            )
+        self.assertEqual(status, 200)
+        finish.assert_called_once_with("job")
+        self.assertEqual(request("PUT", "/api/settings", {
+            "Origin": "https://untrusted.example", "Content-Type": "application/json",
+        }, "{}")[0], 403)
+        status, _, body = request("PUT", "/api/channels/test.us/state", {
+            "Content-Type": "application/json",
+        }, b'{"enabled":false}')
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["enabled"])
+        self.assertEqual(request("GET", "/api/channels/test.us/playlist")[0], 404)
+        status, _, body = request("PUT", "/api/channels/test.us/state", {
+            "Content-Type": "application/json",
+        }, b'{"enabled":true}')
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["enabled"])
+        self.assertEqual(request("GET", "/api/channels/test.us/playlist")[0], 200)
+        self.assertEqual(request("PUT", "/api/settings", {
+            "Content-Type": "text/plain",
+        }, "{}")[0], 415)
+        self.assertEqual(request("GET", "/assets/%2e%2e/service.js")[0], 404)
+        status, _, body = request("PUT", "/api/settings", {
+            "Content-Type": "application/json",
+        }, '{"revision":1,"ai_api_key":"fixture-secret"}')
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ai_api_key_set"])
+        self.assertNotIn(b"fixture-secret", body)
+        credentials = Path(self.config["storage"]["config_directory"]) / "credentials.json"
+        self.assertFalse(credentials.exists())
+        self.assertEqual(self.store.credential("ai_api_key"), "fixture-secret")
+
+    def test_previous_database_is_rejected(self):
+        database = Path(self.config["storage"]["database"]).with_name("previous.sqlite")
+        with closing(sqlite3.connect(database)) as old:
+            old.execute("CREATE TABLE recordings (name TEXT)")
+            old.execute("INSERT INTO recordings VALUES ('Old recording')")
+            old.commit()
+        original = database.read_bytes()
+
+        with self.assertRaisesRegex(RuntimeError, "Use a new data directory"):
+            Store(database)
+        self.assertEqual(database.read_bytes(), original)
+        self.assertEqual(list(database.parent.glob("previous*")), [database])
+
+    def test_existing_files_are_not_imported(self):
+        recordings = Path(self.config["storage"]["recordings_directory"])
+        recordings.mkdir(parents=True)
+        original = recordings / "previous.mkv"
+        original.write_bytes(b"old media")
+        recorder = Recorder(self.config)
+        self.assertEqual(recorder.list_media()["total"], 0)
+        self.assertEqual(list(recordings.iterdir()), [original])
+        self.assertEqual(original.read_bytes(), b"old media")
+
+    def test_activity_expires_at_boundary(self):
+        self.store.create_job({
+            "id": "finished", "title": "Fixture", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": 10, "end": 20, "broadcast_start": 10, "broadcast_end": 20,
+            "stage": "failed", "created": 10, "updated": 20, "outcome": 20,
+        })
+        self.assertEqual(self.store.prune_activity(19 + ACTIVITY_RETENTION_SECONDS), [])
+        self.assertEqual(len(self.store.prune_activity(20 + ACTIVITY_RETENTION_SECONDS)), 1)
+
+    def test_activity_active_first_then_recent_outcome(self):
+        recorder = Recorder(self.config, self.store)
+        self.store.create_job({
+            "id": "old-active", "title": "Active", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": 100, "end": 200, "broadcast_start": 100, "broadcast_end": 200,
+            "stage": "recording", "created": 100, "updated": 300, "started": 300,
+        })
+        for identifier, created, outcome in (
+            ("older-done", 200, 200), ("newer-done", 250, 250),
+        ):
+            self.store.create_job({
+                "id": identifier, "title": identifier, "channel_id": "test.us",
+                "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+                "start": created, "end": created + 60,
+                "broadcast_start": created, "broadcast_end": created + 60,
+                "stage": "ready", "created": created, "updated": outcome, "outcome": outcome,
+            })
+        jobs = recorder.activity(now=1000)["jobs"]
+        self.assertEqual([row["id"] for row in jobs], ["old-active", "newer-done", "older-done"])
+
+    def test_only_capture_and_encoding_can_stop(self):
+        recorder = Recorder(self.config, self.store)
+        for stage in ("recording", "encoding", "verifying", "enriching"):
+            self.store.create_job({
+                "id": stage, "title": stage, "channel_id": "test.us", "channel_name": "Fixture",
+                "stream_url": "https://example.com/fixture.ts", "start": self.now,
+                "end": self.now + 60, "broadcast_start": self.now,
+                "broadcast_end": self.now + 60, "stage": stage,
+                "created": self.now, "updated": self.now,
+            })
+        for stage in ("recording", "encoding"):
+            self.assertIn("stopped by user", recorder.stop_job(stage, self.now)["error"])
+        jobs = {job["id"]: job for job in recorder.activity(self.now)["jobs"]}
+        self.assertEqual(jobs["recording"]["label"], "Failed")
+        self.assertEqual(jobs["encoding"]["label"], "Failed")
+        self.assertFalse(jobs["verifying"]["can_stop"])
+        self.assertFalse(jobs["verifying"]["can_finish"])
+        self.assertEqual(jobs["enriching"]["label"], "Finalizing")
+        self.assertEqual(recorder.list_media()["total"], 0)
+
+    def test_finish_recording_sends_capture_to_pipeline(self):
+        recorder = Recorder(self.config, self.store)
+        job_id = "finish-me"
+        for identifier, stage in ((job_id, "recording"), ("encoding-job", "encoding")):
+            self.store.create_job({
+                "id": identifier, "title": "Fixture", "channel_id": "test.us",
+                "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+                "start": self.now, "end": self.now + 60,
+                "broadcast_start": self.now, "broadcast_end": self.now + 60,
+                "stage": stage, "created": self.now, "updated": self.now,
+            })
+
+        class FakeCapture:
+            def __init__(self):
+                self.reason = None
+
+            def stop(self, reason):
+                self.reason = reason
+
+        capture = FakeCapture()
+        recorder._active_captures[job_id] = {"capture": capture, "end": self.now + 60}
+        result = recorder.finish_recording(job_id, now=self.now)
+        self.assertEqual(capture.reason, "completed")
+        self.assertEqual(result["stage"], "recording")
+        self.assertFalse(self.store.job(job_id)["stopped"])
+        jobs = {row["id"]: row for row in recorder.activity(self.now)["jobs"]}
+        self.assertTrue(jobs[job_id]["can_finish"])
+        self.assertFalse(jobs["encoding-job"]["can_finish"])
+        with self.assertRaises(Conflict):
+            recorder.finish_recording("encoding-job", now=self.now)
+
+    def test_retention_protects_playback_and_favorites(self):
+        recorder = Recorder(self.config, self.store)
+        recordings = Path(self.config["storage"]["recordings_directory"])
+        self.store.save_settings_fields({"storage_cap_bytes": 100}, self.now)
+        self.config["storage"]["reserve_free_gb"] = 0
+        for index, size in enumerate((30, 30, 10, 20)):
+            name = f"media-{index}"
+            path = recordings / (name + ".mp4")
+            path.write_bytes(bytes(size))
+            self.store.insert_media({
+                "id": name, "origin_job_id": name, "relative_path": path.name,
+                "title": name, "size": size, "recorded_at": index + 1, "added_at": index + 1,
+            })
+        favorite = recorder.set_favorite("media-0", Toggle.ON, self.now)
+        self.assertEqual(favorite["favorite_until"], self.now + FAVORITE_SECONDS)
+        recorder.begin_playback("media-1")
+        try:
+            status = recorder.maintain(self.now)
+        finally:
+            recorder.end_playback("media-1")
+        self.assertEqual(status["storage"]["used_bytes"], 60)
+        self.assertEqual({row["id"] for row in recorder.list_media()["items"]}, {"media-0", "media-1"})
+        self.assertFalse(Recorder(self.config).get_media("media-0", self.now + FAVORITE_SECONDS)["favorite"])
+
+    def test_curation_validates_before_replacing_jobs(self):
+        recorder = Recorder(self.config, self.store)
+        start = self.now + 600
+        self.store.replace_programmes([
+            {"id": identifier, "title": title, "channel_id": "test.us", "start": start, "end": start + 60}
+            for identifier, title in [("manual", "Daily news"), ("interest", "Sea"), ("explore", "Mountains")]
+        ], self.now)
+        manual_id = recorder.schedule("manual", now=self.now)["id"]
+        recorder.save_settings({
+            "revision": 1, "query": "Nature", "exploration": 50,
+            "ai_endpoint": "https://example.com/v1", "ai_model": "fixture",
+        })
+        with patch("tivu.llm.LlmClient.generate", return_value={
+            "interest": [{"id": 2, "genre": "NotAGenre"}, {"id": 999, "genre": "Drama"}],
+            "discover": [{"id": 1, "genre": "Comedy"}],
+        }) as generate:
+            self.assertEqual(recorder.run_curation(self.now)["scheduled"], 2)
+        messages, schema, _ = generate.call_args.args
+        self.assertIn('[2,"Sea"', messages[1]["content"])
+        self.assertEqual(schema["properties"]["interest"]["items"]["properties"]["id"]["type"], "integer")
+        self.assertEqual(
+            schema["properties"]["interest"]["items"]["properties"]["genre"]["enum"],
+            list(GENRES),
+        )
+        snapshots = {job["programme_id"]: job["snapshot"] for job in self.store.jobs()}
+        self.assertEqual(snapshots["interest"]["ai_genre"], "Other")
+        self.assertEqual(snapshots["explore"]["ai_genre"], "Comedy")
+        original = self.store.jobs()
+        with patch("tivu.llm.LlmClient.generate", return_value={"ids": [2, 999]}):
+            self.assertEqual(recorder.discover("Sea", self.now)["items"][0]["id"], "interest")
+        with patch("tivu.llm.LlmClient.generate", return_value={"interest": [{"id": 999, "genre": "Drama"}], "discover": []}):
+            self.assertTrue(recorder.run_curation(self.now)["skipped"])
+        self.assertIn("unknown programme", recorder.status(self.now)["ai"]["curation_error"])
+        recorder.save_settings({"revision": 2, "ai_endpoint": "", "ai_model": ""})
+        self.assertTrue(recorder.run_curation(self.now)["skipped"])
+        self.assertEqual(recorder.status(self.now)["ai"]["curation_error"], "")
+        self.assertEqual(self.store.jobs(), original)
+        recorder.save_settings({"revision": 3, "auto_record": False})
+        self.assertEqual([job["id"] for job in self.store.jobs()], [manual_id])
+
+    def test_ai_retries_transient_provider_failure(self):
+        from tivu.llm import LlmClient
+        from tivu.safe_http import FetchError
+
+        client = LlmClient("https://example.com/v1", "fixture", "fixture-key")
+        response = json.dumps({"choices": [{"message": {"content": "{\"ids\":[1]}"}, "finish_reason": "stop"}]}).encode()
+        with (
+            patch("tivu.llm.fetch_url", side_effect=[
+                FetchError("Upstream request failed (HTTP 503)"), (object(), response),
+            ]) as fetch,
+            patch("tivu.llm.time.sleep"),
+        ):
+            result = client.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
+        self.assertEqual(result, {"ids": [1]})
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_poster_frame_is_portrait(self):
+        artwork = Artwork(self.config["storage"]["artwork_directory"])
+        source = Path(self.config["storage"]["staging_directory"]) / "frame-fixture.mp4"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15",
+            "-t", "6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+        ], check=True, timeout=15)
+        relative = artwork.frame(source, "poster-test")
+        path = artwork.resolve(relative)
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path),
+        ], capture_output=True, text=True, check=True)
+        self.assertEqual(probe.stdout.strip(), "600,900")
+
+    def test_poster_frame_uses_middle_timestamp(self):
+        artwork = Artwork(self.config["storage"]["artwork_directory"])
+        source = Path(self.config["storage"]["staging_directory"]) / "middle-fixture.mp4"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=red:s=320x240:r=15:d=4",
+            "-f", "lavfi", "-i", "color=c=blue:s=320x240:r=15:d=3",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+        ], check=True, timeout=15)
+        relative = artwork.frame(source, "middle-test")
+        pixel = subprocess.run([
+            "ffmpeg", "-v", "error", "-i", str(artwork.resolve(relative)),
+            "-vf", "crop=2:2:300:450,scale=1:1,format=rgb24", "-frames:v", "1",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ], capture_output=True, check=True).stdout
+        self.assertGreater(pixel[0], pixel[2] + 80)
+
+    def test_finalization_uses_ai_genre_or_other(self):
+        recorder = Recorder(self.config, self.store)
+        staging = Path(self.config["storage"]["staging_directory"])
+        source = staging / "sample.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(source),
+        ], check=True, timeout=15)
+        for name, ai_genre, expected in (
+            ("valid", "Documentary", "Documentary"),
+            ("invalid", "NotAGenre", "Other"),
+        ):
+            job_id = "j-" + name
+            filename = f"{job_id}.mp4"
+            shutil.copyfile(source, staging / filename)
+            self.store.create_job({
+                "id": job_id, "programme_id": "p-" + name, "title": "Fixture " + name,
+                "channel_id": "test.us", "channel_name": "Fixture",
+                "stream_url": "https://example.com/fixture.ts",
+                "start": self.now, "end": self.now + 60,
+                "broadcast_start": self.now, "broadcast_end": self.now + 60,
+                "stage": "enriching", "temp_path": filename,
+                "snapshot": {
+                    "title": "Fixture " + name, "channel_id": "test.us",
+                    "channel_name": "Fixture", "ai_genre": ai_genre,
+                    "broadcast_start": self.now, "broadcast_end": self.now + 60,
+                },
+                "created": self.now, "updated": self.now,
+            })
+            recorder._enrich_job(self.store.job(job_id))
+            media = self.store.media_by_job(job_id)
+            self.assertIsNotNone(media)
+            self.assertEqual(media["genres"], [expected])
+        source.unlink(missing_ok=True)
+
+    def test_fallback_publication_and_restart(self):
+        recorder = Recorder(self.config, self.store)
+        staging = Path(self.config["storage"]["staging_directory"])
+        stream_dir = staging.parent / "fixture-stream"
+        stream_dir.mkdir()
+        source = stream_dir / "fixture.ts"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15",
+            "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
+            "-c:v", "mpeg2video", "-c:a", "mp2", str(source),
+        ], check=True, timeout=15)
+
+        class FixtureHandler(SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=stream_dir, **kwargs)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.store.save_channels([{
+            "id": "test.us", "name": "Fixture", "country": "US",
+            "streams": [f"http://127.0.0.1:{server.server_port}/{source.name}"],
+        }], self.now)
+        start = time.time() + 1
+        self.store.replace_programmes([{
+            "id": "fixture", "title": "Sea", "channel_id": "test.us",
+            "start": start, "end": start + 60,
+            "categories": ["Documentary"], "description": "A sea documentary.",
+        }], self.now)
+        job = recorder.schedule("fixture", now=self.now)["id"]
+        with (
+            patch.dict(os.environ, {"TIVU_AI_API_KEY": ""}),
+            patch.object(SourceService, "refresh_channels", return_value=False),
+            patch.object(SourceService, "refresh_epg", return_value=False),
+            self.assertLogs("tivu.recorder", level="INFO") as logs,
+        ):
+            recorder.start_workers()
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    row = self.store.job(job)
+                    if row["stage"] in ("ready", "failed"):
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(row["stage"], "ready", row["error"])
+            finally:
+                recorder.stop()
+                recorder.join()
+        output = "\n".join(logs.output)
+        for stage in ("Recording:", "Verifying:", "Encoding:", "Finalizing:", "Finished:"):
+            self.assertIn(stage, output)
+        restarted = Recorder(self.config)
+        items = restarted.list_media()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["genres"], ["Other"])
+        self.assertEqual(items[0]["synopsis"], "A sea documentary.")
+        self.assertNotIn("director", items[0])
+        self.assertNotIn("cast", items[0])
+        self.assertNotIn("provider_status", items[0])
+        self.assertEqual(items[0]["audio_codec"], "aac")

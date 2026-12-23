@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#2c2217"/><stop offset="0.55" stop-color="#5d452d"/><stop offset="1" stop-color="#2c2217"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#e2b66b" stop-opacity="0.55"/><stop offset="1" stop-color="#e2b66b" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#f2e3c6" stop-opacity="0.3"/><stop offset="1" stop-color="#f2e3c6" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="planet" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e2b66b"/><stop offset="1" stop-color="#2c2217"/>
+  </linearGradient>
+  <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f2e3c6" stop-opacity="0"/><stop offset="0.5" stop-color="#f2e3c6" stop-opacity="0.16"/><stop offset="1" stop-color="#f2e3c6" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#181109" stop-opacity="0"/><stop offset="0.45" stop-color="#181109" stop-opacity="0.72"/><stop offset="1" stop-color="#181109" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="400" height="600" fill="url(#bg)"/>
+<circle cx="153" cy="173" r="78" fill="#e2b66b" opacity="0.9"/><rect x="193" y="98" width="108" height="132" rx="34" fill="#f2e3c6" opacity="0.65" transform="rotate(13 260 170)"/><path d="M40,330 C100,250 180,250 240,310 C290,360 350,330 390,280 L420,420 L0,420 Z" fill="#e2b66b" opacity="0.3"/><circle cx="259" cy="363" r="7" fill="#e2b66b" opacity="0.75"/><circle cx="224" cy="145" r="4" fill="#f2e3c6" opacity="0.75"/><circle cx="72" cy="223" r="4" fill="#f2e3c6" opacity="0.75"/><path d="M186,189 Q187.25,192.75 191,194 Q187.25,195.25 186,199 Q184.75,195.25 181,194 Q184.75,192.75 186,189 Z" fill="#f2e3c6" opacity="0.8"/><path d="M124,316 Q125.75,321.25 131,323 Q125.75,324.75 124,330 Q122.25,324.75 117,323 Q122.25,321.25 124,316 Z" fill="#f2e3c6" opacity="0.8"/><path d="M273,325 Q274.0,328.0 277,329 Q274.0,330.0 273,333 Q272.0,330.0 269,329 Q272.0,328.0 273,325 Z" fill="#f2e3c6" opacity="0.8"/><circle cx="73" cy="292" r="6" fill="#f2e3c6" opacity="0.75"/><path d="M306,262 Q307.5,266.5 312,268 Q307.5,269.5 306,274 Q304.5,269.5 300,268 Q304.5,266.5 306,262 Z" fill="#e2b66b" opacity="0.8"/><path d="M305,227 Q306.5,231.5 311,233 Q306.5,234.5 305,239 Q303.5,234.5 299,233 Q303.5,231.5 305,227 Z" fill="#f2e3c6" opacity="0.8"/><path d="M138,358 Q139.0,361.0 142,362 Q139.0,363.0 138,366 Q137.0,363.0 134,362 Q137.0,361.0 138,358 Z" fill="#e2b66b" opacity="0.8"/><path d="M366,371 Q367.0,374.0 370,375 Q367.0,376.0 366,379 Q365.0,376.0 362,375 Q365.0,374.0 366,371 Z" fill="#f2e3c6" opacity="0.8"/><circle cx="141" cy="95" r="6" fill="#e2b66b" opacity="0.75"/><path d="M10,360 A70,70 0 0 1 150,360" fill="none" stroke="#f2e3c6" stroke-width="4" stroke-linecap="round" opacity="0.55"/><path d="M-24,360 A104,104 0 0 1 184,360" fill="none" stroke="#f2e3c6" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+<rect x="0" y="300" width="400" height="300" fill="url(#fade)"/>
+<rect width="400" height="600" filter="url(#grain)" opacity="0.09"/>
+<text x="28" y="42" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="2.4" fill="#f8f3e8" opacity="0.82">LUMEN TV</text>
+<rect x="28" y="481" width="36" height="3" fill="#e2b66b"/>
+<text x="28" y="536" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="39" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">THE TIN BIRD</text>
+<text x="28" y="574" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" letter-spacing="1.5" fill="#f8f3e8" opacity="0.7">DIR. BEATRICE LANZA  ·  2018</text>
+</svg>

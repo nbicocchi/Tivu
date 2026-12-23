@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" width="480" height="270" role="img">
+<defs>
+  <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#f08a4b"/><stop offset="1" stop-color="#b43b3f"/>
+  </linearGradient>
+  <filter id="lgrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="480" height="270" rx="18" fill="url(#lbg)"/>
+<circle cx="430" cy="30" r="120" fill="#fff4e4" opacity="0.08"/><circle cx="430" cy="30" r="78" fill="none" stroke="#fff4e4" stroke-width="2" opacity="0.18"/><path d="M0 238 C90 214 180 252 270 232 C340 216 410 244 480 226 L480 270 L0 270 Z" fill="#000" opacity="0.16"/>
+<circle cx="92" cy="148" r="46" fill="#fff4e4"/><rect x="28" y="148" width="128" height="34" fill="#b43b3f"/><rect x="28" y="182" width="128" height="6" rx="3" fill="#fff4e4"/><path d="M42 108 A62 62 0 0 1 142 108" fill="none" stroke="#fff4e4" stroke-width="5" opacity="0.55" stroke-linecap="round"/>
+<text x="182" y="150" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="2" fill="#fff4e4">AURORA</text>
+<text x="184" y="198" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="500" letter-spacing="7" fill="#fff4e4">UNO</text>
+<rect width="480" height="270" rx="18" filter="url(#lgrain)" opacity="0.06"/>
+</svg>

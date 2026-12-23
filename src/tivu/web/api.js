@@ -1,104 +1,147 @@
-const JSON_TYPE = "application/json";
-const STATE_PATH = "/api/state";
-const REFRESH_PATH = "/api/refresh";
-const RESET_PATH = "/api/reset";
-const RECORDINGS_PATH = "/api/recordings";
-const STOP_RECORDING_PATH = "/api/recordings/stop";
-const FILES_PATH = "/api/files";
-const PLAYLIST_PATH = "/api/playlist";
-const CHANNEL_STATE_PATH = "/api/channels/state";
-const SERIES_PATH = "/api/series";
-const DELETE_FILE_PATH = `${FILES_PATH}/delete`;
-const AI_QUERY_PATH = "/api/ai/query";
-const AI_RUN_PATH = "/api/ai/run";
-const AI_RESET_PATH = "/api/ai/reset";
-const AI_DISCOVER_PATH = "/api/ai/discover";
-const METHOD = Object.freeze({GET: "GET", POST: "POST"});
-const DEFAULT_ERROR = "Unable to load dashboard";
+/* Thin same-origin HTTP client for the Tivu API. No mock data. */
+(function () {
+  'use strict';
 
-// Keep HTTP details out of application and rendering code.
-export class RecorderAPI {
-  async #send(path, method, payload) {
-    const options = {method};
-
-    if (method === METHOD.POST) {
-      options.headers = {"Content-Type": JSON_TYPE};
-      options.body = JSON.stringify(payload);
+  class ApiError extends Error {
+    constructor(message, status, code) {
+      super(message || 'Request failed');
+      this.name = 'ApiError';
+      this.status = status || 0;
+      this.code = code || 'error';
     }
+  }
 
-    const response = await fetch(path, options);
+  function queryString(params) {
+    const search = new URLSearchParams();
+    Object.keys(params || {}).forEach((key) => {
+      const value = params[key];
+      if (value === undefined || value === null || value === '') {
+        return;
+      }
+      search.set(key, String(value));
+    });
+    const text = search.toString();
+    return text ? '?' + text : '';
+  }
 
+  async function request(method, path, body, options) {
+    const opts = options || {};
+    const init = {
+      method,
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    if (opts.keepalive) {
+      init.keepalive = true;
+    }
+    let response;
+    try {
+      response = await fetch(path, init);
+    } catch (error) {
+      throw new ApiError('Cannot reach the Tivu server', 0, 'network');
+    }
+    let data = null;
+    const type = response.headers.get('content-type') || '';
+    if (type.includes('application/json')) {
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+    }
     if (!response.ok) {
-      const result = await response.json();
-      throw new Error(result.error || DEFAULT_ERROR);
+      const detail = data && data.error ? data.error : {};
+      throw new ApiError(
+        detail.message || ('Request failed (' + response.status + ')'),
+        response.status,
+        detail.code || 'error',
+      );
     }
-
-    return response;
+    return data;
   }
 
-  async #request(path, method, payload) {
-    const response = await this.#send(path, method, payload);
-    return response.json();
-  }
-
-  state() {
-    return this.#request(STATE_PATH, METHOD.GET);
-  }
-
-  refreshSources() {
-    return this.#request(REFRESH_PATH, METHOD.POST, {});
-  }
-
-  resetGuide() {
-    return this.#request(RESET_PATH, METHOD.POST, {});
-  }
-
-  saveAiQuery(query) {
-    return this.#request(AI_QUERY_PATH, METHOD.POST, {query});
-  }
-
-  runAi() {
-    return this.#request(AI_RUN_PATH, METHOD.POST, {});
-  }
-
-  resetAi() {
-    return this.#request(AI_RESET_PATH, METHOD.POST, {});
-  }
-
-  discoverAi(query) {
-    return this.#request(AI_DISCOVER_PATH, METHOD.POST, {query});
-  }
-
-  schedule(payload) {
-    return this.#request(RECORDINGS_PATH, METHOD.POST, payload);
-  }
-
-  cancel(id) {
-    return this.#request(`${RECORDINGS_PATH}/${id}/cancel`, METHOD.POST, {});
-  }
-
-  stopRecording(payload) {
-    return this.#request(STOP_RECORDING_PATH, METHOD.POST, payload);
-  }
-
-  clearRecordings(group) {
-    return this.#request(`${RECORDINGS_PATH}/clear`, METHOD.POST, {group});
-  }
-
-  deleteSeries(id) {
-    return this.#request(`${SERIES_PATH}/${id}/delete`, METHOD.POST, {});
-  }
-
-  async playlist(kind, name) {
-    const response = await this.#send(PLAYLIST_PATH, METHOD.POST, {kind, name});
-    return response.blob();
-  }
-
-  setChannelState(channel, state) {
-    return this.#request(CHANNEL_STATE_PATH, METHOD.POST, {channel, state});
-  }
-
-  deleteFile(name) {
-    return this.#request(DELETE_FILE_PATH, METHOD.POST, {name});
-  }
-}
+  window.TivuApi = {
+    ApiError,
+    library() {
+      return request('GET', '/api/library');
+    },
+    listMedia(params) {
+      return request('GET', '/api/media' + queryString(params));
+    },
+    seriesList() {
+      return request('GET', '/api/series');
+    },
+    series(key) {
+      return request('GET', '/api/series/' + encodeURIComponent(key));
+    },
+    media(id) {
+      return request('GET', '/api/media/' + encodeURIComponent(id));
+    },
+    progress(id, position, keepalive) {
+      return request(
+        'PUT',
+        '/api/media/' + encodeURIComponent(id) + '/progress',
+        { position },
+        { keepalive: Boolean(keepalive) },
+      );
+    },
+    favorite(id, active) {
+      return request(
+        'PUT',
+        '/api/media/' + encodeURIComponent(id) + '/favorite',
+        { active },
+      );
+    },
+    deleteMedia(id) {
+      return request('DELETE', '/api/media/' + encodeURIComponent(id));
+    },
+    channels() {
+      return request('GET', '/api/channels');
+    },
+    setChannelState(id, enabled) {
+      return request(
+        'PUT',
+        '/api/channels/' + encodeURIComponent(id) + '/state',
+        { enabled: Boolean(enabled) },
+      );
+    },
+    playlistUrl(id) {
+      return '/api/channels/' + encodeURIComponent(id) + '/playlist';
+    },
+    guide(params) {
+      return request('GET', '/api/guide' + queryString(params));
+    },
+    discover(query) {
+      return request('POST', '/api/guide/discover', { query });
+    },
+    schedule(programmeId, mode) {
+      return request('POST', '/api/recordings', { programme_id: programmeId, mode });
+    },
+    cancelRecording(id) {
+      return request('DELETE', '/api/recordings/' + encodeURIComponent(id));
+    },
+    activity() {
+      return request('GET', '/api/activity');
+    },
+    stopJob(id) {
+      return request('POST', '/api/activity/' + encodeURIComponent(id) + '/stop', {});
+    },
+    finishJob(id) {
+      return request('POST', '/api/activity/' + encodeURIComponent(id) + '/finish', {});
+    },
+    settings() {
+      return request('GET', '/api/settings');
+    },
+    saveSettings(payload) {
+      return request('PUT', '/api/settings', payload);
+    },
+    status() {
+      return request('GET', '/api/status');
+    },
+  };
+}());

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#14232b"/><stop offset="0.55" stop-color="#30586a"/><stop offset="1" stop-color="#14232b"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#f0c784" stop-opacity="0.55"/><stop offset="1" stop-color="#f0c784" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#e7e2d0" stop-opacity="0.3"/><stop offset="1" stop-color="#e7e2d0" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="planet" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#f0c784"/><stop offset="1" stop-color="#14232b"/>
+  </linearGradient>
+  <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#e7e2d0" stop-opacity="0"/><stop offset="0.5" stop-color="#e7e2d0" stop-opacity="0.16"/><stop offset="1" stop-color="#e7e2d0" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#0a1216" stop-opacity="0"/><stop offset="0.45" stop-color="#0a1216" stop-opacity="0.72"/><stop offset="1" stop-color="#0a1216" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="400" height="600" fill="url(#bg)"/>
+<circle cx="163" cy="142" r="71" fill="#f0c784" opacity="0.9"/><rect x="230" y="104" width="101" height="116" rx="34" fill="#e7e2d0" opacity="0.65" transform="rotate(10 260 170)"/><path d="M40,330 C100,250 180,250 240,310 C290,360 350,330 390,280 L420,420 L0,420 Z" fill="#f0c784" opacity="0.3"/><path d="M82,238 Q83.75,243.25 89,245 Q83.75,246.75 82,252 Q80.25,246.75 75,245 Q80.25,243.25 82,238 Z" fill="#f0c784" opacity="0.8"/><path d="M100,64 Q101.75,69.25 107,71 Q101.75,72.75 100,78 Q98.25,72.75 93,71 Q98.25,69.25 100,64 Z" fill="#f0c784" opacity="0.8"/><circle cx="217" cy="60" r="6" fill="#e7e2d0" opacity="0.75"/><circle cx="350" cy="105" r="7" fill="#e7e2d0" opacity="0.75"/><circle cx="273" cy="211" r="5" fill="#f0c784" opacity="0.75"/><path d="M46,112 Q47.0,115.0 50,116 Q47.0,117.0 46,120 Q45.0,117.0 42,116 Q45.0,115.0 46,112 Z" fill="#e7e2d0" opacity="0.8"/><path d="M279,168 Q280.5,172.5 285,174 Q280.5,175.5 279,180 Q277.5,175.5 273,174 Q277.5,172.5 279,168 Z" fill="#e7e2d0" opacity="0.8"/><path d="M133,83 Q134.5,87.5 139,89 Q134.5,90.5 133,95 Q131.5,90.5 127,89 Q131.5,87.5 133,83 Z" fill="#f0c784" opacity="0.8"/><path d="M214,326 Q215.75,331.25 221,333 Q215.75,334.75 214,340 Q212.25,334.75 207,333 Q212.25,331.25 214,326 Z" fill="#f0c784" opacity="0.8"/><circle cx="198" cy="115" r="6" fill="#e7e2d0" opacity="0.75"/><path d="M69,238 Q70.75,243.25 76,245 Q70.75,246.75 69,252 Q67.25,246.75 62,245 Q67.25,243.25 69,238 Z" fill="#e7e2d0" opacity="0.8"/><circle cx="238" cy="162" r="8" fill="#e7e2d0" opacity="0.75"/><path d="M10,360 A70,70 0 0 1 150,360" fill="none" stroke="#e7e2d0" stroke-width="4" stroke-linecap="round" opacity="0.55"/><path d="M-24,360 A104,104 0 0 1 184,360" fill="none" stroke="#e7e2d0" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+<rect x="0" y="300" width="400" height="300" fill="url(#fade)"/>
+<rect width="400" height="600" filter="url(#grain)" opacity="0.09"/>
+<text x="28" y="42" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="2.4" fill="#f8f3e8" opacity="0.82">HARBOUR</text>
+<rect x="28" y="493" width="36" height="3" fill="#f0c784"/>
+<text x="28" y="536" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">THE PAPER AVIATOR</text>
+<text x="28" y="574" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" letter-spacing="1.5" fill="#f8f3e8" opacity="0.7">DIR. NADIA FAROUK  ·  2023</text>
+</svg>

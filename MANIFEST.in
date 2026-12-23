@@ -1,3 +1,0 @@
-include AGENTS.md
-recursive-include docs *.png
-recursive-include tests *.py *.mjs

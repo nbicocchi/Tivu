@@ -1,39 +1,57 @@
-"""Shared recording states and limits."""
+"""Shared enums, constants and pure helpers."""
 
 from enum import Enum
 
-
-class Status(str, Enum):
-    SCHEDULED = "scheduled"
-    RECORDING = "recording"
-    COMPLETED = "completed"
-    INTERRUPTED = "interrupted"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    MISSED = "missed"
-
-
-class EncodingPhase(str, Enum):
-    ENCODING = "encoding"
-    VERIFYING = "verifying"
-
-
-PERCENT_MAX = 100
-
-
+BYTES_PER_GB = 1_000_000_000
+DEFAULT_MAX_GB = 100
+DEFAULT_EXPLORATION = 30
+DEFAULT_MAX_PARALLEL = 4
+DEFAULT_PADDING_SECONDS = 120
+DEFAULT_SERVER_HOST = "127.0.0.1"
+LOCALHOST = "localhost"
+HTTP_SCHEMES = ("http", "https")
 FFMPEG_COMMAND = "ffmpeg"
 FFPROBE_COMMAND = "ffprobe"
-CAPTURE_EXTENSION = ".mkv"
-MATROSKA = "matroska"
 ENCODING_INPUT = "{input}"
 ENCODING_OUTPUT = "{output}"
+STORAGE_HIGH_WATER = 0.9
+STORAGE_LOW_WATER = 0.8
+ACTIVITY_RETENTION_SECONDS = 7 * 24 * 60 * 60
+FAVORITE_SECONDS = 90 * 24 * 60 * 60
+MAX_QUERY_LENGTH = 600
 
 
-class RecordingFolder(str, Enum):
-    DOWNLOADING = "downloading"
-    TO_VERIFY = "to_verify"
-    TO_ENCODE = "to_encode"
-    LIBRARY = ""
+class Conflict(RuntimeError):
+    """Operation conflicts with active use or another state change."""
+
+
+class AiUnavailable(RuntimeError):
+    """Optional AI provider is unavailable or not configured."""
+
+
+class Toggle(str, Enum):
+    """Named on/off state for function parameters."""
+
+    OFF = "off"
+    ON = "on"
+
+
+class Status(str, Enum):
+    """Scheduling state of a recording job."""
+
+    SCHEDULED = "scheduled"
+    RECORDING = "recording"
+    VERIFYING = "verifying"
+    ENCODING = "encoding"
+    ENRICHING = "enriching"
+    READY = "ready"
+    FAILED = "failed"
+
+
+ACTIVE_STAGES = (
+    Status.RECORDING, Status.VERIFYING, Status.ENCODING, Status.ENRICHING,
+)
+STOPPABLE_STAGES = (Status.RECORDING, Status.ENCODING)
 
 
 class Source(str, Enum):
@@ -51,43 +69,32 @@ class RecordingMode(str, Enum):
     SERIES = "series"
 
 
-class StopAction(str, Enum):
-    DISCARD = "discard"
-    KEEP = "keep"
-
-
 class RecordingOrigin(str, Enum):
     MANUAL = "manual"
-    AI = "ai"
+    INTEREST = "interest"
+    EXPLORE = "explore"
 
 
-class RecordingGroup(str, Enum):
-    RECURRING = "series"
-    MANUAL = "scheduled"
-    AI = "ai-scheduled"
+class EncoderVariant(str, Enum):
+    CPU = "cpu"
+    VAAPI = "vaapi"
+    NVIDIA = "nvidia"
 
 
-class PlaylistKind(str, Enum):
-    LIVE = "live"
-    FILE = "file"
+class StoppedReason(str, Enum):
+    RECORDING = "Recording stopped by user."
+    ENCODING = "Encoding stopped by user."
 
 
-class LlmDriverType(str, Enum):
-    OPENAI = "openai"
-    COMPATIBLE = "openai-compatible"
-
-
-MAX_NAME_LENGTH = 250
-SECONDS_PER_MINUTE = 60
-HTTP_SCHEMES = ("http", "https")
-DEFAULT_SERVER_HOST = "127.0.0.1"
-LOCALHOST = "localhost"
-FILES_ENDPOINT = "/api/files"
-LOOPBACK_HOSTS = (DEFAULT_SERVER_HOST, LOCALHOST, "::1")
-BYTES_PER_GB = 1_000_000_000
-DEFAULT_MAX_GB = 100
-STORAGE_HIGH_WATER = 0.9
-STORAGE_LOW_WATER = 0.8
+STAGE_LABELS = {
+    Status.SCHEDULED: "Scheduled",
+    Status.RECORDING: "Recording",
+    Status.VERIFYING: "Verifying",
+    Status.ENCODING: "Encoding",
+    Status.ENRICHING: "Finalizing",
+    Status.READY: "Finished",
+    Status.FAILED: "Failed",
+}
 
 
 def server_url(host, port):

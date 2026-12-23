@@ -33,3 +33,6 @@ chatgpt.json.lock
 .env
 .env.*
 !.env.example
+
+# Tivu Next runtime data.
+/tivu-data/

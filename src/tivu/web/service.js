@@ -1,218 +1,594 @@
-import {RecorderAPI} from "./api.js";
+/* Domain state, formatting helpers and service calls for the Tivu UI. */
+(function () {
+  'use strict';
 
-export const Status = Object.freeze({
-  SCHEDULED: "scheduled",
-  RECORDING: "recording"
-});
+  const api = window.TivuApi;
 
-export const RecordingMode = Object.freeze({ONCE: "once", SERIES: "series"});
-export const RecordingOrigin = Object.freeze({MANUAL: "manual", AI: "ai"});
-export const RecordingGroup = Object.freeze({
-  RECURRING: "series", MANUAL: "scheduled", AI: "ai-scheduled"
-});
-export const ChannelState = Object.freeze({ENABLED: "enabled", DISABLED: "disabled"});
-export const EncodingPhase = Object.freeze({
-  VERIFYING: "verifying",
-  ENCODING: "encoding"
-});
-export const ProgrammeFilter = Object.freeze({ALL: "", WITH: "with", WITHOUT: "without"});
-export const PlaylistKind = Object.freeze({LIVE: "live", FILE: "file"});
-const UPCOMING_WINDOW_SECONDS = 60 * 60;
+  const VIEW = Object.freeze({
+    LIBRARY: 'library',
+    COLLECTION: 'collection',
+    PLAYER: 'player',
+    GUIDE: 'guide',
+    LIVE: 'live',
+    ACTIVITY: 'activity',
+    SETTINGS: 'settings',
+  });
 
-export class RecorderService {
-  #api;
+  const THEME = Object.freeze({ LIGHT: 'light', DARK: 'dark', SYSTEM: 'system' });
+  const MS_PER_SECOND = 1000;
+  const MS_PER_MINUTE = 60 * 1000;
+  const SECONDS_PER_MINUTE = 60;
+  const SECONDS_PER_HOUR = 3600;
+  const GUIDE_PAGE_SIZE = 20;
+  const MEDIA_PAGE_SIZE = 100;
+  const TOAST_MS = 3600;
+  const MAX_QUERY_LENGTH = 600;
 
-  constructor(api = new RecorderAPI()) {
-    this.#api = api;
+  const state = {
+    view: VIEW.LIBRARY,
+    settings: null,
+    status: null,
+    home: { rows: [], counts: {}, collections: {} },
+    channels: { countries: [], available: [] },
+    countryNames: Object.create(null),
+    channelNames: Object.create(null),
+    library: {
+      query: '',
+      carouselOffsets: {},
+      scrollY: 0,
+      searchReturnY: 0,
+      searchResult: null,
+      searchRequest: 0,
+    },
+    collection: {
+      kind: null,
+      genre: null,
+      seriesKey: null,
+      title: '',
+      scrollY: 0,
+      items: [],
+      seriesList: [],
+      loading: false,
+    },
+    player: {
+      mediaId: null,
+      media: null,
+      originView: VIEW.LIBRARY,
+      originCollection: null,
+      saveTimer: null,
+      lastPosition: 0,
+    },
+    guide: {
+      items: [],
+      total: 0,
+      page: 1,
+      nextPage: 1,
+      hasMore: false,
+      categories: [],
+      now: 0,
+      query: '',
+      day: 'all',
+      country: 'all',
+      channel: 'all',
+      genre: 'all',
+      scheduledOnly: false,
+      limit: GUIDE_PAGE_SIZE,
+      expandedIds: new Set(),
+      choiceEventId: null,
+      aiQuery: '',
+      aiItems: null,
+      aiRan: false,
+      aiBusy: false,
+      loading: false,
+    },
+    activity: {
+      jobs: [],
+      counts: { active: 0, finished: 0, failed: 0 },
+      timer: null,
+      confirmStopId: null,
+      scrollY: 0,
+      loading: false,
+    },
+    settingsDraft: null,
+    settingsReturnView: VIEW.LIBRARY,
+    settingsScrollY: 0,
+    settingsSavedNote: '',
+  };
+
+  /* ---------- Text and formatting helpers ---------- */
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
-  refresh() {
-    return this.#api.state();
+  function normalizeText(value) {
+    return String(value == null ? '' : value)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
   }
 
-  refreshSources() {
-    return this.#api.refreshSources();
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
   }
 
-  resetGuide() {
-    return this.#api.resetGuide();
+  function plural(count, singular, pluralForm) {
+    return count + ' ' + (count === 1 ? singular : pluralForm);
   }
 
-  saveAiQuery(query) {
-    return this.#api.saveAiQuery(query);
-  }
-
-  runAi() {
-    return this.#api.runAi();
-  }
-
-  resetAi() {
-    return this.#api.resetAi();
-  }
-
-  discoverAi(query) {
-    return this.#api.discoverAi(query);
-  }
-
-  schedule(payload) {
-    return this.#api.schedule(payload);
-  }
-
-  recordProgramme(programme, mode = RecordingMode.ONCE) {
-    const payload = {
-      name: programme.title,
-      url: programme.url,
-      start: programme.start,
-      end: programme.end
-    };
-
-    if (mode === RecordingMode.SERIES) {
-      payload.mode = mode;
-      payload.channel = programme.channel;
+  function formatDuration(seconds) {
+    const total = Number(seconds);
+    if (!Number.isFinite(total) || total <= 0) {
+      return '';
     }
-
-    return this.schedule(payload);
-  }
-
-  deleteSeries(id) {
-    return this.#api.deleteSeries(id);
-  }
-
-  cancel(id) {
-    return this.#api.cancel(id);
-  }
-
-  stopRecording(payload) {
-    return this.#api.stopRecording(payload);
-  }
-
-  clearRecordings(group) {
-    return this.#api.clearRecordings(group);
-  }
-
-  playlist(kind, name) {
-    return this.#api.playlist(kind, name);
-  }
-
-  setChannelState(channel, state) {
-    return this.#api.setChannelState(channel, state);
-  }
-
-  liveChannels(channels, programmes, now) {
-    // Index current and upcoming programmes, retaining channels without guide data.
-    const current = new Map();
-    const upcoming = new Map();
-
-    for (const row of programmes) {
-      if (row.start > now + UPCOMING_WINDOW_SECONDS) {
-        continue;
-      }
-
-      if (row.start > now) {
-        const rows = upcoming.get(row.url) ?? [];
-        rows.push(row);
-        upcoming.set(row.url, rows);
-
-        continue;
-      }
-
-      if (row.end == null || row.end <= now) {
-        continue;
-      }
-
-      const previous = current.get(row.url);
-
-      if (!previous || row.start > previous.start) {
-        current.set(row.url, row);
-      }
+    const minutes = Math.max(1, Math.round(total / SECONDS_PER_MINUTE));
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (hours === 0) {
+      return rest + 'm';
     }
-
-    return channels.map(channel => ({
-      ...channel,
-      programme: current.get(channel.url),
-      upcoming: (upcoming.get(channel.url) ?? []).sort((left, right) => left.start - right.start)
-    }));
+    if (rest === 0) {
+      return hours + 'h';
+    }
+    return hours + 'h ' + rest + 'm';
   }
 
-  deleteFile(name) {
-    return this.#api.deleteFile(name);
+  const BYTES_PER_GB = 1000000000;
+
+  function formatGb(bytes) {
+    const gb = Number(bytes) / BYTES_PER_GB;
+    if (!Number.isFinite(gb)) {
+      return '0';
+    }
+    if (gb >= 10) {
+      return String(Math.round(gb));
+    }
+    return (Math.round(gb * 10) / 10).toString();
   }
 
-  protectedFiles(recordings, encoding) {
-    return new Set([...recordings
-      .filter(row => row.status === Status.RECORDING)
-      .map(row => row.file), ...encoding.filter(row => row.output)
-        .flatMap(row => [row.source, row.output])]);
+  function countryName(code) {
+    if (!code) {
+      return '';
+    }
+    return state.countryNames[code] || code;
   }
 
-  async deleteFiles(files, recordings, encoding) {
-    // Keep capture/encoding inputs and outputs; the server rechecks each deletion.
-    const active = this.protectedFiles(recordings, encoding);
+  function timeZone() {
+    return (state.settings && state.settings.timezone) || 'UTC';
+  }
 
-    for (const file of files) {
-      if (active.has(file.name)) {
-        continue;
-      }
-
-      await this.deleteFile(file.name);
+  function timeInZone(epochSeconds, zone) {
+    const ms = Number(epochSeconds) * MS_PER_SECOND;
+    if (!Number.isFinite(ms)) {
+      return '';
+    }
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: zone || timeZone(),
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date(ms));
+    } catch (error) {
+      return '';
     }
   }
 
-  genres(programmes) {
-    return [...new Set(programmes.flatMap(row => row.categories ?? []))].sort();
+  function dayKeyInZone(epochSeconds, zone) {
+    const ms = Number(epochSeconds) * MS_PER_SECOND;
+    if (!Number.isFinite(ms)) {
+      return '';
+    }
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone || timeZone(),
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date(ms));
+      const values = {};
+      parts.forEach((part) => {
+        values[part.type] = part.value;
+      });
+      return values.year + '-' + values.month + '-' + values.day;
+    } catch (error) {
+      return '';
+    }
   }
 
-  guideProgrammes(programmes, filters, now) {
-    const search = filters.search.toLowerCase();
-
-    // Filter before sorting; callers paginate without changing source order.
-    return programmes.filter(row =>
-      (row.end == null || row.end > now) &&
-      (!filters.channel || row.channel === filters.channel) &&
-      [row.title, row.channel].some(value => (value ?? "").toLowerCase().includes(search)) &&
-      this.#matchesGenre(row, filters.genre))
-      .sort((left, right) => left.start - right.start);
+  function dayLabelInZone(epochSeconds, zone) {
+    const ms = Number(epochSeconds) * MS_PER_SECOND;
+    if (!Number.isFinite(ms)) {
+      return '';
+    }
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: zone || timeZone(),
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      }).format(new Date(ms));
+    } catch (error) {
+      return '';
+    }
   }
 
-  filterChannels(channels, title, genre, availability = ProgrammeFilter.ALL) {
-    const search = title.trim().toLowerCase();
+  function formatDate(epochSeconds) {
+    if (!epochSeconds) {
+      return '';
+    }
+    const ms = Number(epochSeconds) * MS_PER_SECOND;
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: timeZone(),
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      }).format(new Date(ms));
+    } catch (error) {
+      return '';
+    }
+  }
 
-    // Search names and displayed titles, retaining availability and genre filters.
-    return channels.filter(row => {
-      const programmes = [row.programme, ...(row.upcoming ?? [])].filter(Boolean);
+  function formatDateTime(epochSeconds) {
+    if (!epochSeconds) {
+      return '';
+    }
+    return formatDate(epochSeconds) + ' ' + timeInZone(epochSeconds);
+  }
 
-      if (availability === ProgrammeFilter.WITH && !programmes.length) {
-        return false;
-      }
+  function formatMetaLine(media) {
+    const parts = [];
+    if (media.release_year) {
+      parts.push(String(media.release_year));
+    }
+    const duration = formatDuration(media.duration);
+    if (duration) {
+      parts.push(duration);
+    }
+    return parts.join(' · ');
+  }
 
-      if (availability === ProgrammeFilter.WITHOUT && programmes.length) {
-        return false;
-      }
+  function formatTechnical(media) {
+    const parts = [];
+    const codecs = [];
+    if (media.video_codec) {
+      codecs.push(media.video_codec.toUpperCase());
+    }
+    if (media.audio_codec) {
+      codecs.push(media.audio_codec.toUpperCase());
+    }
+    if (codecs.length) {
+      parts.push(codecs.join(' / '));
+    }
+    if (media.width && media.height) {
+      parts.push(media.width + '×' + media.height);
+    }
+    if (media.pixel_format) {
+      const label = media.pixel_format === 'yuv420p' ? '8-bit 4:2:0' : media.pixel_format;
+      parts.push(label);
+    }
+    return parts.join(' · ');
+  }
 
-      return [row.name, ...programmes.map(programme => programme.title)]
-        .some(value => (value ?? "").toLowerCase().includes(search)) &&
-        (!genre || programmes.some(programme => this.#matchesGenre(programme, genre)));
+  function rebuildLookups() {
+    state.countryNames = Object.create(null);
+    const options = (state.settings && state.settings.options) || {};
+    (options.countries || []).forEach((item) => {
+      state.countryNames[item.code] = item.name;
+    });
+    state.channelNames = Object.create(null);
+    (state.channels.available || []).forEach((channel) => {
+      state.channelNames[channel.id] = channel.name;
     });
   }
 
-  #matchesGenre(programme, genre) {
-    return !genre || (programme.categories ?? []).includes(genre);
+  function mediaPools() {
+    const pools = [
+      state.collection.items || [],
+      state.guide.aiItems || [],
+    ];
+    (state.home.rows || []).forEach((row) => {
+      pools.push(row.items || []);
+    });
+    const home = state.home.collections || {};
+    ['favorites', 'continue', 'recent', 'discover'].forEach((key) => {
+      pools.push(home[key] || []);
+    });
+    Object.keys(home.genres || {}).forEach((genre) => {
+      pools.push(home.genres[genre] || []);
+    });
+    const search = state.library.searchResult;
+    if (search && search.items) {
+      pools.push(search.items);
+    }
+    return pools;
   }
 
-  isSingleScheduled(row) {
-    // Recurring episodes are represented by their rule, not this list.
-    return row.status === Status.SCHEDULED && row.series_id == null &&
-      row.origin !== RecordingOrigin.AI;
+  function mediaById(id) {
+    const pools = mediaPools();
+    for (let index = 0; index < pools.length; index += 1) {
+      const match = pools[index].find((item) => item.id === id);
+      if (match) {
+        return match;
+      }
+    }
+    if (state.player.media && state.player.media.id === id) {
+      return state.player.media;
+    }
+    return null;
   }
 
-  isAiScheduled(row) {
-    return row.status === Status.SCHEDULED && row.origin === RecordingOrigin.AI;
+  async function loadSettings() {
+    const settings = await api.settings();
+    state.settings = settings;
+    rebuildLookups();
+    return settings;
   }
 
-  isScheduled(programme, recordings) {
-    return recordings.some(row =>
-      [Status.SCHEDULED, Status.RECORDING].includes(row.status) &&
-      row.url === programme.url &&
-      row.start <= programme.start && row.end >= programme.end);
+  async function loadHome() {
+    const home = await api.library();
+    state.home = home || { rows: [], counts: {}, collections: {} };
+    return state.home;
   }
-}
+
+  async function loadChannels() {
+    const channels = await api.channels();
+    state.channels = channels || { countries: [], available: [] };
+    rebuildLookups();
+    return state.channels;
+  }
+
+  async function loadStatus() {
+    state.status = await api.status();
+    return state.status;
+  }
+
+  async function bootstrap() {
+    const results = await Promise.all([
+      loadSettings(),
+      loadHome(),
+      loadChannels(),
+      loadStatus(),
+    ]);
+    return {
+      settings: results[0],
+      home: results[1],
+      channels: results[2],
+      status: results[3],
+    };
+  }
+
+  function resetGuidePaging() {
+    state.guide.limit = GUIDE_PAGE_SIZE;
+    state.guide.choiceEventId = null;
+  }
+
+  function guideFilterParams() {
+    const guide = state.guide;
+    return {
+      date: guide.day !== 'all' ? guide.day : undefined,
+      country: guide.country !== 'all' ? guide.country : undefined,
+      channel: guide.channel !== 'all' ? guide.channel : undefined,
+      genre: guide.genre !== 'all' ? guide.genre : undefined,
+      q: guide.query.trim() || undefined,
+      scheduled_only: guide.scheduledOnly ? 'true' : 'false',
+    };
+  }
+
+  function mergeGuideResponse(response, reset) {
+    const guide = state.guide;
+    const incoming = response.items || [];
+    if (reset) {
+      guide.items = incoming;
+    } else {
+      const seen = new Set(guide.items.map((item) => item.id));
+      incoming.forEach((item) => {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          guide.items.push(item);
+        }
+      });
+    }
+    guide.page = Number(response.page) || 1;
+    guide.nextPage = guide.page + 1;
+    guide.total = Number(response.total) || 0;
+    guide.hasMore = Boolean(response.has_more);
+    guide.categories = response.categories || [];
+    guide.now = response.now || guide.now;
+    if (response.timezone) {
+      guide.timezone = response.timezone;
+    }
+    return response;
+  }
+
+  async function loadGuide(reset) {
+    const request = state.guide.request = (state.guide.request || 0) + 1;
+    const params = Object.assign(guideFilterParams(), { page: 1, page_size: GUIDE_PAGE_SIZE });
+    const response = await api.guide(params);
+    if (request !== state.guide.request) {
+      return null;
+    }
+    return mergeGuideResponse(response, reset);
+  }
+
+  async function loadMoreGuide() {
+    const guide = state.guide;
+    if (!guide.hasMore) {
+      return null;
+    }
+    const request = guide.request;
+    const params = Object.assign(guideFilterParams(), {
+      page: guide.nextPage || (guide.page + 1),
+      page_size: GUIDE_PAGE_SIZE,
+    });
+    const response = await api.guide(params);
+    if (request !== guide.request) {
+      return null;
+    }
+    return mergeGuideResponse(response, false);
+  }
+
+  function clearGuide() {
+    const guide = state.guide;
+    guide.query = '';
+    guide.day = 'all';
+    guide.country = 'all';
+    guide.channel = 'all';
+    guide.genre = 'all';
+    guide.scheduledOnly = false;
+    guide.expandedIds = new Set();
+    guide.choiceEventId = null;
+    guide.page = 1;
+    guide.nextPage = 1;
+    guide.hasMore = false;
+    guide.items = [];
+  }
+
+  async function setFavorite(id, active) {
+    const updated = await api.favorite(id, active);
+    applyMediaUpdate(updated);
+    return updated;
+  }
+
+  function setChannelState(id, enabled) {
+    return api.setChannelState(id, enabled);
+  }
+
+  function applyMediaUpdate(updated) {
+    if (!updated || !updated.id) {
+      return;
+    }
+    const id = updated.id;
+    const pools = mediaPools();
+    pools.forEach((pool) => {
+      for (let index = 0; index < pool.length; index += 1) {
+        if (pool[index].id === id) {
+          pool[index] = updated;
+        }
+      }
+    });
+    if (state.player.media && state.player.media.id === id) {
+      state.player.media = updated;
+    }
+  }
+
+  async function deleteMedia(id) {
+    const result = await api.deleteMedia(id);
+    const filter = (items) => (items || []).filter((item) => item.id !== id);
+    state.collection.items = filter(state.collection.items);
+    (state.home.rows || []).forEach((row) => {
+      row.items = filter(row.items);
+      row.count = (row.items || []).length;
+    });
+    const collections = state.home.collections || {};
+    ['favorites', 'continue', 'recent', 'discover'].forEach((key) => {
+      collections[key] = filter(collections[key]);
+    });
+    Object.keys(collections.genres || {}).forEach((genre) => {
+      collections.genres[genre] = filter(collections.genres[genre]);
+    });
+    if (state.library.searchResult && state.library.searchResult.items) {
+      state.library.searchResult.items = filter(state.library.searchResult.items);
+    }
+    state.guide.aiItems = filter(state.guide.aiItems);
+    return result;
+  }
+
+  async function search(query) {
+    const token = ++state.library.searchRequest;
+    const result = await listAllMedia({ q: query });
+    if (token !== state.library.searchRequest) {
+      return null;
+    }
+    result.query = query;
+    state.library.searchResult = result;
+    return result;
+  }
+
+  async function listAllMedia(filters) {
+    const items = [];
+    let response;
+    let page = 1;
+    do {
+      response = await api.listMedia({ ...filters, page, page_size: MEDIA_PAGE_SIZE });
+      items.push(...response.items);
+      page += 1;
+    } while (response.has_more);
+    return { items, total: response.total };
+  }
+
+  async function loadCollection(kind, genre, seriesKey, target) {
+    const collection = target || state.collection;
+    if (kind === 'series' && !seriesKey) {
+      const result = await api.seriesList();
+      collection.seriesList = result.items || [];
+      return collection.seriesList;
+    }
+    if (kind === 'series') {
+      const result = await api.series(seriesKey);
+      collection.title = result.title || collection.title;
+      collection.items = result.items || [];
+      return collection.items;
+    }
+    const params = {};
+    if (kind === 'genre') {
+      params.genre = genre;
+    } else if (kind) {
+      params.collection = kind;
+    }
+    const result = await listAllMedia(params);
+    collection.items = result.items || [];
+    return collection.items;
+  }
+
+  window.Tivu = {
+    api,
+    VIEW,
+    THEME,
+    state,
+    MS_PER_SECOND,
+    MS_PER_MINUTE,
+    GUIDE_PAGE_SIZE,
+    TOAST_MS,
+    MAX_QUERY_LENGTH,
+    BYTES_PER_GB,
+    escapeHtml,
+    normalizeText,
+    clamp,
+    plural,
+    formatDuration,
+    formatGb,
+    countryName,
+    timeZone,
+    timeInZone,
+    dayKeyInZone,
+    dayLabelInZone,
+    formatDate,
+    formatDateTime,
+    formatMetaLine,
+    formatTechnical,
+    rebuildLookups,
+    mediaById,
+    loadSettings,
+    loadHome,
+    loadChannels,
+    loadStatus,
+    bootstrap,
+    resetGuidePaging,
+    loadGuide,
+    loadMoreGuide,
+    clearGuide,
+    setFavorite,
+    setChannelState,
+    applyMediaUpdate,
+    deleteMedia,
+    search,
+    loadCollection,
+  };
+}());

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#122016"/><stop offset="0.55" stop-color="#2c472d"/><stop offset="1" stop-color="#122016"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#e0a458" stop-opacity="0.55"/><stop offset="1" stop-color="#e0a458" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#d7e0b4" stop-opacity="0.3"/><stop offset="1" stop-color="#d7e0b4" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="planet" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e0a458"/><stop offset="1" stop-color="#122016"/>
+  </linearGradient>
+  <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#d7e0b4" stop-opacity="0"/><stop offset="0.5" stop-color="#d7e0b4" stop-opacity="0.16"/><stop offset="1" stop-color="#d7e0b4" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#09100b" stop-opacity="0"/><stop offset="0.45" stop-color="#09100b" stop-opacity="0.72"/><stop offset="1" stop-color="#09100b" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="400" height="600" fill="url(#bg)"/>
+<circle cx="281" cy="151" r="50" fill="#e0a458" opacity="0.9"/><path d="M-30,600 L-30,360 L-30,332 L102,210 L201,318 L309,210 L430,330 L430,360 L430,600 Z" fill="#2c472d" opacity="0.95"/><rect x="0" y="326" width="400" height="34" fill="#d7e0b4" opacity="0.10"/><path d="M-30,600 L-30,400 L-30,382 L96,215 L194,366 L315,215 L430,395 L430,400 L430,600 Z" fill="#09100b" opacity="0.91"/><rect x="0" y="366" width="400" height="34" fill="#d7e0b4" opacity="0.10"/><path d="M-30,600 L-30,450 L-30,437 L97,320 L212,435 L308,320 L430,426 L430,450 L430,600 Z" fill="#09100b" opacity="0.87"/><path d="M314,204 Q320,198 320,204 Q320,198 326,204" fill="none" stroke="#d7e0b4" stroke-width="1.5" opacity="0.6"/><path d="M138,186 Q144,180 144,186 Q144,180 150,186" fill="none" stroke="#d7e0b4" stroke-width="1.5" opacity="0.6"/><path d="M52,202 Q61,193 61,202 Q61,193 70,202" fill="none" stroke="#d7e0b4" stroke-width="1.5" opacity="0.6"/><path d="M281,225 Q287,219 287,225 Q287,219 293,225" fill="none" stroke="#d7e0b4" stroke-width="1.5" opacity="0.6"/>
+<rect x="0" y="300" width="400" height="300" fill="url(#fade)"/>
+<rect width="400" height="600" filter="url(#grain)" opacity="0.09"/>
+<text x="28" y="42" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="2.4" fill="#f8f3e8" opacity="0.82">NORTHLIGHT</text>
+<rect x="28" y="491" width="36" height="3" fill="#e0a458"/>
+<text x="28" y="536" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">THE QUIET RESCUE</text>
+<text x="28" y="574" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" letter-spacing="1.5" fill="#f8f3e8" opacity="0.7">DIR. AIKO TANAKA  ·  2023</text>
+</svg>

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#23122f"/><stop offset="0.55" stop-color="#482358"/><stop offset="1" stop-color="#23122f"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#d68fc7" stop-opacity="0.55"/><stop offset="1" stop-color="#d68fc7" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#f1ddc9" stop-opacity="0.3"/><stop offset="1" stop-color="#f1ddc9" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="planet" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#d68fc7"/><stop offset="1" stop-color="#23122f"/>
+  </linearGradient>
+  <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f1ddc9" stop-opacity="0"/><stop offset="0.5" stop-color="#f1ddc9" stop-opacity="0.16"/><stop offset="1" stop-color="#f1ddc9" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#120817" stop-opacity="0"/><stop offset="0.45" stop-color="#120817" stop-opacity="0.72"/><stop offset="1" stop-color="#120817" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="400" height="600" fill="url(#bg)"/>
+<circle cx="125" cy="146" r="77" fill="#d68fc7" opacity="0.9"/><rect x="223" y="121" width="118" height="137" rx="34" fill="#f1ddc9" opacity="0.65" transform="rotate(-13 260 170)"/><path d="M40,330 C100,250 180,250 240,310 C290,360 350,330 390,280 L420,420 L0,420 Z" fill="#d68fc7" opacity="0.3"/><path d="M374,98 Q375.5,102.5 380,104 Q375.5,105.5 374,110 Q372.5,105.5 368,104 Q372.5,102.5 374,98 Z" fill="#d68fc7" opacity="0.8"/><path d="M271,197 Q273.0,203.0 279,205 Q273.0,207.0 271,213 Q269.0,207.0 263,205 Q269.0,203.0 271,197 Z" fill="#f1ddc9" opacity="0.8"/><circle cx="297" cy="273" r="5" fill="#f1ddc9" opacity="0.75"/><path d="M189,118 Q190.25,121.75 194,123 Q190.25,124.25 189,128 Q187.75,124.25 184,123 Q187.75,121.75 189,118 Z" fill="#d68fc7" opacity="0.8"/><circle cx="109" cy="104" r="6" fill="#f1ddc9" opacity="0.75"/><path d="M147,329 Q149.0,335.0 155,337 Q149.0,339.0 147,345 Q145.0,339.0 139,337 Q145.0,335.0 147,329 Z" fill="#d68fc7" opacity="0.8"/><path d="M219,170 Q220.0,173.0 223,174 Q220.0,175.0 219,178 Q218.0,175.0 215,174 Q218.0,173.0 219,170 Z" fill="#f1ddc9" opacity="0.8"/><path d="M152,91 Q153.75,96.25 159,98 Q153.75,99.75 152,105 Q150.25,99.75 145,98 Q150.25,96.25 152,91 Z" fill="#d68fc7" opacity="0.8"/><path d="M223,90 Q224.25,93.75 228,95 Q224.25,96.25 223,100 Q221.75,96.25 218,95 Q221.75,93.75 223,90 Z" fill="#f1ddc9" opacity="0.8"/><path d="M91,295 Q92.25,298.75 96,300 Q92.25,301.25 91,305 Q89.75,301.25 86,300 Q89.75,298.75 91,295 Z" fill="#d68fc7" opacity="0.8"/><circle cx="325" cy="310" r="7" fill="#d68fc7" opacity="0.75"/><circle cx="113" cy="227" r="4" fill="#d68fc7" opacity="0.75"/><path d="M10,360 A70,70 0 0 1 150,360" fill="none" stroke="#f1ddc9" stroke-width="4" stroke-linecap="round" opacity="0.55"/><path d="M-24,360 A104,104 0 0 1 184,360" fill="none" stroke="#f1ddc9" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+<rect x="0" y="300" width="400" height="300" fill="url(#fade)"/>
+<rect width="400" height="600" filter="url(#grain)" opacity="0.09"/>
+<text x="28" y="42" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="2.4" fill="#f8f3e8" opacity="0.82">LUMEN TV</text>
+<rect x="28" y="461" width="36" height="3" fill="#d68fc7"/>
+<text x="28" y="506" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">THE CLOCKMAKER&#x27;S</text><text x="28" y="536" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">CAT</text>
+<text x="28" y="574" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" letter-spacing="1.5" fill="#f8f3e8" opacity="0.7">DIR. BEATRICE LANZA  ·  2021</text>
+</svg>

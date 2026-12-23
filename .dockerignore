@@ -1,4 +1,3 @@
-# Send only the files needed to install Tivu.
 **
 !pyproject.toml
 !README.md
@@ -6,5 +5,4 @@
 !src/
 !src/tivu/
 !src/tivu/**
-**/__pycache__/
-**/*.py[cod]
+**/__pycache__

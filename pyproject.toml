@@ -4,21 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tivu"
-version = "0.7.0"
-description = "Local TV recorder with a browser-based programme guide"
+version = "1.0.0"
+description = "Personal television streaming library and recorder"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
-    "fastapi>=0.115,<1",
+    "fastapi>=0.116,<1",
     "pydantic>=2.9,<3",
-    "PyJWT[crypto]>=2.10,<3",
     "uvicorn>=0.32,<1",
 ]
 
 [project.optional-dependencies]
-test = ["build>=1,<2", "installer>=0.7,<2", "setuptools>=77", "wheel", "ruff>=0.9,<1"]
+test = ["ruff>=0.9,<1"]
 
 [project.scripts]
 tivu = "tivu.cli:main"
@@ -31,7 +30,13 @@ package-dir = {"" = "src"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-tivu = ["config.toml", "web/*.js", "web/*.html", "web/*.css", "web/*.svg", "web/swagger/*"]
+tivu = [
+    "web/*.html",
+    "web/*.css",
+    "web/*.js",
+    "web/assets/*.svg",
+    "web/assets/*/*.svg",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

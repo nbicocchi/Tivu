@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#131a1e"/><stop offset="0.55" stop-color="#2e3e45"/><stop offset="1" stop-color="#131a1e"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#90c2bd" stop-opacity="0.55"/><stop offset="1" stop-color="#90c2bd" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#e8e2d4" stop-opacity="0.3"/><stop offset="1" stop-color="#e8e2d4" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="planet" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#90c2bd"/><stop offset="1" stop-color="#131a1e"/>
+  </linearGradient>
+  <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#e8e2d4" stop-opacity="0"/><stop offset="0.5" stop-color="#e8e2d4" stop-opacity="0.16"/><stop offset="1" stop-color="#e8e2d4" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#080c0e" stop-opacity="0"/><stop offset="0.45" stop-color="#080c0e" stop-opacity="0.72"/><stop offset="1" stop-color="#080c0e" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="400" height="600" fill="url(#bg)"/>
+<circle cx="190" cy="196" r="107" fill="url(#glow)" opacity="0.45"/><circle cx="190" cy="196" r="73" fill="#90c2bd"/><rect x="-34" y="196" width="282" height="5" rx="3" fill="#e8e2d4" opacity="0.25"/><rect x="-31" y="155" width="281" height="2" rx="3" fill="#e8e2d4" opacity="0.25"/><rect x="25" y="223" width="188" height="4" rx="3" fill="#e8e2d4" opacity="0.25"/><path d="M-20,303 Q24.5,295 69.0,319 Q106.5,287 144.0,311 Q192.5,298 241.0,322 Q305.0,262 369.0,286 Q418.0,282 467.0,306 L430,620 L-20,620 Z" fill="#131a1e" opacity="0.92"/><path d="M-20,352 Q37.0,350 94.0,382 Q156.5,307 219.0,339 Q278.5,318 338.0,350 Q393.5,334 449.0,366 L430,620 L-20,620 Z" fill="#2e3e45" opacity="0.87"/><path d="M-20,398 Q31.5,393 83.0,433 Q143.5,361 204.0,401 Q258.0,361 312.0,401 Q373.5,319 435.0,359 L430,620 L-20,620 Z" fill="#080c0e" opacity="0.82"/>
+<rect x="0" y="300" width="400" height="300" fill="url(#fade)"/>
+<rect width="400" height="600" filter="url(#grain)" opacity="0.09"/>
+<text x="28" y="42" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="2.4" fill="#f8f3e8" opacity="0.82">AURORA UNO</text>
+<rect x="28" y="481" width="36" height="3" fill="#90c2bd"/>
+<text x="28" y="536" font-family="Palatino Linotype, Book Antiqua, Palatino, Georgia, serif" font-size="39" font-weight="700" letter-spacing="0.5" fill="#f8f3e8">THE ENVELOPE</text>
+<text x="28" y="574" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" font-weight="500" letter-spacing="1.5" fill="#f8f3e8" opacity="0.7">DIR. SOFIA CONTI  ·  2024</text>
+</svg>

@@ -1,1 +1,1 @@
-"""Tivu application package."""
+"""Tivu personal television recorder."""

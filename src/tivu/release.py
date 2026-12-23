@@ -13,10 +13,7 @@ def project_file():
 
 def release_version():
     project = project_file()
-
-    # A checkout can coexist with metadata from an older installed build.
     if project is not None:
         with project.open("rb") as stream:
             return tomllib.load(stream)["project"]["version"]
-
     return version("tivu")

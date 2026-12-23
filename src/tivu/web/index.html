@@ -1,254 +1,501 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tivu</title>
-  <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <meta name="description" content="Tivu — personal television streaming library">
+  <meta name="color-scheme" content="dark light">
+  <title>Tivu — My Library</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    /* Apply the saved theme before first paint to avoid a flash. */
+    (function () {
+      'use strict';
+      let pref = 'system';
+      try {
+        pref = localStorage.getItem('tivu:theme') || 'system';
+      } catch (error) {
+        pref = 'system';
+      }
+      const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    }());
+  </script>
+  <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
-  <header>
-    <h1><img class="brand-icon" src="/icon.svg" width="44" height="44" alt="">Tivu <small id="version"></small></h1>
-    <label class="theme-switch">
-      <input id="theme" type="checkbox" role="switch" aria-label="Dark theme">
-      <span class="theme-track" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/>
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
-        <svg viewBox="0 0 24 24"><path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/></svg>
-      </span>
-    </label>
-  </header>
-  <main>
-    <div id="error" role="alert" hidden></div>
-    <p id="connection" role="status" hidden></p>
-    <section>
-      <h2 id="activity-heading">Activity</h2>
-      <div id="activity" class="results-scroll" role="region" tabindex="0"
-        aria-labelledby="activity-heading"></div>
-    </section>
-    <div class="dashboard-toolbar">
-      <nav class="tabs" role="tablist" aria-label="Dashboard">
-        <button id="tab-channels" role="tab" aria-selected="true" aria-controls="panel-channels"
-          data-tab="channels">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="7" width="20" height="15" rx="2"/><path d="m17 2-5 5-5-5"/>
-          </svg>Channels</button>
-        <button id="tab-guide" role="tab" aria-selected="false" aria-controls="panel-guide" tabindex="-1"
-          data-tab="guide">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M8 2v4"/><path d="M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/>
-            <path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/>
-            <path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>
-          </svg>Guide</button>
-        <button id="tab-scheduled" role="tab" aria-selected="false" aria-controls="panel-scheduled" tabindex="-1"
-          data-tab="scheduled">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>
-            <path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>
-          </svg>Schedule</button>
-        <button id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1"
-          data-tab="history">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
-          </svg>Files</button>
-        <button id="tab-stats" role="tab" aria-selected="false" aria-controls="panel-stats" tabindex="-1"
-          data-tab="stats">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M10 2h4l.5 3 1.5.9 2.8-1 2 3.4-2.3 2v3.4l2.3 2-2 3.4-2.8-1-1.5.9-.5 3h-4l-.5-3-1.5-.9-2.8 1-2-3.4 2.3-2v-3.4l-2.3-2 2-3.4 2.8 1 1.5-.9Z"/>
-            <circle cx="12" cy="12" r="3"/>
-          </svg>Stats</button>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+      <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M8 3.5v3.2M16 3.5v3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="7.2" y="12.5" width="3" height="3" rx="0.6" fill="currentColor" opacity="0.75"/></symbol>
+      <symbol id="icon-tv" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 20h8m-6-12 5 2.8-5 2.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19.1 13.6a7.7 7.7 0 0 0 0-3.2l2-1.5-1.9-3.3-2.4.8a7.4 7.4 0 0 0-2.8-1.6L13.6 2h-3.9l-.4 2.8a7.4 7.4 0 0 0-2.8 1.6l-2.4-.8L2.2 8.9l2 1.5a7.7 7.7 0 0 0 0 3.2l-2 1.5 1.9 3.3 2.4-.8a7.4 7.4 0 0 0 2.8 1.6l.4 2.8h3.9l.4-2.8a7.4 7.4 0 0 0 2.8-1.6l2.4.8 1.9-3.3-2-1.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3.5 12h3.8l2.4-6.4 4.6 12.8 2.4-6.4h3.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-chevron-left" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m5.5 9.5 6.5 6.5 6.5-6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-arrow-left" viewBox="0 0 24 24"><path d="M19.5 12H5m6.5-6.5L5 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v10.5m0 0 4-4m-4 4-4-4M5 18.5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7m-7.7 0 .8 12.2a1.5 1.5 0 0 0 1.5 1.4h5.8a1.5 1.5 0 0 0 1.58-1.4L18.2 7M10 10.5v6.5m4-6.5v6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+      <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5.2M12 7.8v.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+      <symbol id="icon-play" viewBox="0 0 24 24"><path d="M8.5 5.8 18 12l-9.5 6.2V5.8Z" fill="currentColor"/></symbol>
+      <symbol id="icon-sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.2 2.3 6 6.5 6.7-4.2.7-5.9 2.5-6.5 6.8-.6-4.3-2.3-6.1-6.5-6.8 4.2-.7 5.9-2.5 6.5-6.7ZM18.5 15.5c.3 1.9 1 2.7 3 3-2 .3-2.7 1.1-3 3-.3-1.9-1-2.7-3-3 2-.3 2.7-1.1 3-3Z" fill="currentColor"/></symbol>
+      <symbol id="icon-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 5v14M16.5 5v14M3.5 9.5H7.5M3.5 14.5H7.5M16.5 9.5h4M16.5 14.5h4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+      <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+      <symbol id="icon-star" viewBox="0 0 24 24"><path d="m12 3.7 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.8 1-5.8-4.2-4.1 5.8-.8L12 3.7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <button class="wordmark" id="wordmark" type="button" aria-label="Tivu — return to My Library" title="My Library">
+        <span class="wordmark-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28"><rect x="2" y="5" width="28" height="22" rx="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M13 12.2 20.5 16 13 19.8Z" fill="currentColor"/></svg>
+        </span>
+        <span class="wordmark-text">Tivu</span>
+        <small class="wordmark-version" id="app-version" hidden></small>
+      </button>
+
+      <nav class="header-actions" aria-label="Views">
+        <button class="icon-btn" id="open-activity" type="button" aria-label="Open Activity" title="Activity">
+          <svg class="icon" aria-hidden="true"><use href="#icon-activity"></use></svg>
+        </button>
+        <button class="icon-btn" id="open-guide" type="button" aria-label="Open TV Guide" title="TV Guide">
+          <svg class="icon" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+        </button>
+        <button class="icon-btn" id="open-settings" type="button" aria-label="Open Settings" title="Settings">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
+        </button>
       </nav>
     </div>
-    <div id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" hidden>
-      <section>
-        <h2>Stats</h2>
-        <div id="sources" class="results-scroll" role="region" tabindex="0"
-          aria-label="Source statistics"></div>
-        <p><strong>Storage</strong> · <span id="storage-usage"></span></p>
-        <p><strong>AI</strong> · <span id="ai-status"></span> · <strong>Encoding</strong> · <span id="encoding-status"></span></p>
-        <button id="refresh-guide" class="icon-button" type="button" aria-label="Refresh guide"
-          title="Download channels and programme guide; run AI updates when signed in">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
-            <path d="M21 3v5h-5"/>
-            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
-            <path d="M8 16H3v5"/>
-          </svg>
-        </button>
-        <button id="reset-guide" class="icon-button" type="button" aria-label="Reset guide"
-          title="Clear guide and schedules; keep configuration, video files and encoding jobs">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-            <path d="M10 11v6"/><path d="M14 11v6"/>
-          </svg>
-        </button>
-      </section>
-      <section>
-        <h2>Configuration</h2>
-        <pre id="configuration" class="results-scroll" role="region" tabindex="0"
-          aria-label="Configuration contents"></pre>
-      </section>
-    </div>
-    <section id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
-      <h2>Channels · On now and within 1 hour</h2>
-      <p>See what’s on now and next, watch live, and manage channels.</p>
-      <div class="filters">
-        <label>Programme<select id="live-programme">
-            <option value="">All channels</option>
-            <option value="with" selected>With programme</option>
-            <option value="without">Without programme</option>
-          </select></label>
-        <label>Genre<select id="live-genre">
-            <option value="">All genres</option>
-          </select></label>
-        <label>Search<input id="live-title" type="search" placeholder="Channel or programme title"></label>
-      </div>
-      <div id="live-channels" class="results-scroll" role="region" tabindex="0"
-        aria-label="Live channels"></div>
-      <details>
-        <summary>Disabled channels (<span id="disabled-count">0</span>)</summary>
-        <div id="disabled-channels" class="results-scroll" role="region" tabindex="0"
-          aria-label="Disabled channels"></div>
-      </details>
-    </section>
-    <div id="panel-scheduled" role="tabpanel" aria-labelledby="tab-scheduled" hidden>
-      <section id="ai-section" hidden>
-        <div class="section-heading">
-          <h2>Scheduled recordings (AI)</h2><button id="clear-ai-scheduled" class="icon-button" data-clear="ai-scheduled"
-            aria-label="Reset AI query" title="Reset AI query" disabled>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-              <path d="M10 11v6"/><path d="M14 11v6"/>
-            </svg>
-          </button>
-        </div>
-        <p>Save your interests to automatically schedule recordings after each guide update.</p>
-        <form id="ai-query-form">
-          <label>Query<textarea id="ai-query" rows="1"
-              placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
-          <button id="ai-run" class="icon-button" type="submit" aria-label="Save" title="Save">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-            </svg>
-          </button>
-        </form>
-        <p id="ai-query-status" role="status"></p>
-        <div id="ai-scheduled" class="results-scroll" role="region" tabindex="0"
-          aria-label="AI scheduled recordings"></div>
-      </section>
-      <section>
-        <div class="section-heading">
-          <h2>Scheduled recordings</h2>
-          <button id="clear-scheduled" class="icon-button" data-clear="scheduled"
-            aria-label="Cancel all manual scheduled recordings and recurring rules"
-            title="Cancel all manual scheduled recordings and recurring rules" disabled>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M16 5H3"/><path d="M16 12H3"/><path d="M16 19H3"/>
-              <path d="m18 8 4 4"/><path d="m22 8-4 4"/>
-            </svg>
-          </button>
-        </div>
-        <p>Manage your manually scheduled recordings and recurring rules.</p>
-        <div class="results-scroll" role="region" tabindex="0" aria-label="Manual scheduled recordings">
-          <div id="scheduled"></div>
-          <div id="series"></div>
-        </div>
-      </section>
-    </div>
-    <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
-      <div class="section-heading">
-        <h2>Recorded files</h2><button id="delete-files" class="icon-button" data-files-delete
-          aria-label="Delete all recorded files" title="Delete all recorded files" disabled>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-            <path d="M10 11v6"/><path d="M14 11v6"/>
-          </svg>
-        </button>
-      </div>
-      <p>Play or delete recordings stored on disk.</p>
-      <div id="history" class="results-scroll" role="region" tabindex="0"
-        aria-label="Recorded files"></div>
-    </section>
-    <div id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" hidden>
-      <section id="ai-guide-section" hidden>
-        <div class="section-heading">
-          <h2>Programme guide (AI)</h2><button id="clear-ai-guide" class="icon-button" type="button"
-            aria-label="Reset AI guide query" title="Reset AI guide query">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-              <path d="M10 11v6"/><path d="M14 11v6"/>
-            </svg>
-          </button>
-        </div>
-        <p>Find programmes matching your interests without automatic scheduling.</p>
-        <form id="ai-guide-form">
-          <label>Query<textarea id="ai-guide-query" rows="1" required
-              placeholder="Thriller and science fiction films, science documentaries. Exclude horror and reality shows."></textarea></label>
-          <button id="ai-guide-search" class="icon-button" type="submit" aria-label="Search" title="Search">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-            </svg>
-          </button>
-        </form>
-        <p id="ai-guide-status" role="status"></p>
-        <div id="ai-guide-results" class="results-scroll" role="region" tabindex="0"
-          aria-label="AI guide search results"></div>
-      </section>
-      <section>
-        <h2>Programme guide</h2>
-        <p>Browse upcoming programmes and schedule recordings.</p>
-        <div class="filters">
-          <label>Channel<select id="channel">
-              <option value="">All channels</option>
-            </select></label>
-          <label>Genre<select id="genre">
-              <option value="">All genres</option>
-            </select></label>
-          <label>Search<input id="search" type="search" placeholder="Channel or programme title"></label>
-        </div>
-        <div id="guide" class="results-scroll" role="region" tabindex="0" aria-label="Programme guide results"></div>
-        <button id="more" class="icon-button" aria-label="Show more" title="Show more" hidden>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
-      </section>
-    </div>
-  </main>
-  <dialog id="record-dialog" aria-labelledby="record-title">
-    <h2 id="record-title">Record programme</h2>
-    <p id="record-details"></p>
-    <form id="record-form">
-      <label>Recording type
-        <select id="record-mode">
-          <option value="once">Only this episode</option>
-          <option value="series">All episodes on this channel</option>
-        </select>
-      </label>
-      <p>Recurring recordings remain until you delete them.</p>
-      <button class="icon-button" type="submit" id="record-submit" aria-label="Record" title="Record"></button>
-      <button class="icon-button" type="button" id="record-dismiss" aria-label="Cancel" title="Cancel">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-      </button>
-    </form>
-  </dialog>
-  <dialog id="choice-dialog" aria-labelledby="choice-title" aria-describedby="choice-details">
-    <h2 id="choice-title"></h2>
-    <p id="choice-details"></p>
-    <form method="dialog">
-      <button class="icon-button" value="" autofocus aria-label="Cancel" title="Cancel">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-      </button>
-      <button class="icon-button" id="choice-primary"></button>
-      <button class="icon-button" id="choice-secondary" hidden></button>
-    </form>
-  </dialog>
-</body>
+  </header>
 
+  <main id="main" tabindex="-1">
+    <!-- MY LIBRARY -->
+    <section class="view" id="view-library" aria-labelledby="library-title">
+      <h1 class="sr-only" id="library-title">My Library</h1>
+
+      <div class="library-search">
+        <form class="search-field" id="search-form" role="search">
+          <svg class="icon search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+          <label class="sr-only" for="library-search">Search recordings</label>
+          <input id="library-search" type="search" placeholder="Search recordings, titles, genres, years…" autocomplete="off" spellcheck="false">
+          <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+          </button>
+        </form>
+      </div>
+
+      <div id="home-browser"></div>
+      <div id="search-results" hidden></div>
+    </section>
+
+    <!-- COLLECTION / GENRE GRID -->
+    <section class="view" id="view-collection" aria-labelledby="collection-title" hidden>
+      <div class="view-head">
+        <button class="back-btn" id="collection-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          Library
+        </button>
+        <h1 id="collection-title" tabindex="-1">Collection</h1>
+        <p class="view-subtitle" id="collection-meta"></p>
+      </div>
+      <div class="card-grid" id="collection-grid"></div>
+      <div class="empty-state" id="collection-empty" hidden>
+        <svg class="empty-icon" aria-hidden="true"><use href="#icon-film"></use></svg>
+        <h2>Nothing here yet</h2>
+        <p>No recordings in this collection right now.</p>
+        <button class="btn btn-secondary" type="button" id="collection-empty-back">Back to My Library</button>
+      </div>
+    </section>
+
+    <!-- PLAYER -->
+    <section class="view player-view" id="view-player" aria-labelledby="player-title" hidden>
+      <div class="player-head">
+        <button class="back-btn" id="player-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          <span id="player-back-label">Back</span>
+        </button>
+      </div>
+      <h1 id="player-title" tabindex="-1">Recording title</h1>
+      <p class="player-meta" id="player-meta"></p>
+      <div class="player-stage">
+        <video id="player-video" controls preload="metadata" playsinline aria-label="Video player">
+          Your browser cannot display this recording.
+        </video>
+      </div>
+      <p class="player-note player-error" id="player-error" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg>
+        <span id="player-error-text"></span>
+      </p>
+      <section class="details-panel player-details" id="player-details" aria-label="Recording details"></section>
+    </section>
+
+    <!-- LIVE TV -->
+    <section class="view" id="view-live" aria-labelledby="live-title" hidden>
+      <div class="view-head">
+        <button class="back-btn" id="live-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          Library
+        </button>
+        <h1 id="live-title" tabindex="-1">Live TV</h1>
+        <p class="view-subtitle">Select a channel to download its M3U playlist for an external player.</p>
+      </div>
+      <div class="guide-filters" role="search" aria-label="Filter Live TV">
+        <div class="filter-field filter-search">
+          <label for="channel-search">Search channels</label>
+          <div class="input-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+            <input id="channel-search" type="search" placeholder="Channel name" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div class="filter-field">
+          <label for="channel-country">Country</label>
+          <select id="channel-country"><option value="all">All countries</option></select>
+        </div>
+        <button class="btn btn-ghost btn-small guide-clear" id="channel-clear" type="button" hidden>Clear filters</button>
+      </div>
+      <p class="guide-count" id="channel-count" role="status"></p>
+      <div class="channel-grid" id="channel-grid"></div>
+      <div class="empty-state" id="channel-empty" hidden>
+        <svg class="empty-icon" aria-hidden="true"><use href="#icon-tv"></use></svg>
+        <h2 id="channel-empty-title"></h2>
+        <p id="channel-empty-detail"></p>
+        <button class="btn btn-secondary" id="channel-retry" type="button" hidden>Try again</button>
+      </div>
+    </section>
+
+    <!-- TV GUIDE -->
+    <section class="view" id="view-guide" aria-labelledby="guide-title" hidden>
+      <div class="view-head">
+        <button class="back-btn" id="guide-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          Library
+        </button>
+        <h1 id="guide-title" tabindex="-1">TV Guide</h1>
+        <p class="view-subtitle">Upcoming broadcasts, shown in your selected timezone.</p>
+      </div>
+
+      <details class="ai-search" id="guide-ai">
+        <summary>
+          <span class="ai-summary-main">
+            <svg class="icon" aria-hidden="true"><use href="#icon-sparkle"></use></svg>
+            AI discovery search
+          </span>
+          <svg class="icon summary-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+        </summary>
+        <div class="ai-search-body">
+          <form id="ai-search-form" class="ai-form">
+            <label class="field-label" for="ai-query">Describe what you feel like watching</label>
+            <div class="ai-input-row">
+              <input id="ai-query" type="text" placeholder="e.g. a slow documentary about the sea tonight" autocomplete="off">
+              <button class="btn btn-secondary" type="submit">Find matches</button>
+            </div>
+          </form>
+          <p class="field-help">One-off AI discovery using your configured AI provider. Results come from the actual guide and are never scheduled automatically.</p>
+          <div class="ai-results" id="ai-results" aria-live="polite"></div>
+        </div>
+      </details>
+
+      <div class="guide-filters" role="search" aria-label="Filter TV Guide">
+        <div class="filter-field filter-search">
+          <label for="guide-search">Search programmes</label>
+          <div class="input-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+            <input id="guide-search" type="search" placeholder="Title or description" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div class="filter-field">
+          <label for="guide-day">Day</label>
+          <select id="guide-day"></select>
+        </div>
+        <div class="filter-field">
+          <label for="guide-country">Country</label>
+          <select id="guide-country"></select>
+        </div>
+        <div class="filter-field">
+          <label for="guide-channel">Channel</label>
+          <select id="guide-channel"></select>
+        </div>
+        <div class="filter-field">
+          <label for="guide-genre">Genre</label>
+          <select id="guide-genre"></select>
+        </div>
+        <div class="filter-field filter-toggle">
+          <label class="switch-inline" for="guide-scheduled-only">
+            <input class="switch-input" id="guide-scheduled-only" type="checkbox">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>Scheduled only</span>
+          </label>
+        </div>
+        <button class="btn btn-ghost btn-small guide-clear" id="guide-clear" type="button" hidden>Clear filters</button>
+      </div>
+
+      <p class="guide-count" id="guide-count" aria-live="polite"></p>
+      <div class="guide-list" id="guide-list"></div>
+      <div class="guide-footer">
+        <button class="btn btn-secondary" id="guide-more" type="button" hidden>Show more</button>
+      </div>
+    </section>
+
+    <!-- RECORDING ACTIVITY -->
+    <section class="view activity-view" id="view-activity" aria-labelledby="activity-title" hidden>
+      <div class="view-head">
+        <button class="back-btn" id="activity-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          Library
+        </button>
+        <h1 id="activity-title" tabindex="-1">Activity</h1>
+        <p class="view-subtitle">Recording jobs.</p>
+      </div>
+      <div class="activity-toolbar">
+        <p class="activity-summary" id="activity-summary" role="status" aria-live="polite"></p>
+      </div>
+      <div class="activity-list" id="activity-list"></div>
+      <div class="empty-state" id="activity-empty" hidden>
+        <svg class="empty-icon" aria-hidden="true"><use href="#icon-activity"></use></svg>
+        <h2>No recording activity</h2>
+        <p>Recordings appear here from Recording through Verifying, Encoding and their final outcome.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view settings-view" id="view-settings" aria-labelledby="settings-title" hidden>
+      <div class="view-head">
+        <button class="back-btn" id="settings-back" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"></use></svg>
+          <span id="settings-back-label">Library</span>
+        </button>
+        <h1 id="settings-title" tabindex="-1">Settings</h1>
+        <p class="view-subtitle">Preferences and credentials are saved on this Tivu server.</p>
+      </div>
+
+      <form class="settings-form" id="settings-form" novalidate>
+        <section class="settings-section" aria-labelledby="set-sources">
+          <div class="section-head">
+            <h2 id="set-sources">Television sources</h2>
+            <p>Countries, timezone and the IPTV-org channel and guide source.</p>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label" id="countries-label">Countries</span>
+            <p class="field-help" id="countries-help">Select one or more countries. Selected countries can be removed individually.</p>
+            <div class="chip-list" id="country-chips" aria-labelledby="countries-label"></div>
+            <div class="country-picker">
+              <div class="input-icon-wrap">
+                <svg class="icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <label class="sr-only" for="country-search">Search countries</label>
+                <input id="country-search" type="search" placeholder="Search countries…" autocomplete="off" aria-describedby="countries-help">
+              </div>
+              <ul class="country-options" id="country-options" aria-label="Available countries"></ul>
+              <p class="field-help" id="country-empty" hidden>No countries match that search.</p>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="timezone">Timezone</label>
+            <select id="timezone" name="timezone"></select>
+            <p class="field-help">Guide times use this timezone. Your system timezone is suggested when available.</p>
+          </div>
+
+          <p class="info-strip">
+            <svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg>
+            <span>IPTV-org is the source for channels and international guides. Playlists and grabber mappings update automatically for the selected countries.</span>
+          </p>
+        </section>
+
+        <section class="settings-section" aria-labelledby="set-curation">
+          <div class="section-head">
+            <h2 id="set-curation">Automatic curation</h2>
+            <p>Let Tivu schedule recordings from upcoming programmes using your AI provider.</p>
+          </div>
+
+          <label class="switch-row" for="auto-record">
+            <span class="switch-row-text">
+              <strong>Record automatically</strong>
+              <span class="field-help">Allow Tivu to schedule programmes that fit your preferences.</span>
+            </span>
+            <input class="switch-input" id="auto-record" type="checkbox">
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+
+          <div class="field-group">
+            <label class="field-label" for="preference">Persistent preference</label>
+            <textarea id="preference" rows="3" placeholder="e.g. Italian crime dramas, international documentaries, classic science fiction"></textarea>
+            <p class="field-help">Used when guide data refreshes or your curation preferences change. Existing manual schedules are preserved.</p>
+          </div>
+
+          <div class="field-group">
+            <div class="label-row">
+              <label class="field-label" for="exploration">Exploration</label>
+              <output class="value-pill" id="exploration-value" for="exploration">30%</output>
+            </div>
+            <input class="range" id="exploration" type="range" min="0" max="100" step="1" value="30">
+            <div class="range-ends" aria-hidden="true"><span>My interests</span><span>Surprise me</span></div>
+            <div class="split-meter" aria-hidden="true"><span class="split-interests" id="split-interests"></span><span class="split-explore" id="split-explore"></span></div>
+            <p class="field-help" id="exploration-split"></p>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="set-storage">
+          <div class="section-head">
+            <h2 id="set-storage">Storage</h2>
+            <p id="storage-capacity-note">Maximum library size uses the recording filesystem capacity.</p>
+          </div>
+
+          <div class="field-group">
+            <div class="label-row">
+              <label class="field-label" for="storage-slider">Maximum library size</label>
+              <span class="field-help">Slider and precise numeric entry stay in sync.</span>
+            </div>
+            <div class="storage-row">
+              <input class="range" id="storage-slider" type="range" min="1" max="100" step="1" value="100" aria-label="Maximum library size slider">
+              <div class="numeric-wrap">
+                <label class="sr-only" for="storage-input">Maximum library size in GB</label>
+                <input id="storage-input" type="number" min="1" max="100" step="1" value="100" inputmode="numeric">
+                <span aria-hidden="true">GB</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="usage-block">
+            <div class="usage-head">
+              <span id="usage-summary">0 GB used of 100 GB limit</span>
+              <span id="usage-percent">0%</span>
+            </div>
+            <div class="usage-track" id="usage-track" role="progressbar" aria-label="Storage usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="usage-fill" id="usage-fill"></span>
+            </div>
+            <p class="warning" id="storage-warning" hidden></p>
+            <div class="confirm-box" id="storage-reduction-confirm" hidden>
+              <p>Lowering the limit below current usage allows cleanup to remove eligible recordings. Confirm to save this lower limit.</p>
+              <div class="confirm-actions">
+                <button class="btn btn-danger btn-small" type="button" id="storage-reduction-confirm-btn">Confirm and save</button>
+                <button class="btn btn-secondary btn-small" type="button" id="storage-reduction-cancel">Cancel</button>
+              </div>
+            </div>
+          </div>
+          <p class="field-help">Rolling storage starts automatic cleanup at 90% of the cap and removes oldest eligible recordings until usage is strictly below 80%. Active jobs, playback and favorites (90 days) are protected.</p>
+        </section>
+
+        <section class="settings-section" aria-labelledby="set-appearance">
+          <div class="section-head">
+            <h2 id="set-appearance">Appearance</h2>
+            <p>Light and dark themes use the same visual identity. Changes apply immediately.</p>
+          </div>
+          <fieldset class="field-group appearance-fieldset">
+            <legend class="field-label">Theme</legend>
+            <div class="segmented">
+              <label class="segmented-option">
+                <input type="radio" name="theme" value="light">
+                <span>Light</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="theme" value="dark">
+                <span>Dark</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="theme" value="system">
+                <span>System</span>
+              </label>
+            </div>
+          </fieldset>
+        </section>
+
+        <details class="advanced" id="settings-advanced">
+          <summary>
+            <span class="advanced-summary-text">
+              <strong>Advanced</strong>
+              <span class="field-help">Provider, encoding and recording options</span>
+            </span>
+            <svg class="icon summary-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+          </summary>
+          <div class="advanced-body">
+            <fieldset class="adv-group">
+              <legend>AI provider</legend>
+              <div class="form-grid">
+                <div class="field-group">
+                  <label class="field-label" for="ai-provider">Provider</label>
+                  <select id="ai-provider">
+                    <option value="openai-compatible">OpenAI-compatible</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="ollama">Local / Ollama</option>
+                    <option value="custom">Custom endpoint</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ai-model">Model</label>
+                  <input id="ai-model" type="text" placeholder="e.g. gpt-4.1-mini" autocomplete="off">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ai-endpoint">Endpoint <span class="optional">(optional)</span></label>
+                  <input id="ai-endpoint" type="url" placeholder="https://example.invalid/v1" autocomplete="off" inputmode="url">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="ai-credential">AI credential</label>
+                  <input id="ai-credential" type="password" placeholder="API key" autocomplete="new-password" spellcheck="false">
+                  <p class="field-help" id="ai-credential-help">Stored securely on the server and never returned to the browser. Leave blank to keep the current key.</p>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="adv-group">
+              <legend>Encoding</legend>
+              <div class="form-grid">
+                <div class="field-group">
+                  <label class="field-label" for="encoder">Active encoder (read-only)</label>
+                  <input id="encoder" type="text" value="CPU" readonly aria-readonly="true" class="readonly-input">
+                  <p class="field-help">Determined by the deployment variant.</p>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="output-format">Output format (read-only)</label>
+                  <input id="output-format" type="text" value="H.264 / AAC / MP4" readonly aria-readonly="true" class="readonly-input">
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="adv-group">
+              <legend>Recording</legend>
+              <div class="form-grid form-grid-three">
+                <div class="field-group">
+                  <label class="field-label" for="start-padding">Start padding (min)</label>
+                  <input id="start-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="end-padding">End padding (min)</label>
+                  <input id="end-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="simultaneous-limit">Simultaneous limit</label>
+                  <input id="simultaneous-limit" type="number" min="1" max="8" step="1" value="4" inputmode="numeric">
+                </div>
+              </div>
+            </fieldset>
+
+            <div class="adv-group">
+              <h3>Service status</h3>
+              <ul class="service-status" id="service-status"></ul>
+            </div>
+          </div>
+        </details>
+
+        <div class="form-actions">
+          <p class="save-note" id="settings-saved" role="status" aria-live="polite"></p>
+          <button class="btn btn-primary" type="submit">Save settings</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="api.js"></script>
+  <script src="service.js"></script>
+  <script src="app.js"></script>
+</body>
 </html>

@@ -1,3 +1,17 @@
+## Product development
+
+- Read SPEC.md before implementation.
+- Keep It Simple is the dominant design principle.
+- Evolve the existing codebase rather than rewriting it.
+- Reuse existing components whenever possible.
+- Do not introduce features outside the specification.
+- Implement incrementally and validate each stage with tests.
+- Resolve technical uncertainties using the simplest viable solution.
+- Ask for clarification only when a consequential product
+  decision is not covered by the specification.
+  
+## Code
+
 - When writing something intended for human consumption, (comment, commit message, reply to prompt) use as few words as possible. Pick every word meticulously to reduce the volume to a strict minimum. Be down to the point. Less is more.
 
 - Avoid superlatives and praise. Stop telling me I am absolutely right. Give me the cold hard truth.
