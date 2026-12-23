@@ -60,6 +60,7 @@ _ENCODER_LABELS = {
     EncoderVariant.NVIDIA.value: "NVIDIA",
 }
 _SCHEDULER_POLL = 0.1
+_LAUNCH_GRACE_SECONDS = 5.0
 _WORKER_POLL = 0.15
 _MAINTENANCE_SECONDS = 20
 _REFRESH_EVENT_TIMEOUT = 0.5
@@ -247,9 +248,14 @@ class Recorder:
         self._store.prune_exclusions(now)
         for job in self._store.jobs():
             stage = job["stage"]
-            if stage in (_SCHEDULED, _READY, _FAILED):
-                if stage in (_READY, _FAILED):
-                    self._cleanup_job_files(job)
+            if stage == _SCHEDULED:
+                if float(job["start"]) <= now:
+                    self._fail_job(
+                        job["id"], "Recording missed: start passed before service was ready", now,
+                    )
+                continue
+            if stage in (_READY, _FAILED):
+                self._cleanup_job_files(job)
                 continue
             job_id = job["id"]
             media = self._store.media_by_job(job_id)
@@ -1374,15 +1380,21 @@ class Recorder:
         for job in jobs:
             if self._stop_event.is_set():
                 return
-            if float(job["start"]) > now:
+            start = float(job["start"])
+            if start > now:
                 continue
             if float(job["end"]) <= now or float(job["broadcast_end"]) <= now:
                 self._fail_job(job["id"], "Recording missed: capture window ended", now)
                 continue
+            if now - start > _LAUNCH_GRACE_SECONDS:
+                self._fail_job(job["id"], "Recording missed: start time passed", now)
+                continue
             if len(self._active_captures) >= max_parallel:
+                self._fail_job(job["id"], "Recording missed: no recorder available", now)
                 continue
             blocked = self._storage_block(now)
             if blocked:
+                self._fail_job(job["id"], f"Recording missed: {blocked}", now)
                 continue
             self._launch_capture(job, now)
 

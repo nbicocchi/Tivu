@@ -14,7 +14,7 @@ This document describes the implemented production interface and backend: My Lib
 - Keep Python, FastAPI, SQLite, FFmpeg/FFprobe, Docker Compose, semantic HTML5, CSS and vanilla JavaScript; preserve Tivu's layered design.
 - IPTV-org is the exclusive upstream channel and guide ecosystem. Use its official EPG container, not custom guide scrapers.
 - Metadata comes exclusively from the EPG. No external metadata providers, databases or web scraping. A video frame and local placeholder artwork provide imagery.
-- One personal installation, one shared library, one saved interest query. No application authentication, login, accounts, profiles or complex recommendation engine. SQLite represents current state, not an accumulating historical archive; seven days of terminal recording Activity is the sole diagnostic history exception.
+- One personal installation, one shared library, one saved interest query. No application authentication, login, accounts, profiles or complex recommendation engine. SQLite represents current state, not an accumulating historical archive; two days of terminal recording Activity is the sole diagnostic history exception.
 - Browser playback uses verified H.264/AAC MP4 directly, and live TV uses a downloaded M3U for an external player.
 - The production frontend is the static application in `src/tivu/web/`: `index.html`, `style.css`, `api.js` (HTTP transport), `service.js` (state, formatting, data loading) and `app.js` (views and interaction), with local SVG demo artwork under `assets/`. It uses no fixtures, framework, bundler or `prototype/` directory. No React, Vue, Tailwind or new frontend build system.
 - The application is a single process with worker threads over local SQLite and filesystem storage. Do not introduce Redis, external databases, task brokers, microservices or on-demand transcoding.
@@ -64,7 +64,7 @@ Default sequence (fixed in `LibraryService.home`; rows with no items are omitted
 6. Populated genres in fixed order.
 7. Live TV as the final row.
 
-Live TV should remain visible whenever channels exist, even if the recording library is empty. Hide other empty collections. Do not use genre chips or a giant featured image. Do not display all 24 categories when some have no contents.
+Live TV should remain visible whenever channels exist, even if the recording library is empty. Hide other empty collections. Do not use genre chips or a giant featured image. Do not display all 24 categories when some have no contents. Recordings and series in every home collection and its See all grid are sorted alphabetically by title (case-insensitive); episodes inside a series keep season/episode order.
 
 ### UI-02 — Media cards
 
@@ -83,7 +83,7 @@ Collection and search-result cards use the same poster/title/year/duration layou
 - Short synopsis, original title and genres.
 - Series title and `SxxExx` when the recording is grouped into a series.
 - Original channel and country, plus recording date.
-- Available language, codecs, dimensions and 8-bit 4:2:0 format information.
+- Available language, codecs, dimensions, 8-bit 4:2:0 format and file size information.
 - Favorite status with expiry/renewal controls and Delete action with inline confirmation before deletion.
 
 Hide unknown optional metadata rather than displaying repeated “N/A” labels. Expansion works by touch and keyboard and does not trigger playback. Poster alignment stays stable when a card expands. Do not create a separate media-details page, modal or large artwork backdrop.
@@ -96,7 +96,7 @@ Action, Adventure, Animation, Biography, Comedy, Crime, Documentary, Drama, Fami
 
 This is Tivu’s approved taxonomy, inspired by streaming services, not an assertion about Netflix’s official categories. It is not user-configurable. Library genres come only from the AI curation selection, validated against these 24 categories; recordings without a valid AI genre are Other. A recording may appear in multiple collections without duplication in search. Do not add genre creation or merging tools.
 
-Clicking the heading or See all opens a simple responsive grid of every matching recording, using the same card design and interactions, including the inline Details expander. Provide a back action. Sort by most recently added by default.
+Clicking the heading or See all opens a simple responsive grid of every matching recording, using the same card design and interactions, including the inline Details expander. Provide a back action. Sort alphabetically by title.
 
 ### UI-04 — Integrated search
 
@@ -147,12 +147,12 @@ The calendar icon opens a secondary TV Guide backed by the local SQLite guide sn
 
 The pulse icon opens a secondary Activity view. It is a live monitor of actual recording jobs, not a log of user actions and not a scheduling page. Pending schedules appear only in the Guide.
 
-- List active and terminal jobs (excluding scheduled jobs), active jobs first in newest-start order, then terminal jobs in newest-outcome order. Finished and Failed jobs stay in the list for seven days after their outcome time, then disappear automatically.
+- List active and terminal jobs (excluding scheduled jobs), active jobs first in newest-start order, then terminal jobs in newest-outcome order. Finished and Failed jobs stay in the list for two days after their outcome time, then disappear automatically.
 - Each job enters as Recording, then passes through Verifying and Encoding, briefly shows Finalizing (`enriching`) during final classification/publication, and ends as Finished or Failed. Show the current state as a status pill at the top right of the row; do not add a separate stage rail or stepper line.
 - Show determinate progress for Recording (elapsed capture window) and Encoding (`ffmpeg out_time_us` / source duration). Show Verifying and Finalizing as indeterminate progress. During Encoding also show the active encoder label (CPU/VAAPI/NVIDIA); no quality profile.
 - Each row shows channel logo, title, channel, start time for active jobs, and outcome time for finished/failed jobs in the selected timezone, plus encoder label during Encoding. Failed rows show the reason.
 - Active Recording and Encoding rows offer Stop with inline confirmation (“Keep running” cancels). Confirming Stop job discards active work, cleans staging files and marks the job Failed with a user-stopped reason. Active Recording rows also offer **Stop & encode**, which closes the capture cleanly and continues through Verifying and Encoding instead of failing. Stopping Encoding does not publish partial output; Verifying and Finalizing are brief and not stoppable.
-- Job state is durable; activity continues independently of which screen or browser is open. Refresh while Activity is open and the tab is visible with lightweight polling every 3 seconds. Terminal rows remain available for exactly seven days after completion or failure, including across restarts, and are pruned on startup, periodic maintenance and activity queries.
+- Job state is durable; activity continues independently of which screen or browser is open. Refresh while Activity is open and the tab is visible with lightweight polling every 3 seconds. Terminal rows remain available for exactly two days after completion or failure, including across restarts, and are pruned on startup, periodic maintenance and activity queries.
 - Show summary counts (`active · finished · failed`) and an empty state when no jobs exist. Active counts include recording, verifying, encoding and finalizing jobs; finished counts ready jobs; failed counts failed jobs.
 
 ## 7. Settings
@@ -313,16 +313,16 @@ Cancellation deletes a scheduled job immediately, or a series rule and its futur
          └─────────── failure / cancellation handling ──┘
 
 1. **Schedule:** durable SQLite job with a full EPG snapshot, padded UTC start/end, sorted stream candidates and opaque job id (`j-` + 20 hex). Active duplicate for the same programme/broadcast start is prevented by a unique partial index.
-2. **Capture:** the scheduler thread polls every 0.1 s. It launches due jobs (`start <= now < end`, `broadcast_end > now`), only when active captures < `max_parallel` and storage is not suspended; missed windows fail. FFmpeg captures one selected video stream and optional audio stream by stream copy into `staging/<job>.capture.mkv` with `-rw_timeout` and allowed network protocols. `TIVU_RECONNECT_ATTEMPTS` (default 3) allows retrying failed capture with rotated stream candidates while before job end. Recording progress is elapsed/window percentage. Exceeding the window stops capture cleanly.
+2. **Capture:** the scheduler thread polls every 0.1 s. It launches due jobs (`start <= now < end`, `broadcast_end > now`) only at their start time (within a 5 s scheduler grace); jobs whose start passed before service readiness or due to no recorder slot/storage suspension fail as missed rather than starting late. Only when active captures < `max_parallel` and storage is not suspended; missed windows fail. FFmpeg captures one selected video stream and optional audio stream by stream copy into `staging/<job>.capture.mkv` with `-rw_timeout` and allowed network protocols. `TIVU_RECONNECT_ATTEMPTS` (default 3) allows retrying failed capture with rotated stream candidates while before job end. Recording progress is elapsed/window percentage. Exceeding the window stops capture cleanly.
 3. **Verify:** `probe_driver.verify_video` runs FFprobe (15 s timeout) and requires at least one non-attached video stream with width/height and positive duration; invalid or missing capture fails and cleans files.
 4. **Encode:** `EncodingRun` probes the verified capture, runs the deployment encoder into a temporary `.mp4.encoding`, reports progress from `out_time_us`, validates output, then renames to `<job>.mp4`. Output validation requires MP4 container, H.264 video, `yuv420p`, positive duration, AAC for every audio stream, and fast-start (`moov` before `mdat`).
 5. **Finalize (`enriching`):** validates the encoded file again, builds the media row from the job snapshot, generates frame/fallback artwork, moves the MP4 into `recordings/<job>.mp4`, inserts the media row and marks the job `ready` in one SQLite transaction. Metadata failure is retried once by the enrichment worker; encoding failure is terminal.
 6. **Publish:** media is exposed through Library/Player only after the transaction succeeds. Job id maps to media id `m-` + suffix (or generated uuid).
 7. **Clean:** staging capture, logs and `.encoding` files are removed on success, failure or cancellation. Successful publication removes only temporary sidecars.
 
-Workers are separate daemon threads (`scheduler`, `verify`, `encode`, `enrich`, `sources`, `maintenance`), not HTTP requests. Job stage/progress/error/attempts/times and temp path are durable. On startup `Recorder._recover` reconciles: removes staging files not belonging to active jobs, prunes expired programmes/activity/exclusions, marks interrupted `recording` jobs Failed, recovers a complete validated encoded file from `encoding` to `enriching`, resumes `verifying`/`encoding` when capture exists, restores or fails `enriching` when staging/library files are missing, and reconciles the media catalog against local files. Idempotent retries never duplicate media because `media.origin_job_id` is unique.
+Workers are separate daemon threads (`scheduler`, `verify`, `encode`, `enrich`, `sources`, `maintenance`), not HTTP requests. Job stage/progress/error/attempts/times and temp path are durable. On startup `Recorder._recover` reconciles: removes staging files not belonging to active jobs, prunes expired programmes/activity/exclusions, marks interrupted `recording` jobs Failed, marks already-started `scheduled` jobs Failed as missed without starting them late, recovers a complete validated encoded file from `encoding` to `enriching`, resumes `verifying`/`encoding` when capture exists, restores or fails `enriching` when staging/library files are missing, and reconciles the media catalog against local files. Idempotent retries never duplicate media because `media.origin_job_id` is unique.
 
-Activity exposes stages except `scheduled`: `recording`→Recording, `verifying`→Verifying, `encoding`→Encoding, `enriching`→Finalizing, `ready`→Finished, `failed`→Failed. Terminal jobs remain in `jobs` for seven days from `outcome` (or `updated` fallback), pruned on startup, every 20-second maintenance and activity queries. Scheduled and active jobs are never age-pruned; cancelled scheduled jobs are deleted immediately. Stop is allowed only for active `recording` and `encoding`: it marks the job Failed immediately with reason “Recording stopped by user.” or “Encoding stopped by user.”, and the worker discards active work/files. `Stop & encode` (`finish_recording`) is allowed only for an active `recording` with a live capture; it stops FFmpeg cleanly (`q`/“completed”) so the job enters Verifying normally. Verifying and Finalizing are not stoppable. No partial or unverified file is published. Progress is deterministic for Recording/Encoding and indeterminate for Verifying/Finalizing; it is never simulated.
+Activity exposes stages except `scheduled`: `recording`→Recording, `verifying`→Verifying, `encoding`→Encoding, `enriching`→Finalizing, `ready`→Finished, `failed`→Failed. Terminal jobs remain in `jobs` for two days from `outcome` (or `updated` fallback), pruned on startup, every 20-second maintenance and activity queries. Scheduled and active jobs are never age-pruned; cancelled scheduled jobs are deleted immediately. Stop is allowed only for active `recording` and `encoding`: it marks the job Failed immediately with reason “Recording stopped by user.” or “Encoding stopped by user.”, and the worker discards active work/files. `Stop & encode` (`finish_recording`) is allowed only for an active `recording` with a live capture; it stops FFmpeg cleanly (`q`/“completed”) so the job enters Verifying normally. Verifying and Finalizing are not stoppable. No partial or unverified file is published. Progress is deterministic for Recording/Encoding and indeterminate for Verifying/Finalizing; it is never simulated.
 
 ### BE-08 — Mandatory browser-compatible encoding
 
@@ -330,9 +330,9 @@ Published media must be MP4 containing H.264 video in 8-bit 4:2:0 (`yuv420p`), A
 
 Encoders are fixed internal FFmpeg argument templates selected by `TIVU_ENCODER` (`cpu` default, `vaapi`, `nvidia`), checked at startup by encoding a one-frame test via `check_encoder`:
 
-- CPU: `libx264`, `-preset medium -crf 23`, `-pix_fmt yuv420p`.
-- VAAPI: `h264_vaapi` on `/dev/dri/renderD128`, `format=nv12,hwupload`.
-- NVIDIA: `h264_nvenc`, `-preset p4 -cq 23`, `-pix_fmt yuv420p`.
+- CPU: `libx264`, `-preset medium -crf 28`, `-pix_fmt yuv420p`.
+- VAAPI: `h264_vaapi` on `/dev/dri/renderD128`, `-qp 28`, `format=nv12,hwupload`.
+- NVIDIA: `h264_nvenc`, `-preset p4 -cq 28`, `-pix_fmt yuv420p`.
 
 All use `-c:a aac -b:a 128k -ac 2`, `-f mp4`, `-movflags +faststart`, `-protocol_whitelist file`. There is no remux shortcut: verified captures are always encoded into a temporary output and validated before publication. No hardware auto-detection, quality profile, bitrate/CRF UI, arbitrary FFmpeg arguments or shell command. Never publish HEVC, Matroska, raw capture, partially encoded files or output after stopped encoding; encoding failure is a real terminal failure. Failed staging files are cleaned on failure/startup.
 
@@ -379,9 +379,9 @@ Indexes cover `channels(country)`, `channels(guide_id)`, `programmes(start)`, `p
 
 ### BE-11a — Current-state persistence and retention
 
-SQLite MUST represent the current operating state, not the history of the service. Keep current configured channels, current/future guide airings, active and scheduled recording jobs, active recurring rules and applicable AI cancellation exclusions, the media actually retained, and current preferences. Exclusions expire when no longer relevant to future scheduling. The sole retained diagnostic history is Finished/Failed recording Activity for seven days, in the existing job table. Favorites and series membership are current media attributes; remove with the media row, do not persist a history of favorites. Do not add audit trails, historical EPG, decision logs, deleted-media tombstones or indefinite viewing histories. Store only current resume state per retained media item.
+SQLite MUST represent the current operating state, not the history of the service. Keep current configured channels, current/future guide airings, active and scheduled recording jobs, active recurring rules and applicable AI cancellation exclusions, the media actually retained, and current preferences. Exclusions expire when no longer relevant to future scheduling. The sole retained diagnostic history is Finished/Failed recording Activity for two days, in the existing job table. Favorites and series membership are current media attributes; remove with the media row, do not persist a history of favorites. Do not add audit trails, historical EPG, decision logs, deleted-media tombstones or indefinite viewing histories. Store only current resume state per retained media item.
 
-Prune expired programme/job rows at startup and periodically, in short transactions. Deleting a media item removes its catalog row; it does not erase the still-in-window Activity outcome. Pruning Activity never removes a published media row or its file: library metadata and original broadcast snapshot are self-contained and have no lifetime dependency on jobs, programmes or channels. Use non-reused opaque job identity for idempotent publication. Reuse freed SQLite pages; no scheduled aggressive VACUUM is necessary. Validate that database allocation remains bounded by current data and the seven-day window rather than elapsed service life.
+Prune expired programme/job rows at startup and periodically, in short transactions. Deleting a media item removes its catalog row; it does not erase the still-in-window Activity outcome. Pruning Activity never removes a published media row or its file: library metadata and original broadcast snapshot are self-contained and have no lifetime dependency on jobs, programmes or channels. Use non-reused opaque job identity for idempotent publication. Reuse freed SQLite pages; no scheduled aggressive VACUUM is necessary. Validate that database allocation remains bounded by current data and the two-day window rather than elapsed service life.
 
 ### BE-12 — Filesystem and storage policy
 
@@ -411,13 +411,13 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | --- | --- |
 | GET `/` and static | Serves `index.html`; `GET /style.css`, `/api.js`, `/service.js`, `/app.js`, `/assets/{path}` serve local static files with safe resolution and no-cache/asset caching. |
 | GET `/api/library` | Home `rows`, `counts`, `collections`; READY media only; rows capped at 12 items (`_HOME_LIMIT`). |
-| GET `/api/media` | Query `collection` (`favorites`, `continue`, `recent`, `discover`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items`, `page`, `page_size`, `total`, `has_more`. |
+| GET `/api/media` | Query `collection` (`favorites`, `continue`, `recent`, `discover`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items` sorted alphabetically by title, `page`, `page_size`, `total`, `has_more`. |
 | GET `/api/media/{id}` | Decorated single READY media metadata; 404 otherwise. |
 | GET/HEAD `/api/media/{id}/video` | `FileResponse` `video/mp4`, `Cache-Control: no-store`, Starlette byte-range support: valid single range 206 + `Content-Range`, unsatisfiable 416, GET/HEAD correct length. Registers active playback reference; releases when response finishes. |
 | PUT `/api/media/{id}/progress` | JSON `{position: finite number ≥ 0}`. Clamps to duration; `≤0` resets; `≥95%` duration marks `playback_completed=true` and `resume_position=0`, otherwise stores position. Returns updated decorated media. |
 | PUT `/api/media/{id}/favorite` | JSON `{active: boolean}`. `true` sets `favorite_until = now + 90 days`, `false` clears it; returns updated media. |
 | DELETE `/api/media/{id}` | Confirmed client deletion; 409 if that media is actively streaming (`Conflict`), else removes file/catalog/artwork and returns `{ok,id}`. |
-| GET `/api/series` | `{items:[{kind:"series",id,series_key,title,episode_count,latest_added,poster_url}],total}` sorted latest added/title. |
+| GET `/api/series` | `{items:[{kind:"series",id,series_key,title,episode_count,latest_added,poster_url}],total}` sorted alphabetically by title. |
 | GET `/api/series/{key:path}` | `{key,title,episode_count,items}` sorted by known season/episode then recorded_at; 404 if no retained recordings for key. |
 | GET `/api/artwork/{identifier}` | Resolves/generates local media poster or channel logo/fallback; `private, max-age=3600`; 404 unknown. |
 | GET `/api/channels` | `{countries: selectedCodes, available: all channels}` with `id,name,country,country_name,logo_url,has_guide,stream_count,stream_available,enabled`; disabled channels included. |
@@ -427,7 +427,7 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | POST `/api/guide/discover` | JSON `{query: string}` (max 600, non-empty); returns `{items: actual guide items}` with no scheduling. AI unavailable/failure maps to 503. |
 | POST `/api/recordings` | JSON `{programme_id: string, mode: "once"|"series"}` (mode default `once`); schedule validates upcoming enabled stream and returns `{id, job_ids}` (existing once job adds `existing:true`; empty series adds `message`). |
 | DELETE `/api/recordings/{id}` | Deletes series rule and its future scheduled jobs, or cancels a scheduled job (adds AI exclusion when automatic); active jobs return 409; unknown 404. |
-| GET `/api/activity` | Active and seven-day terminal jobs (scheduled excluded), progress/error/encoder/flags, `summary` and `counts` with active/finished/failed, `timezone`, `now`. |
+| GET `/api/activity` | Active and two-day terminal jobs (scheduled excluded), progress/error/encoder/flags, `summary` and `counts` with active/finished/failed, `timezone`, `now`. |
 | POST `/api/activity/{id}/stop` | Recording or encoding only; marks Failed immediately with user-stopped reason. Other stages 409. |
 | POST `/api/activity/{id}/finish` | Recording with live capture only; closes capture cleanly to continue pipeline; otherwise 409. |
 | GET/PUT `/api/settings` | Revision-aware read/save. GET returns saved fields plus `revision`, `ai_api_key_set`, `ai_configured`, `storage`, `storage.slider_max_gb`, `guide_refresh_pending`, `encoder`, `output_format`, `options` (countries, timezones, themes, storage bounds, max parallel/padding limits), never the secret. PUT requires matching integer `revision`, rejects unknown keys, validates all fields; `ai_api_key` write-only (blank ignored); `confirm_storage_reduction` required to lower cap below usage; revision mismatch 409. |
@@ -461,7 +461,7 @@ Startup (`runtime.main`) checks FFmpeg/FFprobe, verifies the selected encoder ca
 
 Tests use local fixtures/mocked external endpoints; no third-party streams or paid AI calls. Current automated coverage:
 
-- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter, TMDB rejection, legacy credential import, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, M3U attachment, settings validation/revision/secrets, Host/Origin/JSON/body/path checks, previous database rejection, untracked files untouched, Activity seven-day retention/order/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure, LLM retry/redaction, portrait poster and midpoint frame extraction, H.264/AAC output validation/finalization, fallback publication and restart with fixture stream.
+- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter, TMDB rejection, legacy credential import, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, M3U attachment, settings validation/revision/secrets, Host/Origin/JSON/body/path checks, previous database rejection, untracked files untouched, Activity two-day retention/order/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure, LLM retry/redaction, portrait poster and midpoint frame extraction, H.264/AAC output validation/finalization, fallback publication and restart with fixture stream.
 - `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search/details, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
 
 Retained acceptance criteria:
@@ -480,7 +480,7 @@ Retained acceptance criteria:
 | A-10 | Verify home cards, Favorites and TV Series, grid/search expanders, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
 | A-11 | Trusted-LAN clients use the service without login; test invalid IDs/path traversal, secret redaction, invalid host/origin, untrusted metadata input and bounded network/file downloads. |
 | A-12 | Start independently of the previous release. Reject its database without modifying it and do not import untracked recordings. No removed prototype/reference directory is required. |
-| A-13 | Simulate repeated refresh/record/delete cycles and clock advancement: past guide rows and obsolete channels disappear, Finished/Failed Activity expires after seven days including across restart, active jobs remain, media survives Activity pruning, deleted media leaves no tombstone, and artwork cleanup preserves shared assets. |
+| A-13 | Simulate repeated refresh/record/delete cycles and clock advancement: past guide rows and obsolete channels disappear, Finished/Failed Activity expires after two days including across restart, active jobs remain, media survives Activity pruning, deleted media leaves no tombstone, and artwork cleanup preserves shared assets. |
 
 ## 18. Current delivery state and upgrade rules
 
@@ -495,7 +495,7 @@ The following current defaults are fixed internal implementations, not user pref
 - Activity retention: 7 days; favorite protection: 90 days; playback completion threshold: 95%; playback protection grace: 15 seconds.
 - Storage hysteresis: 90% high water, 80% low water; default cap 100 GB; default reserve free space 1 GB; maintenance loop every 20 seconds; home row limit 12; search debounce 180 ms; guide pagination 20 rows (30 API default); Activity/status polling 3 seconds.
 - Source refresh default 360 minutes; guide XMLTV poll 300 seconds; manual moved-airing match window ±15 minutes; AI exclusion grace 6 hours; default max parallel 4 (limit 16); padding default 120 seconds each (max 3600); LLM batch byte budget 48,000, description 300 chars, max candidates 1000, max results 20, timeout 30 s with 3 attempts/backoff.
-- Encoder templates: CPU `libx264 -preset medium -crf 23`; VAAPI `h264_vaapi` on `/dev/dri/renderD128`; NVIDIA `h264_nvenc -preset p4 -cq 23`; all `-c:a aac -b:a 128k -ac 2`, `yuv420p`, `-movflags +faststart`. No quality tuning in UI.
+- Encoder templates: CPU `libx264 -preset medium -crf 28`; VAAPI `h264_vaapi -qp 28` on `/dev/dri/renderD128`; NVIDIA `h264_nvenc -preset p4 -cq 28`; all `-c:a aac -b:a 128k -ac 2`, `yuv420p`, `-movflags +faststart`. No quality tuning in UI.
 - Series grouping occurs only with season or episode evidence and uses channel/language/normalized-title identity. Artwork frame is midpoint 600×900 JPEG; fallback SVG posters/logos are local.
 
 Non-goals: new deduplication or scheduling-overlap/priority algorithms (separate project), daily/weekly recording quotas, permanent pinning, extra quality profiles, application authentication, full EPG poster enrichment, custom IPTV scrapers, other metadata providers, external image search, AI-generated artwork, live browser player, HLS/DASH, transcoding on playback, separate media-server infrastructure, multi-user profiles, behavioral recommendation engine, mobile native app, extensive admin interface, indefinite recording history, historical EPG, audit trails or AI decision archives.

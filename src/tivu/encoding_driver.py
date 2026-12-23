@@ -33,18 +33,18 @@ def encoder_args(variant):
     if variant == EncoderVariant.VAAPI:
         return [
             FFMPEG_COMMAND, *_COMMON, "-vaapi_device", _VAAPI_DEVICE, "-i", ENCODING_INPUT, *mapping,
-            "-c:v", "h264_vaapi", "-vf", "format=nv12,hwupload",
+            "-c:v", "h264_vaapi", "-qp", "28", "-vf", "format=nv12,hwupload",
             *_AUDIO, *_MP4, ENCODING_OUTPUT,
         ]
     if variant == EncoderVariant.NVIDIA:
         return [
             FFMPEG_COMMAND, *_COMMON, "-i", ENCODING_INPUT, *mapping,
-            "-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23", "-pix_fmt", "yuv420p",
+            "-c:v", "h264_nvenc", "-preset", "p4", "-cq", "28", "-pix_fmt", "yuv420p",
             *_AUDIO, *_MP4, ENCODING_OUTPUT,
         ]
     return [
         FFMPEG_COMMAND, *_COMMON, "-i", ENCODING_INPUT, *mapping,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "28", "-pix_fmt", "yuv420p",
         *_AUDIO, *_MP4, ENCODING_OUTPUT,
     ]
 

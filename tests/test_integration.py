@@ -325,6 +325,110 @@ class RecorderTest(unittest.TestCase):
         jobs = recorder.activity(now=1000)["jobs"]
         self.assertEqual([row["id"] for row in jobs], ["old-active", "newer-done", "older-done"])
 
+    def test_late_jobs_are_missed_when_start_passed(self):
+        recorder = Recorder(self.config, self.store)
+        start = self.now + 10
+        self.store.create_job({
+            "id": "late", "title": "Late", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": start, "end": start + 60, "broadcast_start": start,
+            "broadcast_end": start + 60, "stage": "scheduled",
+            "created": self.now, "updated": self.now,
+        })
+        with patch.object(recorder._captures, "start") as start_capture:
+            recorder._launch_due(start + 6)
+            start_capture.assert_not_called()
+        self.assertEqual(self.store.job("late")["stage"], "failed")
+        self.assertIn("missed", self.store.job("late")["error"].lower())
+
+    def test_scheduled_job_started_before_restart_is_missed(self):
+        start = self.now - 10
+        self.store.create_job({
+            "id": "restart-late", "title": "Restart", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": start, "end": start + 120, "broadcast_start": start,
+            "broadcast_end": start + 120, "stage": "scheduled",
+            "created": start, "updated": start,
+        })
+        recorder = Recorder(self.config, self.store)
+        with patch.object(recorder._captures, "start") as start_capture:
+            recorder._launch_due(self.now)
+            start_capture.assert_not_called()
+        self.assertEqual(self.store.job("restart-late")["stage"], "failed")
+        self.assertIn("missed", self.store.job("restart-late")["error"].lower())
+
+    def test_due_job_without_recorder_slot_is_missed(self):
+        recorder = Recorder(self.config, self.store)
+        self.store.save_settings_fields({"max_parallel": 1}, self.now)
+        start = self.now + 10
+        self.store.create_job({
+            "id": "blocked", "title": "Blocked", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": start, "end": start + 60, "broadcast_start": start,
+            "broadcast_end": start + 60, "stage": "scheduled",
+            "created": self.now, "updated": self.now,
+        })
+        recorder._active_captures["busy"] = {"capture": object(), "end": start + 60}
+        with patch.object(recorder._captures, "start") as start_capture:
+            recorder._launch_due(start)
+            start_capture.assert_not_called()
+        self.assertEqual(self.store.job("blocked")["stage"], "failed")
+        self.assertIn("missed", self.store.job("blocked")["error"].lower())
+
+    def test_due_job_with_slot_launches(self):
+        recorder = Recorder(self.config, self.store)
+        start = self.now + 10
+        self.store.create_job({
+            "id": "on-time", "title": "On time", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": start, "end": start + 60, "broadcast_start": start,
+            "broadcast_end": start + 60, "stage": "scheduled",
+            "created": self.now, "updated": self.now,
+        })
+
+        class FakeCapture:
+            def stop(self, reason):
+                pass
+
+        with patch.object(recorder._captures, "start", return_value=FakeCapture()) as start_capture:
+            recorder._launch_due(start)
+            start_capture.assert_called_once()
+        self.assertEqual(self.store.job("on-time")["stage"], "recording")
+
+    def test_home_collections_sorted_by_title(self):
+        recorder = Recorder(self.config, self.store)
+        for identifier, title, added in (
+            ("m-z", "Zulu", 300), ("m-a", "alpha", 100), ("m-b", "Bravo", 200),
+        ):
+            self.store.insert_media({
+                "id": identifier, "origin_job_id": identifier,
+                "relative_path": identifier + ".mp4", "title": title,
+                "genres": ["Drama"], "origin": "explore",
+                "recorded_at": added, "added_at": added,
+                "favorite_until": self.now + 1000, "resume_position": 5,
+                "series_key": "series-" + identifier, "series_title": title,
+            })
+        expected = ["alpha", "Bravo", "Zulu"]
+        home = recorder.library_home(now=self.now)
+        rows = {row["key"]: row for row in home["rows"]}
+        for key in ("favorites", "series", "continue", "recent", "discover", "genre:Drama"):
+            self.assertEqual([row["title"] for row in rows[key]["items"]], expected, key)
+        for collection in ("favorites", "continue", "recent", "discover"):
+            titles = [
+                row["title"] for row in recorder.list_media(
+                    collection=collection, now=self.now,
+                )["items"]
+            ]
+            self.assertEqual(titles, expected, collection)
+        genre_titles = [
+            row["title"] for row in recorder.list_media(genre="Drama", now=self.now)["items"]
+        ]
+        self.assertEqual(genre_titles, expected)
+        series_titles = [
+            row["title"] for row in recorder.series_list(now=self.now)["items"]
+        ]
+        self.assertEqual(series_titles, expected)
+
     def test_only_capture_and_encoding_can_stop(self):
         recorder = Recorder(self.config, self.store)
         for stage in ("recording", "encoding", "verifying", "enriching"):

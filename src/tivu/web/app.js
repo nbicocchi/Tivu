@@ -6,7 +6,7 @@
   const api = T.api;
   const state = T.state;
   const {
-    escapeHtml, normalizeText, clamp, plural, formatDuration, formatGb,
+    escapeHtml, normalizeText, clamp, plural, formatDuration, formatGb, formatFileSize,
     countryName, timeInZone, dayKeyInZone, dayLabelInZone, formatDate,
     formatDateTime, formatMetaLine, formatTechnical,
   } = T;
@@ -466,6 +466,11 @@
     }
     if (techBits.length > 0) {
       parts.push(detailBlock('Language & technical', techBits.join(' · ')));
+    }
+
+    const size = formatFileSize(media.size);
+    if (size) {
+      parts.push(detailBlock('File size', size));
     }
     return parts.join('');
   }
@@ -993,7 +998,7 @@
 
     if (collection.kind === 'series' && !collection.seriesKey) {
       const items = collection.seriesList || [];
-      els.collectionMeta.textContent = plural(items.length, 'series', 'series') + ' · sorted by most recently added';
+      els.collectionMeta.textContent = plural(items.length, 'series', 'series') + ' · sorted alphabetically';
       if (items.length === 0) {
         setCollectionEmpty('No TV series yet', 'Recorded episodes grouped by series will appear here.', 'card-grid');
         return;
@@ -1011,7 +1016,7 @@
         + ' · sorted by season and episode where known';
     } else {
       els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
-        + ' · sorted by most recently added';
+        + ' · sorted alphabetically';
     }
     if (items.length === 0) {
       setCollectionEmpty('Nothing here yet', 'No recordings in this collection right now.', 'card-grid');

@@ -164,21 +164,20 @@ class LibraryService:
             })
             group["episode_count"] += 1
             group["latest_added"] = max(group["latest_added"], item["added_at"] or 0)
-        return sorted(groups.values(), key=lambda row: (-row["latest_added"], row["title"].casefold()))
+        return sorted(
+            groups.values(),
+            key=lambda row: (normalize_word(row["title"]), row["id"]),
+        )
 
     def home(self, now):
         items = self._decorated(now)
-        by_added = sorted(items, key=lambda row: (-(row["added_at"] or 0), row["id"]))
-        favorites = sorted(
-            (row for row in items if row["favorite"]),
-            key=lambda row: (-(row["favorite_until"] or 0), row["id"]),
+        by_title = sorted(
+            items, key=lambda row: (normalize_word(row["title"]), row["id"]),
         )
+        favorites = [row for row in by_title if row["favorite"]]
         series = self._series_groups(items)
-        continue_rows = sorted(
-            (row for row in items if row["unfinished"]),
-            key=lambda row: (-(self._store.media(row["id"]) or {}).get("updated_at", 0), row["id"]),
-        )
-        discover = [row for row in by_added if row["origin"] == "explore"]
+        continue_rows = [row for row in by_title if row["unfinished"]]
+        discover = [row for row in by_title if row["origin"] == "explore"]
 
         rows = []
 
@@ -197,11 +196,11 @@ class LibraryService:
                 "items": series[:_HOME_LIMIT], "count": len(series),
             })
         add_media_row("continue", "Continue Watching", continue_rows)
-        add_media_row("recent", "Recently Added", by_added)
+        add_media_row("recent", "Recently Added", by_title)
         add_media_row("discover", "Discover", discover)
         genre_rows = {}
         for genre in GENRES:
-            matching = [row for row in by_added if genre in row["genres"]]
+            matching = [row for row in by_title if genre in row["genres"]]
             if not matching:
                 continue
             key = f"genre:{genre}"
@@ -224,7 +223,7 @@ class LibraryService:
                 "favorites": len(favorites),
                 "series": len(series),
                 "continue": len(continue_rows),
-                "recent": len(by_added),
+                "recent": len(by_title),
                 "discover": len(discover),
                 "channels": len(channels),
             },
@@ -232,7 +231,7 @@ class LibraryService:
                 "favorites": favorites[:_HOME_LIMIT],
                 "series": series[:_HOME_LIMIT],
                 "continue": continue_rows[:_HOME_LIMIT],
-                "recent": by_added[:_HOME_LIMIT],
+                "recent": by_title[:_HOME_LIMIT],
                 "discover": discover[:_HOME_LIMIT],
                 "genres": {genre: values[:_HOME_LIMIT] for genre, values in genre_rows.items()},
                 "live": [self._channel_item(c) for c in channels[:_HOME_LIMIT]],

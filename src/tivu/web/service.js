@@ -139,6 +139,8 @@
   }
 
   const BYTES_PER_GB = 1000000000;
+  const BYTES_PER_MB = 1000000;
+  const BYTES_PER_KB = 1000;
 
   function formatGb(bytes) {
     const gb = Number(bytes) / BYTES_PER_GB;
@@ -149,6 +151,20 @@
       return String(Math.round(gb));
     }
     return (Math.round(gb * 10) / 10).toString();
+  }
+
+  function formatFileSize(bytes) {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value <= 0) {
+      return '';
+    }
+    if (value >= BYTES_PER_GB) {
+      return formatGb(value) + ' GB';
+    }
+    if (value >= BYTES_PER_MB) {
+      return (Math.round(value / BYTES_PER_MB * 10) / 10) + ' MB';
+    }
+    return Math.max(1, Math.round(value / BYTES_PER_KB)) + ' KB';
   }
 
   function countryName(code) {
@@ -564,6 +580,7 @@
     plural,
     formatDuration,
     formatGb,
+    formatFileSize,
     countryName,
     timeZone,
     timeInZone,

@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .domain import (
+    ACTIVITY_RETENTION_SECONDS,
     BYTES_PER_GB,
     DEFAULT_EXPLORATION,
     DEFAULT_MAX_GB,
@@ -21,7 +22,7 @@ _LOG = logging.getLogger(__name__)
 _SCHEMA_VERSION = 6
 _DATABASE_TIMEOUT = 30
 _WRITE = "BEGIN IMMEDIATE"
-_RETENTION = 7 * 24 * 60 * 60
+_RETENTION = ACTIVITY_RETENTION_SECONDS
 _SETTINGS_COLUMNS = {
     "countries", "timezone", "auto_record", "query", "exploration",
     "storage_cap_bytes", "start_padding_seconds",
@@ -863,14 +864,12 @@ class Store:
     def media_page(self, collection, genre, text, now, limit, offset):
         clauses = ["state='ready'"]
         params = []
-        order = "added_at DESC,id"
+        order = "fold(title),title,id"
         if collection == "favorites":
             clauses.append("favorite_until>?")
             params.append(now)
-            order = "favorite_until DESC,id"
         elif collection == "continue":
             clauses.append("resume_position>0 AND playback_completed=0")
-            order = "updated_at DESC,id"
         elif collection == "discover":
             clauses.append("origin='explore'")
         if genre:
