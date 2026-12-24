@@ -216,8 +216,15 @@ class Recorder:
             try:
                 if path.is_file() and path.name not in keep:
                     path.unlink(missing_ok=True)
+                elif path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
             except OSError:
                 pass
+
+    def _remove_segments(self, job_id):
+        directory = self._staging / f"{job_id}.capture.mkv.segments"
+        if directory.parent == self._staging and directory.is_dir():
+            shutil.rmtree(directory, ignore_errors=True)
 
     def _cleanup_job_files(self, job):
         job_id = job["id"]
@@ -231,6 +238,7 @@ class Recorder:
                 self._staging_path(name).unlink(missing_ok=True)
             except (OSError, PermissionError):
                 pass
+        self._remove_segments(job_id)
 
     def _fail_job(self, job_id, reason, now):
         updated = self._store.update_job_if(

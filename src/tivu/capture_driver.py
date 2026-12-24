@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from .domain import FFMPEG_COMMAND
+from .hls_driver import HLS_FALLBACK, HlsCollector
 from .probe_driver import STREAM_PROTOCOLS, MediaProbe
 
 _LOG = logging.getLogger(__name__)
@@ -37,6 +38,15 @@ def _audio_rank(stream):
     )
 
 
+def _type_ordinal(streams, selected, codec_type):
+    """Map global stream index to the codec-relative index FFmpeg maps by."""
+    index = selected["index"]
+    return sum(
+        1 for stream in streams
+        if stream.get("codec_type") == codec_type and stream.get("index", 0) < index
+    )
+
+
 class Capture:
     """One live capture process with polled completion and cancellation."""
 
@@ -49,6 +59,10 @@ class Capture:
         self._stop_time = None
         self._result = None
         self._probe = MediaProbe(url)
+        self._hls = False
+        self._collector = None
+        self._video_ordinal = 0
+        self._audio_ordinal = None
 
     @property
     def reason(self):
@@ -63,6 +77,12 @@ class Capture:
             self._probe.stop()
             self._probe = None
             self._result = 1
+            return
+        if self._collector is not None:
+            if reason in ("stopped", "shutdown"):
+                self._collector.abort()
+            else:
+                self._collector.finish()
             return
         if self._process is None:
             return
@@ -81,6 +101,19 @@ class Capture:
             return self._result
         if self._probe is not None:
             return self._prepare()
+        if self._collector is not None:
+            code = self._collector.poll()
+            if code is None:
+                return None
+            if code == HLS_FALLBACK:
+                self._collector = None
+                if self._reason is not None:
+                    self._result = 1
+                    return self._result
+                self._start(self._video_ordinal, self._audio_ordinal)
+                return None
+            self._result = code
+            return code
         if self._stop_time and time.monotonic() - self._stop_time > _STOP_TIMEOUT:
             self._process.kill()
         code = self._process.poll()
@@ -111,26 +144,46 @@ class Capture:
             video = max(videos, key=_video_rank)
             audios = (s for s in info.get("streams", []) if s.get("codec_type") == "audio")
             audio = max(audios, key=_audio_rank, default=None)
-            self._start(video["index"], audio["index"] if audio is not None else None)
+            streams = info.get("streams", [])
+            video_ordinal = _type_ordinal(streams, video, "video")
+            audio_ordinal = (
+                _type_ordinal(streams, audio, "audio") if audio is not None else None
+            )
+            self._hls = "hls" in str(info.get("format", {}).get("format_name", ""))
+            self._video_ordinal = video_ordinal
+            self._audio_ordinal = audio_ordinal
+            if self._hls:
+                self._collector = HlsCollector(self._output, self._url, self._recording)
+                self._collector.start()
+            else:
+                self._start(video_ordinal, audio_ordinal)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             _LOG.error("Capture preparation failed: %s", error)
             self._result = 1
         finally:
-            if self._result is not None or self._process is not None:
+            if (
+                self._result is not None or self._process is not None
+                or self._collector is not None
+            ):
                 self._probe.stop()
                 self._probe = None
         return self._result
 
-    def _start(self, video_index, audio_index):
+    def _start(self, video_ordinal, audio_ordinal):
         duration = max(_MIN_DURATION, self._recording["end"] - time.time())
         command = [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-n",
             "-rw_timeout", str(_STREAM_TIMEOUT_US), "-protocol_whitelist", STREAM_PROTOCOLS,
-            "-i", self._url,
-            "-t", str(duration), "-map", f"0:{video_index}",
         ]
-        if audio_index is not None:
-            command.extend(["-map", f"0:{audio_index}"])
+        if self._hls:
+            # Reuse streams when Pluto ad breaks change PMT/PIDs mid-run.
+            command.extend(["-seg_format_options", "merge_pmt_versions=1"])
+        command.extend([
+            "-i", self._url,
+            "-t", str(duration), "-map", f"0:v:{video_ordinal}",
+        ])
+        if audio_ordinal is not None:
+            command.extend(["-map", f"0:a:{audio_ordinal}"])
         command.extend(["-c", "copy", "-f", "matroska", str(self._output)])
         log_file = self._output.with_suffix(self._output.suffix + ".log")
         with log_file.open("ab") as log:

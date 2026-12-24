@@ -703,6 +703,115 @@ class RecorderTest(unittest.TestCase):
             run.stop()
             run.cleanup()
 
+    def test_capture_follows_hls_program_changes(self):
+        from tivu.capture_driver import Capture
+
+        staging = Path(self.config["storage"]["staging_directory"])
+        staging.mkdir(parents=True, exist_ok=True)
+        stream_dir = staging.parent / "hls-program-change"
+        stream_dir.mkdir()
+        for name, size, extra in (
+            ("a.ts", "640x360", []),
+            ("b.ts", "1280x720", [
+                "-mpegts_start_pid", "512",
+                "-mpegts_pmt_start_pid", "4608",
+                "-mpegts_service_id", "2",
+            ]),
+        ):
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", f"testsrc2=s={size}:r=25",
+                "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
+                "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", *extra, "-f", "mpegts", str(stream_dir / name),
+            ], check=True, timeout=20)
+        (stream_dir / "media.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+            "#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1.0,\na.ts\n"
+            "#EXTINF:1.0,\nb.ts\n#EXT-X-ENDLIST\n"
+        )
+        (stream_dir / "master.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,"
+            "RESOLUTION=640x360\nmedia.m3u8\n"
+        )
+
+        class Handler(SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=stream_dir, **kwargs)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/master.m3u8"
+        output = staging / "hls-probe.capture.mkv"
+        capture = Capture(output, url, {"id": "hls-probe", "end": time.time() + 20})
+        deadline = time.monotonic() + 10
+        result = None
+        while result is None and time.monotonic() < deadline:
+            result = capture.poll()
+            if result is None:
+                time.sleep(0.05)
+        self.assertEqual(result, 0)
+        frames = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+            "-show_entries", "stream=nb_read_frames", "-of", "default=nw=1:nk=1",
+            str(output),
+        ], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(int(frames), 50)
+
+    def test_capture_maps_hls_streams_by_type_and_merges_pmt_versions(self):
+        from tivu.capture_driver import Capture
+
+        class FakeProbe:
+            def __init__(self, url):
+                self.stopped = False
+
+            def poll(self):
+                return {
+                    "format": {"format_name": "mpegts"},
+                    "streams": [
+                        {"index": 0, "codec_type": "audio", "codec_name": "aac"},
+                        {"index": 1, "codec_type": "audio", "codec_name": "aac"},
+                        {"index": 2, "codec_type": "video", "width": 640, "height": 360},
+                        {"index": 3, "codec_type": "audio", "codec_name": "aac"},
+                        {"index": 4, "codec_type": "video", "width": 1280, "height": 720},
+                    ],
+                }
+
+            def stop(self):
+                self.stopped = True
+
+        class FakeProcess:
+            def __init__(self, command, **kwargs):
+                self.command = command
+
+            def poll(self):
+                return None
+
+        staging = Path(self.config["storage"]["staging_directory"])
+        staging.mkdir(parents=True, exist_ok=True)
+        capture = None
+        with patch("tivu.capture_driver.MediaProbe", FakeProbe), patch(
+            "tivu.capture_driver.subprocess.Popen", FakeProcess,
+        ):
+            capture = Capture(staging / "probe.mkv", "https://example.com/live.ts",
+                              {"id": "probe", "end": time.time() + 60})
+            self.assertIsNone(capture.poll())
+            command = capture._process.command
+            capture._hls = True
+            capture._start(1, 0)
+            hls_command = capture._process.command
+        maps = [command[i + 1] for i, part in enumerate(command) if part == "-map"]
+        self.assertEqual(maps, ["0:v:1", "0:a:0"])
+        self.assertIn("-seg_format_options", hls_command)
+        self.assertIn("merge_pmt_versions=1", hls_command)
+
     def test_finalization_uses_ai_genre_or_other(self):
         recorder = Recorder(self.config, self.store)
         staging = Path(self.config["storage"]["staging_directory"])
