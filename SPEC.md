@@ -331,7 +331,7 @@ Published media must be MP4 containing H.264 video in 8-bit 4:2:0 (`yuv420p`), A
 Encoders are fixed internal FFmpeg argument templates selected by `TIVU_ENCODER` (`cpu` default, `vaapi`, `nvidia`), checked at startup by encoding a one-frame test via `check_encoder`:
 
 - CPU: `libx264`, `-preset medium -crf 28`, `-pix_fmt yuv420p`.
-- VAAPI: `h264_vaapi` on `/dev/dri/renderD128`, `-qp 28`, `format=nv12,hwupload`.
+- VAAPI: `h264_vaapi` on `/dev/dri/renderD128`, `-qp 28`, VAAPI hardware decode with `scale_vaapi=format=nv12`; retry with software decode and `format=nv12,hwupload` if a mid-stream resolution change aborts hardware decode.
 - NVIDIA: `h264_nvenc`, `-preset p4 -cq 28`, `-pix_fmt yuv420p`.
 
 All use `-c:a aac -b:a 128k -ac 2`, `-f mp4`, `-movflags +faststart`, `-protocol_whitelist file`. There is no remux shortcut: verified captures are always encoded into a temporary output and validated before publication. No hardware auto-detection, quality profile, bitrate/CRF UI, arbitrary FFmpeg arguments or shell command. Never publish HEVC, Matroska, raw capture, partially encoded files or output after stopped encoding; encoding failure is a real terminal failure. Failed staging files are cleaned on failure/startup.
@@ -495,7 +495,7 @@ The following current defaults are fixed internal implementations, not user pref
 - Activity retention: 2 days; favorite protection: 90 days; playback completion threshold: 95%; playback protection grace: 15 seconds.
 - Storage hysteresis: 90% high water, 80% low water; default cap 100 GB; default reserve free space 1 GB; maintenance loop every 20 seconds; home row limit 12; Continue Watching and Recently Added See all page 24; search debounce 180 ms; guide pagination 20 rows (30 API default); Activity/status polling 3 seconds.
 - Source refresh default 360 minutes; guide XMLTV poll 300 seconds; manual moved-airing match window ±15 minutes; AI exclusion grace 6 hours; default max parallel 4 (limit 16); padding default 120 seconds each (max 3600); LLM batch byte budget 48,000, description 300 chars, max candidates 3000, no fixed result count cap, timeout 30 s with 3 attempts/backoff.
-- Encoder templates: CPU `libx264 -preset medium -crf 28`; VAAPI `h264_vaapi -qp 28` on `/dev/dri/renderD128`; NVIDIA `h264_nvenc -preset p4 -cq 28`; all `-c:a aac -b:a 128k -ac 2`, `yuv420p`, `-movflags +faststart`. No quality tuning in UI.
+- Encoder templates: CPU `libx264 -preset medium -crf 28`; VAAPI `h264_vaapi -qp 28` on `/dev/dri/renderD128` with VAAPI hardware decode (software-decode fallback on mid-stream resolution change); NVIDIA `h264_nvenc -preset p4 -cq 28`; all `-c:a aac -b:a 128k -ac 2`, `yuv420p`, `-movflags +faststart`. No quality tuning in UI.
 - Series grouping occurs only with season or episode evidence and uses channel/language/normalized-title identity. Artwork frame is midpoint 600×900 JPEG; fallback SVG posters/logos are local.
 
 Non-goals: new deduplication or scheduling-overlap/priority algorithms (separate project), daily/weekly recording quotas, permanent pinning, extra quality profiles, application authentication, full EPG poster enrichment, custom IPTV scrapers, other metadata providers, external image search, AI-generated artwork, live browser player, HLS/DASH, transcoding on playback, separate media-server infrastructure, multi-user profiles, behavioral recommendation engine, mobile native app, extensive admin interface, indefinite recording history, historical EPG, audit trails or AI decision archives.

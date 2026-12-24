@@ -51,7 +51,11 @@ def _serve(config):
 
 def main(cli_error):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    config = load_config()
+    try:
+        config = load_config()
+    except ValueError as error:
+        cli_error(str(error))
+        return
     if not shutil.which(FFMPEG_COMMAND):
         cli_error("ffmpeg was not found in PATH")
     if not shutil.which(FFPROBE_COMMAND):

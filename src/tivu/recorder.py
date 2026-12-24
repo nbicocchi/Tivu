@@ -10,7 +10,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from .artwork import Artwork
@@ -229,7 +229,8 @@ class Recorder:
     def _cleanup_job_files(self, job):
         job_id = job["id"]
         temp = job.get("temp_path") or ""
-        names = {temp, f"{job_id}.capture.mkv", f"{job_id}.capture.mkv.log", f"{job_id}.mp4",
+        names = {temp, f"{job_id}.capture.mkv", f"{job_id}.capture.mkv.log",
+                 f"{job_id}.capture.mkv.mux", f"{job_id}.mp4",
                  f"{job_id}.mp4.encoding", f"{job_id}.mp4.encoding.log"}
         for name in names:
             if not name:
@@ -479,7 +480,10 @@ class Recorder:
             self._store.save_settings_fields({"guide_refresh_pending": True}, now)
             self._refresh_event.set()
         auto_off = old.get("auto_record") and not updated.get("auto_record")
-        if auto_off:
+        query_cleared = bool(str(old.get("query") or "").strip()) and not str(
+            updated.get("query") or ""
+        ).strip()
+        if auto_off or query_cleared:
             self._curation_error = ""
             self._cancel_future_auto(now, exclude=Toggle.OFF)
         curation_changed = (
@@ -598,9 +602,14 @@ class Recorder:
                     continue
                 seen.add(identifier)
                 selected.append((programme, origin, normalize_genre(row.get("genre"))))
+            if self._stop_event.is_set() or self._settings()["revision"] != settings["revision"]:
+                return {"skipped": True, "reason": "Settings changed or service stopped"}
             self._remove_future_auto(now)
             scheduled = 0
             for programme, origin, genre in selected:
+                if self._stop_event.is_set() or self._settings()["revision"] != settings["revision"]:
+                    self._remove_future_auto(now)
+                    return {"skipped": True, "reason": "Settings changed or service stopped"}
                 if self._active_job_for_programme(programme) is not None:
                     continue
                 if self._create_job(
@@ -670,7 +679,7 @@ class Recorder:
                 query, candidates, zone=self._zone(settings), now=now,
                 max_candidates=int(self._config["llm"]["max_programmes"]),
             )
-        except LlmError as error:
+        except (LlmError, RuntimeError) as error:
             raise AiUnavailable(str(error)) from None
         items = []
         for row in rows:
@@ -734,7 +743,7 @@ class Recorder:
             "channel_id": programme["channel_id"],
             "channel_name": programme.get("channel_name") or channel.get("name", ""),
             "country": programme.get("country") or channel.get("country", ""),
-            "channel_logo_url": f"/api/artwork/{programme['channel_id']}",
+            "channel_logo_url": f"/api/artwork/{quote(programme['channel_id'], safe='')}",
             "start": programme["start"],
             "end": programme["end"],
             "title": programme["title"],
@@ -1034,7 +1043,7 @@ class Recorder:
                 "id": channel["id"], "name": channel["name"],
                 "country": channel.get("country") or "",
                 "country_name": COUNTRIES.get(channel.get("country") or "", channel.get("country") or ""),
-                "logo_url": f"/api/artwork/{channel['id']}",
+                "logo_url": f"/api/artwork/{quote(channel['id'], safe='')}",
                 "has_guide": guide,
                 "stream_count": len(streams),
                 "stream_available": bool(streams),
@@ -1085,7 +1094,7 @@ class Recorder:
                 "channel_id": job["channel_id"],
                 "channel_name": job["channel_name"],
                 "country": job.get("country") or "",
-                "channel_logo_url": f"/api/artwork/{job['channel_id']}",
+                "channel_logo_url": f"/api/artwork/{quote(job['channel_id'], safe='')}",
                 "stage": stage,
                 "status": label,
                 "label": label,
@@ -1329,9 +1338,10 @@ class Recorder:
                 self._cleanup_job_files(job or {"id": job_id})
                 del self._active_captures[job_id]
                 continue
-            if now >= active["end"] and capture.reason is None:
-                capture.stop("completed")
             code = capture.poll()
+            if code is None and now >= active["end"] and capture.reason is None:
+                capture.stop("completed")
+                code = capture.poll()
             if code is None:
                 self._update_recording_progress(job, active, now)
                 continue
@@ -1339,7 +1349,7 @@ class Recorder:
             if capture.reason in ("stopped", "shutdown"):
                 self._cleanup_job_files(job)
                 continue
-            finished_ok = code == 0 or capture.reason == "completed"
+            finished_ok = code == 0
             if not finished_ok:
                 attempts = int(job.get("attempts") or 0) + 1
                 attempts_limit = int(self._config["recording"].get("reconnect_attempts", 3))
@@ -1365,6 +1375,8 @@ class Recorder:
                 )
                 if verifying is not None:
                     _LOG.info("Verifying: id=%s", job_id)
+                else:
+                    self._cleanup_job_files(job)
             except (OSError, ValueError) as error:
                 self._fail_job(job_id, str(error), now)
                 self._cleanup_job_files(job)
@@ -1418,9 +1430,9 @@ class Recorder:
             self._fail_job(job_id, str(error), now)
             return
         updated = self._store.update_job_if(
-            job_id, (_SCHEDULED, _SCHEDULED),
+            job_id, (_SCHEDULED, _RECORDING),
             stage=_RECORDING, progress=0.0, temp_path=filename,
-            encoder="", error="", started=now, updated=now,
+            encoder="", error="", started=job.get("started") or now, updated=now,
         )
         if updated is None:
             capture.stop("stopped")
@@ -1564,11 +1576,14 @@ class Recorder:
                     self._staging_path(f"{job_id}.capture.mkv{suffix}").unlink(missing_ok=True)
                 except (OSError, PermissionError):
                     pass
-            self._store.update_job_if(
+            finalizing = self._store.update_job_if(
                 job_id, (_ENCODING,), stage=_ENRICHING,
                 temp_path=f"{job_id}{_MEDIA_FILENAME_SUFFIX}", progress=None, updated=time.time(),
             )
-            _LOG.info("Finalizing: id=%s", job_id)
+            if finalizing is None:
+                self._cleanup_job_files({"id": job_id})
+            else:
+                _LOG.info("Finalizing: id=%s", job_id)
         finally:
             self._active_encoding = None
 
@@ -1711,6 +1726,7 @@ class Recorder:
     def _refresh_loop(self):
         interval = float(self._config["sources"]["refresh_minutes"]) * 60
         next_channels = next_guide = 0.0
+        channels_synced = False
         while not self._stop_event.is_set():
             now = time.time()
             if now >= next_channels or self._refresh_event.is_set():
@@ -1718,15 +1734,23 @@ class Recorder:
                 try:
                     settings = self._settings()
                     if settings.get("countries") or self._store.channels() or settings.get("guide_refresh_pending"):
-                        self._sources.refresh_channels(now)
+                        channels_synced = self._sources.refresh_channels(now)
+                    else:
+                        channels_synced = True
                 except Exception:
+                    channels_synced = False
                     _LOG.exception("Scheduled channel refresh failed")
                 next_channels = time.time() + interval
                 next_guide = 0.0
             if now >= next_guide:
                 try:
                     if self._store.channels() and self._sources.refresh_epg(now):
-                        self._store.save_settings_fields({"guide_refresh_pending": False}, now)
+                        if (
+                            channels_synced
+                            and not self._refresh_event.is_set()
+                            and self._settings().get("guide_refresh_pending")
+                        ):
+                            self._store.save_settings_fields({"guide_refresh_pending": False}, now)
                         self._move_manual_jobs(now)
                         self._sync_series_rules(now)
                         self._curation_event.set()
@@ -1778,6 +1802,6 @@ class Recorder:
 def _year_number(value):
     try:
         number = int(str(value).strip()[:4])
-        return number if 1800 < number < 2200 else None
+        return number if 1800 <= number < 2200 else None
     except (TypeError, ValueError):
         return None

@@ -1,7 +1,6 @@
 """SQLite current-state repository; callers use domain operations, not SQL."""
 
 import json
-import logging
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -18,7 +17,6 @@ from .domain import (
 )
 from .genres import normalize_word
 
-_LOG = logging.getLogger(__name__)
 _SCHEMA_VERSION = 7
 _DATABASE_TIMEOUT = 30
 _WRITE = "BEGIN IMMEDIATE"
@@ -91,6 +89,11 @@ def _decode_media(row):
         row["genres"] = value if isinstance(value, list) else []
     except ValueError:
         row["genres"] = []
+    try:
+        value = json.loads(row.get("epg_snapshot") or "{}")
+        row["epg_snapshot"] = value if isinstance(value, dict) else {}
+    except ValueError:
+        row["epg_snapshot"] = {}
     return row
 
 
@@ -183,7 +186,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS settings (
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 countries TEXT NOT NULL DEFAULT '[]',
-                timezone TEXT NOT NULL DEFAULT 'UTC',
+                timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
                 auto_record INTEGER NOT NULL DEFAULT 1,
                 query TEXT NOT NULL DEFAULT '',
                 exploration INTEGER NOT NULL DEFAULT 30,
@@ -596,10 +599,10 @@ class Store:
             params.append(channel)
         if search:
             clauses.append(
-                "(LOWER(p.title) LIKE ? ESCAPE '\\' OR LOWER(p.description) LIKE ? ESCAPE '\\' "
-                "OR LOWER(p.subtitle) LIKE ? ESCAPE '\\')"
+                "(fold(p.title) LIKE ? ESCAPE '\\' OR fold(p.description) LIKE ? ESCAPE '\\' "
+                "OR fold(p.subtitle) LIKE ? ESCAPE '\\')"
             )
-            like = "%" + _escape_like(search) + "%"
+            like = "%" + _escape_like(normalize_word(search)) + "%"
             params.extend([like, like, like])
         if category:
             clauses.append(
@@ -634,7 +637,9 @@ class Store:
     def categories_in_use(self, now):
         with self._read() as db:
             rows = db.execute(
-                "SELECT DISTINCT value AS category FROM programmes p, json_each(p.categories) "
+                "SELECT DISTINCT value AS category FROM programmes p "
+                "JOIN channels c ON c.id=p.channel_id AND c.state='enabled', "
+                "json_each(p.categories) "
                 "WHERE p.end>? AND value != '' ORDER BY category",
                 (now,),
             ).fetchall()
@@ -902,6 +907,8 @@ class Store:
         clean = {key: value for key, value in fields.items() if key in _MEDIA_COLUMNS}
         if "genres" in clean:
             clean["genres"] = _json(clean["genres"])
+        if "epg_snapshot" in clean:
+            clean["epg_snapshot"] = _json(clean["epg_snapshot"])
         if "playback_completed" in clean:
             clean["playback_completed"] = int(bool(clean["playback_completed"]))
         if not clean:

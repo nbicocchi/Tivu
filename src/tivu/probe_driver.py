@@ -60,7 +60,9 @@ def _audios(info):
 
 def check_capture(info):
     videos = _videos(info)
-    if not videos or any(not stream.get("width") or not stream.get("height") for stream in videos):
+    if not videos or not any(
+        stream.get("width") and stream.get("height") for stream in videos
+    ):
         raise ValueError("Recording contains no readable video")
     if media_duration(info) <= 0:
         raise ValueError("Recording has no playable duration")

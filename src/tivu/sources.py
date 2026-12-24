@@ -259,12 +259,15 @@ def _element_text(element):
 
 def _episode_fields(element):
     season = episode = None
-    raw = ""
+    raw = fallback = ""
     for node in element.findall("episode-num"):
         text = clean_text(node.text)
-        raw = raw or text
-        if node.get("system") != "xmltv_ns" or not text:
+        if not text:
             continue
+        if node.get("system") != "xmltv_ns":
+            raw = raw or text
+            continue
+        fallback = fallback or text
         parts = text.split("/")[0].split(".")
         try:
             if len(parts) > 0 and parts[0].strip():
@@ -273,7 +276,7 @@ def _episode_fields(element):
                 episode = int(parts[1]) + 1
         except ValueError:
             continue
-    return season, episode, raw[:80]
+    return season, episode, (raw or fallback)[:80]
 
 
 def _decompress(data):

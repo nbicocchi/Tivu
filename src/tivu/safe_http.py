@@ -6,6 +6,7 @@ import json
 import socket
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
@@ -155,7 +156,7 @@ def fetch_url(
         raise
     except urllib.error.HTTPError as error:
         raise FetchError(f"Upstream request failed (HTTP {error.code})") from None
-    except (OSError, urllib.error.URLError, ValueError):
+    except (OSError, urllib.error.URLError, ValueError, HTTPException):
         raise FetchError("Upstream request failed or timed out") from None
 
 

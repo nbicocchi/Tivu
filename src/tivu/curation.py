@@ -109,17 +109,19 @@ def _row_json(row):
 def _batches(rows):
     """Keep guide payloads within a small input budget using column headers."""
     header = _row_json(_ROW_FIELDS)
-    lines, allowed = [header], {}
-    size = len(header)
-    for index, row in enumerate(rows, start=1):
+    lines, allowed, size = [header], {}, len(header)
+    for row in rows:
+        index = len(allowed) + 1
         line = _row_json([index, *(row[field] for field in _ROW_FIELDS[1:])])
         length = len(line.encode("utf-8")) + 1
         if length + len(header) > _BATCH_BYTES:
             continue
-        if size + length > _BATCH_BYTES:
+        if allowed and size + length > _BATCH_BYTES:
             yield "\n".join(lines), allowed
-            lines, allowed = [header], {}
-            size = len(header)
+            lines, allowed, size = [header], {}, len(header)
+            index = 1
+            line = _row_json([index, *(row[field] for field in _ROW_FIELDS[1:])])
+            length = len(line.encode("utf-8")) + 1
         lines.append(line)
         allowed[index] = row["id"]
         size += length

@@ -64,7 +64,7 @@ def _parse_host(value):
         return None
     if any(char.isspace() or ord(char) < 33 for char in value):
         return None
-    if "/" in value or "@" in value or "\\" in value:
+    if any(char in value for char in "/@\\?#\"'"):
         return None
     try:
         parts = urlsplit(f"//{value}")
@@ -73,7 +73,6 @@ def _parse_host(value):
         return None
     if not parts.hostname:
         return None
-    port = port or 80
     return parts.hostname.lower(), port
 
 
@@ -113,10 +112,9 @@ def _check_headers(scope, configured_hosts):
             except ValueError:
                 return _json_response(HTTPStatus.FORBIDDEN, "invalid_origin", "Origin is not allowed")
             scheme = scope.get("scheme", "http")
-            request_port = host[1] if b":" in host_raw.encode() else (443 if scheme == "https" else 80)
-            # Host parsing above defaults to 80; use the actual request scheme port.
-            if ":" not in host_raw:
-                request_port = 443 if scheme == "https" else 80
+            request_port = host[1] if host[1] is not None else (
+                443 if scheme == "https" else 80
+            )
             if (
                 parts.scheme != scheme
                 or (parts.hostname or "").lower() != host[0]
@@ -133,7 +131,7 @@ def _check_headers(scope, configured_hosts):
                     HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_content_type",
                     "Content-Type must be application/json",
                 )
-        elif length not in ("", "0"):
+        elif length not in ("", "0") or b"transfer-encoding" in headers:
             return _json_response(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_content_type",
                 "Content-Type must be application/json",
@@ -277,8 +275,8 @@ def create_app(recorder, hosts=()):
         title="Tivu", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None,
     )
     configured_hosts = _configured_hosts(hosts)
-    app.add_middleware(_HeadersMiddleware)
     app.add_middleware(SecurityMiddleware, configured_hosts=configured_hosts)
+    app.add_middleware(_HeadersMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def _invalid_request(_request, _error):
@@ -326,9 +324,10 @@ def create_app(recorder, hosts=()):
 
     @app.exception_handler(RuntimeError)
     async def _runtime(_request, error):
-        message = str(error) or "Service unavailable"
-        status = HTTPStatus.SERVICE_UNAVAILABLE if "not configured" in message else HTTPStatus.BAD_REQUEST
-        return _failure(status, "unavailable" if status == 503 else "invalid_request", message)
+        _LOG.exception("Request runtime error: %s", error)
+        return _failure(
+            HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error",
+        )
 
     @app.exception_handler(Exception)
     async def _unexpected(_request, error):

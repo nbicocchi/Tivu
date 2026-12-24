@@ -56,8 +56,16 @@ class Artwork:
     def resolve(self, relative):
         if not relative or not isinstance(relative, str):
             return None
-        path = (self._root / relative).resolve()
-        if self._root not in path.parents or not path.is_file() or path.is_symlink():
+        candidate = self._root / relative
+        if Path(relative).is_absolute():
+            return None
+        current = self._root
+        for part in Path(relative).parts:
+            current = current / part
+            if current.is_symlink():
+                return None
+        path = candidate.resolve()
+        if self._root not in path.parents or not path.is_file():
             return None
         return path
 

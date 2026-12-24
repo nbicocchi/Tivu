@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -23,6 +24,11 @@ _COUNTRIES_PATH = "/countries/{code}.m3u"
 _PLAYLIST_CODES = {"GB": "uk"}
 _MAX_GUIDE_BYTES = 48 * 1024 * 1024
 _TIMEOUT = 30
+_RESOLUTION_NAME = re.compile(r"\(\d+p\)")
+
+
+def _resolution_name(value):
+    return 1 if _RESOLUTION_NAME.search(str(value or "")) else 0
 
 
 class SourceError(RuntimeError):
@@ -51,7 +57,10 @@ class SourceService:
         except FetchError as error:
             raise SourceError(f"Playlist for {country} failed: {error}") from None
         charset = response.headers.get_content_charset() or "utf-8"
-        return data.decode(charset, errors="replace")
+        try:
+            return data.decode(charset, errors="replace")
+        except LookupError:
+            return data.decode("utf-8", errors="replace")
 
     def _fetch_guides_catalog(self):
         url = self._config["epg_guides_url"]
@@ -83,7 +92,15 @@ class SourceService:
                 raise SourceError(f"No channels found for {code}")
             for channel in rows:
                 existing = channels.setdefault(channel["id"], channel)
-                existing["streams"] = sorted(set(existing["streams"] + channel["streams"]))
+                if existing is not channel:
+                    if _resolution_name(channel["name"]) > _resolution_name(existing["name"]):
+                        existing["name"] = channel["name"]
+                    if not existing.get("logo_source") and channel.get("logo_source"):
+                        existing["logo_source"] = channel["logo_source"]
+                    merged = set(existing["streams"]) | set(channel["streams"])
+                    existing["streams"] = sorted(
+                        merged, key=lambda url: (not url.startswith("https://"), url),
+                    )
         rows = sorted(channels.values(), key=lambda row: (row["name"].casefold(), row["id"]))
         if not rows:
             raise SourceError("No channels found for selected countries")
@@ -147,8 +164,8 @@ class SourceService:
             channels, selected = self._build_channels()
             if self._stopped():
                 return False
-            self._write_grabber(selected)
             self._store.save_channels(channels, now)
+            self._write_grabber(selected)
             self._store.mark_source(Source.CHANNELS.value, now, None)
             _LOG.info("Channels refreshed: %d", len(channels))
             return True

@@ -107,10 +107,21 @@ class Capture:
                 return None
             if code == HLS_FALLBACK:
                 self._collector = None
-                if self._reason is not None:
+                try:
+                    self._start(self._video_ordinal, self._audio_ordinal)
+                except OSError as error:
+                    _LOG.error("Capture fallback failed: %s", error)
                     self._result = 1
                     return self._result
-                self._start(self._video_ordinal, self._audio_ordinal)
+                if self._reason == "completed":
+                    try:
+                        self._process.stdin.write(b"q\n")
+                        self._process.stdin.flush()
+                    except (OSError, ValueError):
+                        pass
+                elif self._reason in ("stopped", "shutdown"):
+                    self._process.kill()
+                    self._process.wait()
                 return None
             self._result = code
             return code

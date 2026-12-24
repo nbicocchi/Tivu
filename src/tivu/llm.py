@@ -37,6 +37,7 @@ def _validate_url(url):
 
     try:
         parts = urlsplit(url)
+        _ = parts.port
     except ValueError:
         raise LlmError("Invalid AI endpoint") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:

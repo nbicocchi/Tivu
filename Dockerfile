@@ -2,7 +2,7 @@ FROM python:3.13-slim-trixie
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ffmpeg intel-media-va-driver mesa-va-drivers tzdata \
+        ffmpeg intel-media-va-driver mesa-va-drivers openssl tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

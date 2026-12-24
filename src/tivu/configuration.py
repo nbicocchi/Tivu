@@ -29,7 +29,10 @@ def _check_url(value, key):
         _ = parts.port
     except ValueError:
         raise ValueError(f"Invalid {key}") from None
-    if parts.scheme not in HTTP_SCHEMES or not parts.hostname or parts.port == 0:
+    if (
+        parts.scheme not in HTTP_SCHEMES or not parts.hostname
+        or parts.port == 0 or parts.username or parts.password
+    ):
         raise ValueError(f"Invalid {key}")
     return parts
 
@@ -67,7 +70,8 @@ def _server():
         not raw
         or "%" in raw
         or address.is_multicast
-        or (address.version == 6 and (address.ipv4_mapped or address.is_link_local))
+        or address.is_link_local
+        or (address.version == 6 and address.ipv4_mapped)
         or (address.version == 4 and address.is_reserved)
     ):
         raise ValueError("TIVU_HOST must be an IP address or localhost")

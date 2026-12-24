@@ -13,7 +13,8 @@ _INDEX = {name.casefold(): name for name in GENRES}
 
 
 def normalize_word(value):
-    text = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
     return " ".join(re.sub(r"[^\w]+", " ", text).split())
 
 

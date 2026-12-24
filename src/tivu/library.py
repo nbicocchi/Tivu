@@ -20,7 +20,6 @@ from .domain import (
 from .genres import GENRES, normalize_word
 
 _LOG = logging.getLogger(__name__)
-_PLAYLIST_CONTENT_TYPE = "audio/x-mpegurl"
 _MEDIA_COMPLETED_RATIO = 0.95
 _HOME_LIMIT = 12
 _MAX_PAGE_SIZE = 100
@@ -217,6 +216,7 @@ class LibraryService:
                 "genre": genre, "items": matching[:_HOME_LIMIT], "count": len(matching),
             })
         channels = [c for c in self._store.channels() if c.get("state") == "enabled"]
+        live_items = []
         if channels:
             live_items = [self._channel_item(channel) for channel in channels]
             rows.append({
@@ -241,7 +241,7 @@ class LibraryService:
                 "recent": recent_rows[:_HOME_LIMIT],
                 "discover": discover[:_HOME_LIMIT],
                 "genres": {genre: values[:_HOME_LIMIT] for genre, values in genre_rows.items()},
-                "live": [self._channel_item(c) for c in channels[:_HOME_LIMIT]],
+                "live": live_items[:_HOME_LIMIT],
             },
         }
 
@@ -328,6 +328,7 @@ class LibraryService:
                 self._playback.pop(media_id, None)
             else:
                 self._playback[media_id] = current
+            self._played_until[media_id] = time.monotonic() + _PLAYBACK_GRACE_SECONDS
 
     def playing_ids(self):
         with self._playback_lock:

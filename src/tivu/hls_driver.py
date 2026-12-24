@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin
 
-from .domain import FFMPEG_COMMAND, Toggle
+from .domain import FFMPEG_COMMAND
 from .probe_driver import probe_once
 from .safe_http import FetchError, fetch_url
 
@@ -68,7 +68,6 @@ def _fetch_text(url):
         try:
             response, data = fetch_url(
                 url, max_bytes=_MAX_PLAYLIST_BYTES, timeout=_TIMEOUT,
-                private_access=Toggle.ON,
             )
             return data.decode("utf-8", errors="replace"), response.geturl()
         except FetchError as error:
@@ -82,7 +81,6 @@ def _fetch_bytes(url, limit):
         try:
             _response, data = fetch_url(
                 url, max_bytes=limit, timeout=_TIMEOUT,
-                private_access=Toggle.ON,
             )
             return data
         except FetchError as error:
@@ -94,8 +92,8 @@ def _fetch_bytes(url, limit):
 def _select_audio(entries, group, base):
     choices = [
         (attrs, uri) for attrs, uri in entries
-        if attrs.get("TYPE") == "AUDIO" and attrs.get("GROUP-ID") == group
-        and attrs.get("URI")
+        if attrs.get("TYPE") == "AUDIO" and group
+        and attrs.get("GROUP-ID") == group and attrs.get("URI")
     ]
     if not choices:
         return None
@@ -211,6 +209,14 @@ def _decrypt(data, key, sequence):
     return result.stdout
 
 
+def _valid_ts(data):
+    return (
+        len(data) >= 188
+        and len(data) % 188 == 0
+        and all(data[offset] == 0x47 for offset in range(0, len(data), 188))
+    )
+
+
 class _Track:
     def __init__(self, name, url, directory):
         self.name = name
@@ -231,14 +237,23 @@ class _Track:
         return self._keys[uri]
 
     def _download(self, segment):
-        data = _fetch_bytes(segment["url"], _MAX_SEGMENT_BYTES)
-        key = segment.get("key")
-        if key:
-            material = dict(key, material=self._key_material(key["uri"]))
-            data = _decrypt(data, material, segment["seq"])
-        path = self.directory / (
-            f"{self.name}-{segment['seq']}{_segment_extension(segment['url'])}"
-        )
+        extension = _segment_extension(segment["url"])
+        for attempt in range(_ATTEMPTS):
+            data = _fetch_bytes(segment["url"], _MAX_SEGMENT_BYTES)
+            key = segment.get("key")
+            if key:
+                material = dict(key, material=self._key_material(key["uri"]))
+                data = _decrypt(data, material, segment["seq"])
+            if not data:
+                raise HlsFailed("Empty HLS segment")
+            if extension != ".ts" and not data.startswith(b"\x47"):
+                break
+            if _valid_ts(data):
+                break
+            if attempt + 1 >= _ATTEMPTS:
+                raise HlsFailed("Corrupt HLS segment")
+            time.sleep(_RETRY_DELAY * (attempt + 1))
+        path = self.directory / f"{self.name}-{segment['seq']}{extension}"
         path.write_bytes(data)
         self.downloaded[segment["seq"]] = path
 
@@ -310,6 +325,7 @@ class HlsCollector:
             self._result = 1
         finally:
             shutil.rmtree(self._directory, ignore_errors=True)
+            self._output.with_name(self._output.name + ".mux").unlink(missing_ok=True)
 
     def _collect(self):
         text, base = _fetch_text(self._url)
@@ -359,13 +375,15 @@ class HlsCollector:
         )
         command = [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
-            "-protocol_whitelist", "file", "-f", "concat", "-safe", "0",
+            "-protocol_whitelist", "file", "-fflags", "+discardcorrupt+genpts",
+            "-f", "concat", "-safe", "0",
             "-i", str(self._write_list("video.txt", ordered_video)),
         ]
         if not has_audio:
             if audio is None or not audio.downloaded:
                 raise HlsFailed("HLS stream has no audio track")
             command.extend([
+                "-fflags", "+discardcorrupt+genpts",
                 "-f", "concat", "-safe", "0",
                 "-i", str(self._write_list("audio.txt", sorted(audio.downloaded.items()))),
                 "-map", "0:v:0", "-map", "1:a:0",

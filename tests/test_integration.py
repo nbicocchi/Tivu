@@ -399,6 +399,73 @@ class RecorderTest(unittest.TestCase):
             start_capture.assert_called_once()
         self.assertEqual(self.store.job("on-time")["stage"], "recording")
 
+    def test_capture_retry_keeps_job_active(self):
+        recorder = Recorder(self.config, self.store)
+        job_id = "retry-job"
+        self.store.create_job({
+            "id": job_id, "title": "Retry", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": self.now - 10, "end": self.now + 60, "broadcast_start": self.now - 10,
+            "broadcast_end": self.now + 50, "stage": "recording",
+            "started": self.now - 10, "created": self.now - 10, "updated": self.now - 10,
+        })
+
+        class FailCapture:
+            reason = None
+
+            def poll(self):
+                return 1
+
+            def stop(self, reason):
+                pass
+
+        class OkCapture:
+            reason = None
+
+            def stop(self, reason):
+                pass
+
+        recorder._active_captures[job_id] = {
+            "capture": FailCapture(), "end": self.now + 60,
+        }
+        with patch.object(recorder._captures, "start", return_value=OkCapture()) as start:
+            recorder._poll_captures(self.now)
+            start.assert_called_once()
+        self.assertIn(job_id, recorder._active_captures)
+        self.assertIsInstance(recorder._active_captures[job_id]["capture"], OkCapture)
+        self.assertEqual(self.store.job(job_id)["attempts"], 1)
+
+    def test_failed_capture_at_window_end_reports_capture_error(self):
+        recorder = Recorder(self.config, self.store)
+        job_id = "end-fail"
+        self.store.create_job({
+            "id": job_id, "title": "Retry", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": self.now - 70, "end": self.now - 1, "broadcast_start": self.now - 70,
+            "broadcast_end": self.now - 11, "stage": "recording",
+            "started": self.now - 70, "created": self.now - 70, "updated": self.now - 70,
+        })
+
+        class FailCapture:
+            reason = None
+
+            def poll(self):
+                return 1
+
+            def stop(self, reason):
+                self.reason = reason
+
+            def complete(self):
+                raise FileNotFoundError("missing capture")
+
+        recorder._active_captures[job_id] = {
+            "capture": FailCapture(), "end": self.now - 1,
+        }
+        recorder._poll_captures(self.now)
+        job = self.store.job(job_id)
+        self.assertEqual(job["stage"], "failed")
+        self.assertEqual(job["error"], "Capture failed (code 1)")
+
     def test_home_collections_sorted_by_title(self):
         recorder = Recorder(self.config, self.store)
         for identifier, title, added in (
@@ -665,6 +732,12 @@ class RecorderTest(unittest.TestCase):
             self.assertIn("-reinit_filter", args)
             self.assertEqual(args[args.index("-reinit_filter") + 1], "0")
 
+    def test_vaapi_encoder_decodes_in_hardware(self):
+        args = encoder_args(EncoderVariant.VAAPI)
+        self.assertEqual(args[args.index("-hwaccel") + 1], "vaapi")
+        self.assertEqual(args[args.index("-hwaccel_output_format") + 1], "vaapi")
+        self.assertIn("scale_vaapi=format=nv12", args)
+
     def test_vaapi_encoding_survives_resolution_change(self):
         try:
             check_encoder(EncoderVariant.VAAPI)
@@ -750,13 +823,21 @@ class RecorderTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         url = f"http://127.0.0.1:{server.server_port}/master.m3u8"
         output = staging / "hls-probe.capture.mkv"
-        capture = Capture(output, url, {"id": "hls-probe", "end": time.time() + 20})
-        deadline = time.monotonic() + 10
-        result = None
-        while result is None and time.monotonic() < deadline:
-            result = capture.poll()
-            if result is None:
-                time.sleep(0.05)
+        from tivu.safe_http import fetch_url as real_fetch_url
+
+        with patch(
+            "tivu.hls_driver.fetch_url",
+            side_effect=lambda target, **kwargs: real_fetch_url(
+                target, private_access=Toggle.ON, **kwargs,
+            ),
+        ):
+            capture = Capture(output, url, {"id": "hls-probe", "end": time.time() + 20})
+            deadline = time.monotonic() + 10
+            result = None
+            while result is None and time.monotonic() < deadline:
+                result = capture.poll()
+                if result is None:
+                    time.sleep(0.05)
         self.assertEqual(result, 0)
         frames = subprocess.run([
             "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
@@ -847,6 +928,56 @@ class RecorderTest(unittest.TestCase):
             self.assertIsNotNone(media)
             self.assertEqual(media["genres"], [expected])
         source.unlink(missing_ok=True)
+
+    def test_artwork_rejects_internal_symlink(self):
+        artwork = Artwork(self.config["storage"]["artwork_directory"])
+        posters = Path(self.config["storage"]["artwork_directory"]) / "posters"
+        posters.mkdir(parents=True, exist_ok=True)
+        target = posters / "real.svg"
+        target.write_text("<svg/>", encoding="utf-8")
+        link = posters / "link.svg"
+        os.symlink(target.name, link)
+        self.assertIsNone(artwork.resolve("posters/link.svg"))
+
+    def test_curation_batch_ids_are_local_per_batch(self):
+        import json
+
+        from tivu.curation import _ROW_FIELDS, _batches
+
+        rows = [
+            {"id": f"p-{index}", "title": f"Show {index}", **{
+                field: "" for field in _ROW_FIELDS[1:] if field != "title"
+            }}
+            for index in range(4)
+        ]
+        with patch("tivu.curation._BATCH_BYTES", 220):
+            batches = list(_batches(rows))
+        self.assertGreaterEqual(len(batches), 2)
+        for guide, allowed in batches:
+            lines = guide.splitlines()
+            self.assertEqual(json.loads(lines[0]), list(_ROW_FIELDS))
+            ids = [json.loads(line)[0] for line in lines[1:]]
+            self.assertEqual(ids, list(range(1, len(ids) + 1)))
+            self.assertEqual(sorted(allowed), list(range(1, len(ids) + 1)))
+
+    def test_guide_search_folds_accents_and_skips_disabled_categories(self):
+        recorder = Recorder(self.config, self.store)
+        self.store.save_channels([
+            {"id": "test.us", "name": "Fixture", "country": "US",
+             "streams": ["https://example.com/fixture.ts"], "state": "enabled"},
+            {"id": "off.us", "name": "Off", "country": "US",
+             "streams": ["https://example.com/off.ts"], "state": "disabled"},
+        ], self.now)
+        start = self.now + 60
+        self.store.replace_programmes([
+            {"id": "accent", "title": "Émission spéciale", "channel_id": "test.us",
+             "start": start, "end": start + 60, "categories": ["Documentari"]},
+            {"id": "off", "title": "Hidden", "channel_id": "off.us",
+             "start": start, "end": start + 60, "categories": ["DisabledCat"]},
+        ], self.now)
+        guide = recorder.guide(q="emission", now=self.now)
+        self.assertEqual([item["id"] for item in guide["items"]], ["accent"])
+        self.assertEqual(guide["categories"], ["Documentari"])
 
     def test_fallback_publication_and_restart(self):
         recorder = Recorder(self.config, self.store)

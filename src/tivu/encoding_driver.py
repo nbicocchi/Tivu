@@ -3,6 +3,7 @@
 import logging
 import subprocess
 import tempfile
+from enum import Enum
 from os import read, set_blocking
 from pathlib import Path
 
@@ -28,16 +29,37 @@ _COMMON = [
 _AUDIO = ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
 _MP4 = ["-movflags", "+faststart", "-f", "mp4"]
 _VAAPI_DEVICE = "/dev/dri/renderD128"
+_VAAPI_ENCODE = ["-c:v", "h264_vaapi", "-qp", "28"]
+# Decode on VAAPI too; fall back to software decode when resolution switches mid-stream.
+_VAAPI_HARDWARE_DECODE = [
+    "-init_hw_device", f"vaapi=va:{_VAAPI_DEVICE}",
+    "-filter_hw_device", "va",
+    "-hwaccel", "vaapi",
+    "-hwaccel_device", "va",
+    "-hwaccel_output_format", "vaapi",
+]
 _CHECK_TIMEOUT = 15
 
 
-def encoder_args(variant):
+class _DecodeMode(str, Enum):
+    HARDWARE = "hardware"
+    SOFTWARE = "software"
+
+
+def encoder_args(variant, decode=_DecodeMode.HARDWARE):
     """Return the fixed variant-specific argument template."""
     mapping = ["-map", "0:v:0", "-map", "0:a:0?"]
     if variant == EncoderVariant.VAAPI:
+        if decode == _DecodeMode.HARDWARE:
+            return [
+                FFMPEG_COMMAND, *_COMMON, *_VAAPI_HARDWARE_DECODE,
+                "-i", ENCODING_INPUT, *mapping,
+                *_VAAPI_ENCODE, "-vf", "scale_vaapi=format=nv12",
+                *_AUDIO, *_MP4, ENCODING_OUTPUT,
+            ]
         return [
             FFMPEG_COMMAND, *_COMMON, "-vaapi_device", _VAAPI_DEVICE, "-i", ENCODING_INPUT, *mapping,
-            "-c:v", "h264_vaapi", "-qp", "28", "-vf", "format=nv12,hwupload",
+            *_VAAPI_ENCODE, "-vf", "format=nv12,hwupload",
             *_AUDIO, *_MP4, ENCODING_OUTPUT,
         ]
     if variant == EncoderVariant.NVIDIA:
@@ -57,7 +79,7 @@ def check_encoder(variant):
     """Test device access and encoder initialization before starting workers."""
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "check.mp4"
-        command = encoder_args(variant)
+        command = encoder_args(variant, _DecodeMode.SOFTWARE)
         input_index = command.index("-i")
         command[input_index:input_index + 2] = [
             "-f", "lavfi", "-i", "color=s=320x240", "-frames:v", "1",
@@ -85,6 +107,7 @@ class EncodingRun:
         self._probe = None
         self._log = self._output.with_suffix(self._output.suffix + ".encoding.log")
         self._validation_error = None
+        self._decode = _DecodeMode.HARDWARE
 
     def start(self):
         if self._output.exists():
@@ -96,7 +119,7 @@ class EncodingRun:
     def spawn(self, input_path, output_path):
         command = [
             input_path if part == ENCODING_INPUT else output_path if part == ENCODING_OUTPUT else part
-            for part in encoder_args(self._variant)
+            for part in encoder_args(self._variant, self._decode)
         ]
         # Insert progress reporting after the binary name.
         command = [command[0], "-progress", "pipe:1", "-nostats", *command[1:]]
@@ -137,11 +160,24 @@ class EncodingRun:
         self._close_pipe()
         self._process = None
         if code != _CLEAN_EXIT:
+            if self._fallback():
+                return None
             detail = self._log_tail()
             self._validation_error = f"Encoding failed (code {code}){detail}"
             return False
         self._probe = MediaProbe(self._temp)
         return None
+
+    def _fallback(self):
+        if self._variant != EncoderVariant.VAAPI or self._decode == _DecodeMode.SOFTWARE:
+            return False
+        _LOG.warning("VAAPI hardware decode failed; retrying with software decode")
+        self._decode = _DecodeMode.SOFTWARE
+        Path(self._temp).unlink(missing_ok=True)
+        self._elapsed = 0.0
+        self._buffer = b""
+        self.spawn(str(self._source), str(self._temp))
+        return True
 
     def progress(self):
         if self._probe is not None:
