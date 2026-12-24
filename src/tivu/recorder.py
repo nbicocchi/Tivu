@@ -562,7 +562,6 @@ class Recorder:
             try:
                 interest, discover = curator.select(
                     query, candidates, zone=zone, now=now,
-                    limit=int(self._config["llm"]["max_results"]),
                     max_candidates=int(self._config["llm"]["max_programmes"]),
                     exploration=int(settings["exploration"]),
                 )
@@ -661,7 +660,6 @@ class Recorder:
         try:
             rows = curator.discover(
                 query, candidates, zone=self._zone(settings), now=now,
-                limit=int(self._config["llm"]["max_results"]),
                 max_candidates=int(self._config["llm"]["max_programmes"]),
             )
         except LlmError as error:

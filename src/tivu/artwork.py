@@ -151,8 +151,8 @@ class Artwork:
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
             "-ss", f"{seek:.3f}", "-i", str(video_path), "-frames:v", "1",
             "-vf",
-            f"scale={_POSTER_WIDTH}:{_POSTER_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={_POSTER_WIDTH}:{_POSTER_HEIGHT}",
+            "crop=w='min(iw,ih*2/3)':h='min(ih,iw*3/2)':x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={_POSTER_WIDTH}:{_POSTER_HEIGHT}:flags=lanczos",
             "-q:v", str(_POSTER_QUALITY), str(temporary),
         ]
         try:

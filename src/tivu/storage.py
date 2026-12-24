@@ -19,7 +19,7 @@ from .domain import (
 from .genres import normalize_word
 
 _LOG = logging.getLogger(__name__)
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _DATABASE_TIMEOUT = 30
 _WRITE = "BEGIN IMMEDIATE"
 _RETENTION = ACTIVITY_RETENTION_SECONDS
@@ -43,7 +43,7 @@ _MEDIA_COLUMNS = {
     "channel_id", "channel_name", "country", "recorded_at", "added_at",
     "broadcast_start", "broadcast_end", "poster_path", "origin", "resume_position",
     "playback_completed", "favorite_until", "series_key", "series_title",
-    "season", "episode", "state", "search_text", "updated_at",
+    "season", "episode", "state", "search_text", "progress_updated_at", "updated_at",
     "epg_snapshot",
 }
 
@@ -126,6 +126,9 @@ class Store:
         columns = {row[1] for row in db.execute("PRAGMA table_info(media)")}
         if "epg_snapshot" not in columns:
             db.execute("ALTER TABLE media ADD COLUMN epg_snapshot TEXT NOT NULL DEFAULT '{}'")
+        if "progress_updated_at" not in columns:
+            db.execute("ALTER TABLE media ADD COLUMN progress_updated_at REAL NOT NULL DEFAULT 0")
+            db.execute("UPDATE media SET progress_updated_at=updated_at WHERE updated_at>0")
         settings_columns = {row[1] for row in db.execute("PRAGMA table_info(settings)")}
         for column in ("metadata_language", "tmdb_enabled"):
             if column in settings_columns:
@@ -321,6 +324,7 @@ class Store:
                 state TEXT NOT NULL DEFAULT 'ready',
                 search_text TEXT NOT NULL DEFAULT '',
                 epg_snapshot TEXT NOT NULL DEFAULT '{}',
+                progress_updated_at REAL NOT NULL DEFAULT 0,
                 updated_at REAL NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS media_added ON media(added_at);
@@ -870,6 +874,9 @@ class Store:
             params.append(now)
         elif collection == "continue":
             clauses.append("resume_position>0 AND playback_completed=0")
+            order = "progress_updated_at DESC,id"
+        elif collection == "recent":
+            order = "added_at DESC,id"
         elif collection == "discover":
             clauses.append("origin='explore'")
         if genre:

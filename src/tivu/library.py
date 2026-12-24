@@ -113,6 +113,7 @@ class LibraryService:
             "broadcast_end": row.get("broadcast_end"),
             "origin": row.get("origin") or "manual",
             "resume_position": resume,
+            "progress_updated_at": float(row.get("progress_updated_at") or 0),
             "playback_completed": completed,
             "progress": progress,
             "unfinished": bool(resume > 0 and not completed),
@@ -176,7 +177,13 @@ class LibraryService:
         )
         favorites = [row for row in by_title if row["favorite"]]
         series = self._series_groups(items)
-        continue_rows = [row for row in by_title if row["unfinished"]]
+        continue_rows = sorted(
+            (row for row in items if row["unfinished"]),
+            key=lambda row: (-(row["progress_updated_at"] or 0), row["id"]),
+        )
+        recent_rows = sorted(
+            items, key=lambda row: (-(row["added_at"] or 0), row["id"]),
+        )
         discover = [row for row in by_title if row["origin"] == "explore"]
 
         rows = []
@@ -196,7 +203,7 @@ class LibraryService:
                 "items": series[:_HOME_LIMIT], "count": len(series),
             })
         add_media_row("continue", "Continue Watching", continue_rows)
-        add_media_row("recent", "Recently Added", by_title)
+        add_media_row("recent", "Recently Added", recent_rows)
         add_media_row("discover", "Discover", discover)
         genre_rows = {}
         for genre in GENRES:
@@ -223,7 +230,7 @@ class LibraryService:
                 "favorites": len(favorites),
                 "series": len(series),
                 "continue": len(continue_rows),
-                "recent": len(by_title),
+                "recent": len(recent_rows),
                 "discover": len(discover),
                 "channels": len(channels),
             },
@@ -231,7 +238,7 @@ class LibraryService:
                 "favorites": favorites[:_HOME_LIMIT],
                 "series": series[:_HOME_LIMIT],
                 "continue": continue_rows[:_HOME_LIMIT],
-                "recent": by_title[:_HOME_LIMIT],
+                "recent": recent_rows[:_HOME_LIMIT],
                 "discover": discover[:_HOME_LIMIT],
                 "genres": {genre: values[:_HOME_LIMIT] for genre, values in genre_rows.items()},
                 "live": [self._channel_item(c) for c in channels[:_HOME_LIMIT]],
@@ -344,7 +351,8 @@ class LibraryService:
             resume, completed = position, False
         with self._playback_lock:
             updated = self._store.update_media(
-                media_id, resume_position=resume, playback_completed=completed, updated_at=now,
+                media_id, resume_position=resume, playback_completed=completed,
+                progress_updated_at=now, updated_at=now,
             )
             if updated is None:
                 raise KeyError("Media not found")

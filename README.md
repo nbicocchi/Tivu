@@ -18,13 +18,12 @@ From the repository root, with Docker Engine and Compose:
 
 ```bash
 mkdir -p tivu-data/{data,epg}
-export TIVU_UID="$(id -u)" TIVU_GID="$(id -g)"
+export TIVU_DATA_DIR=./tivu-data/data
+export TIVU_EPG_DIR=./tivu-data/epg
+export TIVU_UID="$(id -u)"
+export TIVU_GID="$(id -g)"
 docker compose up -d --build
 ```
-
-Open `http://<server-LAN-IP>:17863` and configure countries in Settings. `TIVU_HOST` and `TIVU_PORT` change the listen address and port; Compose defaults to `0.0.0.0:17863`. The private EPG service reads `tivu-data/epg/channels.xml` at its next six-hour grab. Guide coverage and stream availability vary by channel.
-
-**Trusted LAN only.** Tivu has no login. Anyone who can reach the port can change settings, schedule recordings or delete files. Do not forward the port to the internet. Set `TIVU_BIND=127.0.0.1` for access only on the Docker host. Use only streams you are authorized to access.
 
 ## Configure
 
@@ -40,8 +39,11 @@ At 90% of the storage cap, Tivu deletes the oldest eligible recordings until usa
 
 All variants require verified H.264/AAC MP4 with fast-start metadata before publication. The default CPU encoder uses libx264.
 
+VAAPI requires `TIVU_RENDER_GID`; without it the overlay fails:
+
 ```bash
-export TIVU_RENDER_GID="$(stat -Lc '%g' /dev/dri/renderD128)"
+export TIVU_RENDER_DEVICE=/dev/dri/renderD128
+export TIVU_RENDER_GID="$(stat -Lc '%g' "$TIVU_RENDER_DEVICE")"
 docker compose -f compose.yaml -f compose.vaapi.yaml up -d --build
 ```
 

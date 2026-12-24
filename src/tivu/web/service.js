@@ -21,6 +21,7 @@
   const SECONDS_PER_HOUR = 3600;
   const GUIDE_PAGE_SIZE = 20;
   const MEDIA_PAGE_SIZE = 100;
+  const LIMITED_COLLECTION_PAGE_SIZE = 24;
   const TOAST_MS = 3600;
   const MAX_QUERY_LENGTH = 600;
 
@@ -557,6 +558,13 @@
       params.genre = genre;
     } else if (kind) {
       params.collection = kind;
+    }
+    if (kind === 'continue' || kind === 'recent') {
+      const result = await api.listMedia({
+        collection: kind, page: 1, page_size: LIMITED_COLLECTION_PAGE_SIZE,
+      });
+      collection.items = result.items || [];
+      return collection.items;
     }
     const result = await listAllMedia(params);
     collection.items = result.items || [];

@@ -12,9 +12,11 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from tivu.artwork import Artwork
 from tivu.configuration import load_config
+from tivu.curation import Curator
 from tivu.domain import (
     ACTIVITY_RETENTION_SECONDS,
     FAVORITE_SECONDS,
@@ -409,17 +411,27 @@ class RecorderTest(unittest.TestCase):
                 "series_key": "series-" + identifier, "series_title": title,
             })
         expected = ["alpha", "Bravo", "Zulu"]
+        recent_expected = ["Zulu", "Bravo", "alpha"]
         home = recorder.library_home(now=self.now)
         rows = {row["key"]: row for row in home["rows"]}
-        for key in ("favorites", "series", "continue", "recent", "discover", "genre:Drama"):
+        for key in ("favorites", "series", "continue", "discover", "genre:Drama"):
             self.assertEqual([row["title"] for row in rows[key]["items"]], expected, key)
-        for collection in ("favorites", "continue", "recent", "discover"):
+        self.assertEqual(
+            [row["title"] for row in rows["recent"]["items"]], recent_expected,
+        )
+        for collection in ("favorites", "continue", "discover"):
             titles = [
                 row["title"] for row in recorder.list_media(
                     collection=collection, now=self.now,
                 )["items"]
             ]
             self.assertEqual(titles, expected, collection)
+        recent_titles = [
+            row["title"] for row in recorder.list_media(
+                collection="recent", now=self.now,
+            )["items"]
+        ]
+        self.assertEqual(recent_titles, recent_expected)
         genre_titles = [
             row["title"] for row in recorder.list_media(genre="Drama", now=self.now)["items"]
         ]
@@ -428,6 +440,26 @@ class RecorderTest(unittest.TestCase):
             row["title"] for row in recorder.series_list(now=self.now)["items"]
         ]
         self.assertEqual(series_titles, expected)
+
+    def test_continue_watching_sorted_by_last_progress(self):
+        recorder = Recorder(self.config, self.store)
+        for identifier, title, added in (
+            ("m-z", "Zulu", 100), ("m-a", "alpha", 200), ("m-b", "Bravo", 300),
+        ):
+            self.store.insert_media({
+                "id": identifier, "origin_job_id": identifier,
+                "relative_path": identifier + ".mp4", "title": title,
+                "duration": 100, "recorded_at": added, "added_at": added,
+            })
+        recorder.update_progress("m-a", 10, now=self.now + 1)
+        recorder.update_progress("m-b", 10, now=self.now + 2)
+        recorder.update_progress("m-z", 10, now=self.now + 3)
+        expected = ["Zulu", "Bravo", "alpha"]
+        home = recorder.library_home(now=self.now + 5)
+        rows = {row["key"]: row for row in home["rows"]}
+        self.assertEqual([row["title"] for row in rows["continue"]["items"]], expected)
+        items = recorder.list_media(collection="continue", now=self.now + 5)["items"]
+        self.assertEqual([row["title"] for row in items], expected)
 
     def test_only_capture_and_encoding_can_stop(self):
         recorder = Recorder(self.config, self.store)
@@ -503,6 +535,36 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(status["storage"]["used_bytes"], 60)
         self.assertEqual({row["id"] for row in recorder.list_media()["items"]}, {"media-0", "media-1"})
         self.assertFalse(Recorder(self.config).get_media("media-0", self.now + FAVORITE_SECONDS)["favorite"])
+
+    def test_curation_keeps_all_confident_batch_proposals(self):
+        class FakeLlm:
+            def __init__(self):
+                self.messages = []
+
+            def available(self):
+                return True
+
+            def generate(self, messages, _schema, _name):
+                self.messages = messages
+                return {
+                    "interest": [{"id": index, "genre": "Drama"} for index in range(1, 16)],
+                    "discover": [{"id": index, "genre": "Comedy"} for index in range(16, 31)],
+                }
+
+        llm = FakeLlm()
+        programmes = [{
+            "id": f"p-{index}", "title": f"Show {index}",
+            "start": self.now + 60 + index, "end": self.now + 120 + index,
+        } for index in range(30)]
+        interest, discover = Curator(llm).select(
+            "drama", programmes, zone=ZoneInfo("UTC"),
+            now=self.now, max_candidates=3000, exploration=30,
+        )
+        self.assertEqual(len(interest), 15)
+        self.assertEqual(len(discover), 15)
+        system = llm.messages[0]["content"]
+        self.assertIn("confident", system)
+        self.assertNotIn("At most", system)
 
     def test_curation_validates_before_replacing_jobs(self):
         recorder = Recorder(self.config, self.store)

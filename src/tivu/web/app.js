@@ -1014,6 +1014,12 @@
     if (collection.kind === 'series') {
       els.collectionMeta.textContent = plural(items.length, 'episode', 'episodes')
         + ' · sorted by season and episode where known';
+    } else if (collection.kind === 'continue') {
+      els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
+        + ' · sorted by latest progress';
+    } else if (collection.kind === 'recent') {
+      els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
+        + ' · sorted by newest added';
     } else {
       els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
         + ' · sorted alphabetically';
@@ -2072,6 +2078,156 @@
       + '</article>';
   }
 
+  function activityElement(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    return template.content.firstElementChild;
+  }
+
+  function updateActivityProgress(node, job) {
+    const mode = job.stage === 'verifying' || job.stage === 'enriching'
+      ? 'indeterminate'
+      : (canStopJob(job) ? 'determinate' : '');
+    const current = node.querySelector('.activity-progress');
+    if (!mode) {
+      if (current) {
+        current.remove();
+      }
+      return;
+    }
+    const indeterminate = mode === 'indeterminate';
+    const currentMode = current && current.querySelector('.activity-track').classList.contains('is-indeterminate');
+    if (!current || Boolean(currentMode) !== indeterminate) {
+      const fresh = activityElement(activityProgressHtml(job));
+      if (current) {
+        node.replaceChild(fresh, current);
+      } else {
+        node.insertBefore(fresh, node.querySelector('.activity-confirm, .activity-error'));
+      }
+      return;
+    }
+    const track = current.querySelector('.activity-track');
+    const progressValue = clamp(Number(job.progress) || 0, 0, PERCENT_MAX);
+    const percent = Math.round(progressValue);
+    const label = indeterminate
+      ? (job.stage === 'verifying' ? 'Verifying' : 'Finalizing')
+      : (STAGE_LABELS[job.stage] || 'Active');
+    const aria = indeterminate
+      ? label + ' ' + (job.title || '')
+      : label + ' progress for ' + (job.title || '');
+    if (track.getAttribute('aria-label') !== aria) {
+      track.setAttribute('aria-label', aria);
+    }
+    const value = current.querySelector('.activity-value');
+    if (indeterminate) {
+      const text = job.stage === 'verifying' ? 'Checking' : 'Saving';
+      if (value.textContent !== text) {
+        value.textContent = text;
+      }
+      return;
+    }
+    if (track.getAttribute('aria-valuenow') !== String(percent)) {
+      track.setAttribute('aria-valuenow', String(percent));
+    }
+    const fill = current.querySelector('.activity-fill');
+    const width = progressValue + '%';
+    if (fill.style.width !== width) {
+      fill.style.width = width;
+    }
+    const text = percent + '%';
+    if (value.textContent !== text) {
+      value.textContent = text;
+    }
+    const confirming = state.activity.confirmStopId === job.id;
+    const stopButton = current.querySelector('.activity-stop');
+    if (confirming) {
+      if (stopButton) {
+        stopButton.remove();
+      }
+    } else if (!stopButton) {
+      current.appendChild(activityElement(
+        '<button class="btn btn-secondary btn-small activity-stop" type="button"'
+        + ' data-action="activity-stop-ask" data-id="' + escapeHtml(job.id) + '">Stop</button>'
+      ));
+    }
+  }
+
+  function updateActivityNode(node, job) {
+    node.className = 'activity-item' + (isActiveJob(job) ? ' is-active' : '');
+    const ident = node.querySelector('.activity-ident');
+    const logoUrl = job.channel_logo_url || '';
+    let logo = ident.querySelector('.activity-logo');
+    if (!logoUrl) {
+      if (logo) {
+        logo.remove();
+      }
+    } else {
+      if (!logo) {
+        logo = document.createElement('img');
+        logo.className = 'activity-logo';
+        logo.alt = '';
+        logo.loading = 'lazy';
+        ident.insertBefore(logo, ident.firstChild);
+      }
+      if (logo.getAttribute('src') !== logoUrl) {
+        logo.setAttribute('src', logoUrl);
+      }
+    }
+    const title = node.querySelector('.activity-title');
+    if (title.textContent !== (job.title || '')) {
+      title.textContent = job.title || '';
+    }
+    const meta = node.querySelector('.activity-meta');
+    const metaText = jobMetaText(job);
+    if (meta.textContent !== metaText) {
+      meta.textContent = metaText;
+    }
+    const status = node.querySelector('.job-status');
+    const statusClass = 'job-status job-status--' + jobStatusClass(job.stage);
+    if (status.className !== statusClass) {
+      status.className = statusClass;
+    }
+    const statusLabel = STAGE_LABELS[job.stage] || job.label || job.status || job.stage || 'Unknown';
+    const statusText = status.lastChild;
+    if (statusText && statusText.nodeType === 3 && statusText.nodeValue !== statusLabel) {
+      statusText.nodeValue = statusLabel;
+    }
+    updateActivityProgress(node, job);
+    const confirming = canStopJob(job) && state.activity.confirmStopId === job.id;
+    const currentConfirm = node.querySelector('.activity-confirm');
+    if (!confirming) {
+      if (currentConfirm) {
+        currentConfirm.remove();
+      }
+    } else if (!currentConfirm || currentConfirm.dataset.stage !== job.stage) {
+      const fresh = activityElement(stopConfirmHtml(job));
+      fresh.dataset.stage = job.stage;
+      if (currentConfirm) {
+        node.replaceChild(fresh, currentConfirm);
+      } else {
+        node.insertBefore(fresh, node.querySelector('.activity-error'));
+      }
+    }
+    const errorText = job.stage === 'failed' && job.error ? String(job.error) : '';
+    let error = node.querySelector('.activity-error');
+    if (!errorText) {
+      if (error) {
+        error.remove();
+      }
+    } else if (!error) {
+      error = activityElement(
+        '<p class="activity-error"><svg class="icon" aria-hidden="true"><use href="#icon-info"></use></svg><span></span></p>'
+      );
+      error.querySelector('span').textContent = errorText;
+      node.appendChild(error);
+    } else {
+      const span = error.querySelector('span');
+      if (span.textContent !== errorText) {
+        span.textContent = errorText;
+      }
+    }
+  }
+
   function activitySummaryText() {
     const counts = state.activity.counts || {};
     const jobs = state.activity.jobs || [];
@@ -2107,9 +2263,43 @@
       return;
     }
     els.activityList.hidden = jobs.length === 0;
-    els.activityList.innerHTML = jobs.map(activityJobHtml).join('');
+    if (jobs.length === 0) {
+      els.activityList.innerHTML = '';
+    } else {
+      const existing = new Map();
+      Array.from(els.activityList.children).forEach((child) => {
+        const id = child.dataset.jobId;
+        if (id) {
+          existing.set(id, child);
+        } else {
+          child.remove();
+        }
+      });
+      const wanted = new Set(jobs.map((job) => job.id));
+      existing.forEach((node, id) => {
+        if (!wanted.has(id)) {
+          node.remove();
+          existing.delete(id);
+        }
+      });
+      jobs.forEach((job, index) => {
+        let node = existing.get(job.id);
+        if (!node) {
+          node = activityElement(activityJobHtml(job));
+          existing.set(job.id, node);
+        }
+        updateActivityNode(node, job);
+        const current = els.activityList.children[index];
+        if (current !== node) {
+          els.activityList.insertBefore(node, current || null);
+        }
+      });
+    }
     els.activityEmpty.hidden = jobs.length > 0;
-    els.activitySummary.textContent = activitySummaryText();
+    const summary = activitySummaryText();
+    if (els.activitySummary.textContent !== summary) {
+      els.activitySummary.textContent = summary;
+    }
     if (focusSelector) {
       const target = els.activityList.querySelector(focusSelector);
       if (target) {
