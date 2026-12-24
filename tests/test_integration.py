@@ -23,8 +23,10 @@ from tivu.domain import (
     AiUnavailable,
     ChannelState,
     Conflict,
+    EncoderVariant,
     Toggle,
 )
+from tivu.encoding_driver import EncodingRun, check_encoder, encoder_args
 from tivu.genres import GENRES
 from tivu.recorder import Recorder
 from tivu.source_service import SourceService
@@ -656,6 +658,50 @@ class RecorderTest(unittest.TestCase):
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
         ], capture_output=True, check=True).stdout
         self.assertGreater(pixel[0], pixel[2] + 80)
+
+    def test_encoder_templates_disable_filter_reinit(self):
+        for variant in EncoderVariant:
+            args = encoder_args(variant)
+            self.assertIn("-reinit_filter", args)
+            self.assertEqual(args[args.index("-reinit_filter") + 1], "0")
+
+    def test_vaapi_encoding_survives_resolution_change(self):
+        try:
+            check_encoder(EncoderVariant.VAAPI)
+        except RuntimeError:
+            self.skipTest("VAAPI unavailable")
+        staging = Path(self.config["storage"]["staging_directory"])
+        staging.mkdir(parents=True, exist_ok=True)
+        parts = []
+        for name, size in (("first", "1280x720"), ("second", "1216x684")):
+            part = staging / f"{name}.mkv"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=10",
+                "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(part),
+            ], check=True, timeout=15)
+            parts.append(part)
+        listing = staging / "concat.txt"
+        listing.write_text("".join(f"file '{part}'\n" for part in parts))
+        source = staging / "switch.mkv"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "concat", "-safe", "0",
+            "-i", str(listing), "-c", "copy", str(source),
+        ], check=True, timeout=15)
+        output = staging / "switch.mp4"
+        run = EncodingRun(source, output, 2.0, EncoderVariant.VAAPI)
+        run.start()
+        try:
+            deadline = time.monotonic() + 15
+            result = None
+            while result is None and time.monotonic() < deadline:
+                result = run.poll()
+                if result is None:
+                    time.sleep(0.05)
+            self.assertIs(result, True, run.validation_error())
+        finally:
+            run.stop()
+            run.cleanup()
 
     def test_finalization_uses_ai_genre_or_other(self):
         recorder = Recorder(self.config, self.store)

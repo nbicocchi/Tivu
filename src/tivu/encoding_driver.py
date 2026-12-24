@@ -20,7 +20,11 @@ _STOP_TIMEOUT = 5
 _PROGRESS_READ_BYTES = 65_536
 _MICROSECONDS_PER_SECOND = 1_000_000
 _PERCENT_MAX = 100
-_COMMON = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-n", "-protocol_whitelist", "file"]
+# Hold the initial filter layout when HLS sources switch resolution mid-stream.
+_COMMON = [
+    "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
+    "-reinit_filter", "0", "-protocol_whitelist", "file",
+]
 _AUDIO = ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
 _MP4 = ["-movflags", "+faststart", "-f", "mp4"]
 _VAAPI_DEVICE = "/dev/dri/renderD128"
