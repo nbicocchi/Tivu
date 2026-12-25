@@ -31,7 +31,6 @@
   const ROW_NAMES = Object.freeze({
     favorites: 'Favorites',
     continue: 'Continue Watching',
-    discover: 'Discover',
     live: 'Live TV',
   });
   const VIEW_TITLES = Object.freeze({
@@ -131,11 +130,6 @@
     timezone: $('timezone'),
     autoRecord: $('auto-record'),
     preference: $('preference'),
-    exploration: $('exploration'),
-    explorationValue: $('exploration-value'),
-    splitInterests: $('split-interests'),
-    splitExplore: $('split-explore'),
-    explorationSplit: $('exploration-split'),
     storageSlider: $('storage-slider'),
     storageInput: $('storage-input'),
     usageSummary: $('usage-summary'),
@@ -2482,7 +2476,6 @@
       timezone: settings.timezone || 'UTC',
       autoRecord: Boolean(settings.auto_record),
       preference: settings.query || '',
-      exploration: clamp(Number(settings.exploration != null ? settings.exploration : 30), 0, 100),
       storageGb,
       theme: settings.theme || THEME.SYSTEM,
       aiProvider: settings.ai_provider || 'openai-compatible',
@@ -2675,17 +2668,6 @@
     clearSavedNote();
   }
 
-  function setExploration(value) {
-    const percent = clamp(Math.round(Number(value) || 0), 0, 100);
-    const interests = 100 - percent;
-    draft.exploration = percent;
-    els.exploration.value = String(percent);
-    els.explorationValue.textContent = percent + '%';
-    els.splitInterests.style.width = interests + '%';
-    els.splitExplore.style.width = percent + '%';
-    els.explorationSplit.textContent = interests + '% My interests · ' + percent + '% Surprise me';
-  }
-
   function renderUsage(limitGb) {
     const storage = (state.settings && state.settings.storage) || {};
     const usedBytes = Number(storage.used_bytes || 0);
@@ -2754,7 +2736,6 @@
     els.autoRecord.checked = draft.autoRecord;
     els.preference.maxLength = MAX_QUERY_LENGTH;
     els.preference.value = draft.preference;
-    setExploration(draft.exploration);
     setStorage(draft.storageGb);
 
     const themeRadio = els.settingsForm.querySelector('input[name="theme"][value="' + draft.theme + '"]');
@@ -2864,12 +2845,6 @@
     navigate(target, getViewScroll(target));
   }
 
-  function changeExploration() {
-    const percent = clamp(Math.round(Number(els.exploration.value) || 0), 0, 100);
-    setExploration(percent);
-    clearSavedNote();
-  }
-
   function hideStorageConfirm() {
     draft.confirmStorage = false;
     els.storageReductionConfirm.hidden = true;
@@ -2959,7 +2934,6 @@
       timezone: els.timezone.value,
       auto_record: els.autoRecord.checked,
       query: els.preference.value.slice(0, MAX_QUERY_LENGTH).trim(),
-      exploration: clamp(Math.round(Number(els.exploration.value) || 0), 0, 100),
       storage_cap_bytes: Math.round(draft.storageGb * STORAGE_GB_STEP),
       start_padding_seconds: Math.round(startMinutes * 60),
       end_padding_seconds: Math.round(endMinutes * 60),
@@ -3568,13 +3542,12 @@
     els.settingsForm.addEventListener('change', handleSettingsChange);
     els.settingsForm.addEventListener('input', (event) => {
       const target = event.target;
-      if (target === els.exploration || target === els.storageSlider || target === els.storageInput) {
+      if (target === els.storageSlider || target === els.storageInput) {
         return;
       }
       clearSavedNote();
     });
 
-    els.exploration.addEventListener('input', changeExploration);
     els.storageSlider.addEventListener('input', changeStorageFromSlider);
     els.storageInput.addEventListener('input', changeStorageFromInput);
     els.storageInput.addEventListener('change', normalizeStorageInput);

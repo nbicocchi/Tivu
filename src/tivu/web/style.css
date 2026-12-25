@@ -2296,52 +2296,12 @@ details[open] > summary .summary-chevron {
   gap: 12px;
 }
 
-.value-pill {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
 .range {
   width: 100%;
   height: 36px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
-}
-
-.range-ends {
-  display: flex;
-  justify-content: space-between;
-  margin-top: -4px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.split-meter {
-  display: flex;
-  gap: 2px;
-  height: 8px;
-  margin-top: 2px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-3);
-}
-
-.split-interests {
-  width: 70%;
-  background: var(--accent);
-  transition: width 0.15s ease;
-}
-
-.split-explore {
-  width: 30%;
-  background: var(--warm);
-  transition: width 0.15s ease;
 }
 
 .storage-row {

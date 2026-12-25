@@ -9,7 +9,6 @@ from pathlib import Path
 from .domain import (
     ACTIVITY_RETENTION_SECONDS,
     BYTES_PER_GB,
-    DEFAULT_EXPLORATION,
     DEFAULT_MAX_GB,
     DEFAULT_MAX_PARALLEL,
     DEFAULT_PADDING_SECONDS,
@@ -22,7 +21,7 @@ _DATABASE_TIMEOUT = 30
 _WRITE = "BEGIN IMMEDIATE"
 _RETENTION = ACTIVITY_RETENTION_SECONDS
 _SETTINGS_COLUMNS = {
-    "countries", "timezone", "auto_record", "query", "exploration",
+    "countries", "timezone", "auto_record", "query",
     "storage_cap_bytes", "start_padding_seconds",
     "end_padding_seconds", "max_parallel", "theme", "ai_provider", "ai_model",
     "ai_endpoint", "guide_refresh_pending", "revision", "created", "updated",
@@ -168,7 +167,6 @@ class Store:
                 timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
                 auto_record INTEGER NOT NULL DEFAULT 1,
                 query TEXT NOT NULL DEFAULT '',
-                exploration INTEGER NOT NULL DEFAULT 30,
                 storage_cap_bytes INTEGER NOT NULL DEFAULT 100000000000,
                 start_padding_seconds REAL NOT NULL DEFAULT 120,
                 end_padding_seconds REAL NOT NULL DEFAULT 120,
@@ -362,7 +360,7 @@ class Store:
             row = db.execute("SELECT * FROM settings WHERE id=1").fetchone()
         if row is None:
             return None
-        data = dict(row)
+        data = {key: row[key] for key in _SETTINGS_COLUMNS}
         data["countries"] = json.loads(data.get("countries") or "[]")
         data["auto_record"] = bool(data["auto_record"])
         data["guide_refresh_pending"] = bool(data["guide_refresh_pending"])
@@ -371,11 +369,11 @@ class Store:
     def init_settings(self, now):
         with self._write() as db:
             db.execute(
-                "INSERT INTO settings(id,timezone,exploration,storage_cap_bytes,"
+                "INSERT INTO settings(id,timezone,storage_cap_bytes,"
                 "start_padding_seconds,end_padding_seconds,max_parallel,created,updated) "
-                "VALUES(1,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                "VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
                 (
-                    "Europe/Rome", DEFAULT_EXPLORATION, DEFAULT_MAX_GB * BYTES_PER_GB,
+                    "Europe/Rome", DEFAULT_MAX_GB * BYTES_PER_GB,
                     DEFAULT_PADDING_SECONDS, DEFAULT_PADDING_SECONDS, DEFAULT_MAX_PARALLEL,
                     now, now,
                 ),
@@ -859,8 +857,6 @@ class Store:
         elif collection == "continue":
             clauses.append("resume_position>0 AND playback_completed=0")
             order = "progress_updated_at DESC,id"
-        elif collection == "discover":
-            clauses.append("origin='explore'")
         if genre:
             clauses.append("EXISTS (SELECT 1 FROM json_each(media.genres) WHERE value=?)")
             params.append(genre)

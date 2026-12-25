@@ -139,6 +139,7 @@ class RecorderTest(unittest.TestCase):
             {"revision": settings["revision"], "tmdb_enabled": False},
             {"revision": settings["revision"], "tmdb_api_key": "fixture"},
             {"revision": settings["revision"], "metadata_language": "it"},
+            {"revision": settings["revision"], "exploration": 50},
         ):
             with self.assertRaisesRegex(ValueError, "Unknown setting"):
                 recorder.save_settings(payload)
@@ -506,7 +507,7 @@ class RecorderTest(unittest.TestCase):
             self.store.insert_media({
                 "id": identifier, "origin_job_id": identifier,
                 "relative_path": identifier + ".mp4", "title": title,
-                "genres": ["Drama"], "origin": "explore",
+                "genres": ["Drama"],
                 "recorded_at": added, "added_at": added,
                 "favorite_until": self.now + 1000, "resume_position": 5,
                 "series_key": "series-" + identifier, "series_title": title,
@@ -518,14 +519,14 @@ class RecorderTest(unittest.TestCase):
         self.assertNotIn("recent", rows)
         self.assertNotIn("recent", home["counts"])
         self.assertNotIn("recent", home["collections"])
-        for key in ("favorites", "series", "discover", "genre:Drama"):
+        for key in ("favorites", "series", "genre:Drama"):
             self.assertEqual(
                 [row["title"] for row in rows[key]["items"]], expected_added, key,
             )
         self.assertEqual(
             [row["title"] for row in rows["continue"]["items"]], expected_continue,
         )
-        for collection in ("favorites", "discover"):
+        for collection in ("favorites",):
             titles = [
                 row["title"] for row in recorder.list_media(
                     collection=collection, now=self.now,
@@ -659,8 +660,7 @@ class RecorderTest(unittest.TestCase):
             def generate(self, messages, _schema, _name):
                 self.messages = messages
                 return {
-                    "interest": [{"id": index, "genre": "Drama"} for index in range(1, 16)],
-                    "discover": [{"id": index, "genre": "Comedy"} for index in range(16, 31)],
+                    "interest": [{"id": index, "genre": "Drama"} for index in range(1, 31)],
                 }
 
         llm = FakeLlm()
@@ -668,11 +668,10 @@ class RecorderTest(unittest.TestCase):
             "id": f"p-{index}", "title": f"Show {index}",
             "start": self.now + 60 + index, "end": self.now + 120 + index,
         } for index in range(30)]
-        interest, discover = Curator(llm).select(
-            "drama", programmes, now=self.now, max_candidates=3000, exploration=30,
+        interest = Curator(llm).select(
+            "drama", programmes, now=self.now, max_candidates=3000,
         )
-        self.assertEqual(len(interest), 15)
-        self.assertEqual(len(discover), 15)
+        self.assertEqual(len(interest), 30)
         system = llm.messages[0]["content"]
         self.assertIn("confident", system)
         self.assertNotIn("At most", system)
@@ -682,32 +681,35 @@ class RecorderTest(unittest.TestCase):
         start = self.now + 600
         self.store.replace_programmes([
             {"id": identifier, "title": title, "channel_id": "test.us", "start": start, "end": start + 60}
-            for identifier, title in [("manual", "Daily news"), ("interest", "Sea"), ("explore", "Mountains")]
+            for identifier, title in [("manual", "Daily news"), ("sea", "Sea"), ("mountains", "Mountains")]
         ], self.now)
         manual_id = recorder.schedule("manual", now=self.now)["id"]
         recorder.save_settings({
-            "revision": 1, "query": "Nature", "exploration": 50,
+            "revision": 1, "query": "Nature",
             "ai_endpoint": "https://example.com/v1", "ai_model": "fixture",
         })
         with patch("tivu.llm.LlmClient.generate", return_value={
-            "interest": [{"id": 2, "genre": "NotAGenre"}, {"id": 999, "genre": "Drama"}],
-            "discover": [{"id": 1, "genre": "Comedy"}],
+            "interest": [
+                {"id": 3, "genre": "NotAGenre"},
+                {"id": 999, "genre": "Drama"},
+                {"id": 2, "genre": "Comedy"},
+            ],
         }) as generate:
             self.assertEqual(recorder.run_curation(self.now)["scheduled"], 2)
         messages, schema, _ = generate.call_args.args
-        self.assertIn('[2,"Sea"', messages[1]["content"])
+        self.assertIn('[3,"Sea"', messages[1]["content"])
         self.assertEqual(schema["properties"]["interest"]["items"]["properties"]["id"]["type"], "integer")
         self.assertEqual(
             schema["properties"]["interest"]["items"]["properties"]["genre"]["enum"],
             list(GENRES),
         )
         snapshots = {job["programme_id"]: job["snapshot"] for job in self.store.jobs()}
-        self.assertEqual(snapshots["interest"]["ai_genre"], "Other")
-        self.assertEqual(snapshots["explore"]["ai_genre"], "Comedy")
+        self.assertEqual(snapshots["sea"]["ai_genre"], "Other")
+        self.assertEqual(snapshots["mountains"]["ai_genre"], "Comedy")
         original = self.store.jobs()
-        with patch("tivu.llm.LlmClient.generate", return_value={"ids": [2, 999]}):
-            self.assertEqual(recorder.discover("Sea", self.now)["items"][0]["id"], "interest")
-        with patch("tivu.llm.LlmClient.generate", return_value={"interest": [{"id": 999, "genre": "Drama"}], "discover": []}):
+        with patch("tivu.llm.LlmClient.generate", return_value={"ids": [3, 999]}):
+            self.assertEqual(recorder.discover("Sea", self.now)["items"][0]["id"], "sea")
+        with patch("tivu.llm.LlmClient.generate", return_value={"interest": [{"id": 999, "genre": "Drama"}]}):
             self.assertTrue(recorder.run_curation(self.now)["skipped"])
         self.assertIn("unknown programme", recorder.status(self.now)["ai"]["curation_error"])
         recorder.save_settings({"revision": 2, "ai_endpoint": "", "ai_model": ""})

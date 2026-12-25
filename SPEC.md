@@ -7,7 +7,7 @@
 
 ## 1. Product and scope
 
-Tivu is a lightweight self-hosted personal TV streaming service that automatically fills a media library from international television broadcasts. Configure it once, watch and discover content as it arrives, and use the guide when manual exploration is useful.
+Tivu is a lightweight self-hosted personal TV streaming service that automatically fills a media library from international television broadcasts. Configure it once, watch and discover content as it arrives, and use the guide when manual scheduling is useful.
 
 This document describes the implemented production interface and backend: My Library with compact home cards, Activity with a brief Finalizing status for metadata/publication, Favorites with temporary retention protection, and TV Series grouping.
 
@@ -44,7 +44,7 @@ The normal experience is a single **My Library** home screen. Secondary views ar
 | Calendar / guide icon | Open the text-based TV Guide. |
 | Settings gear | Open the Settings panel. |
 
-Search is an integral part of My Library. Favorites, TV Series, Live TV and Discover are home collections. Do not add a separate search page, admin dashboard, statistics page or navigation sidebar.
+Search is an integral part of My Library. Favorites, TV Series and Live TV are home collections. Do not add a separate search page, admin dashboard, statistics page or navigation sidebar.
 
 Genre collection grids and the video player are secondary views. Retain the browsing position when returning from them. Settings may be a compact page or panel, using the same visual identity, with a clear way back.
 
@@ -59,9 +59,8 @@ Default sequence (fixed in `LibraryService.home`; rows with no items are omitted
 1. Favorites (only if active favorites exist).
 2. TV Series (only if identifiable series recordings exist).
 3. Continue Watching (only if unfinished recordings exist).
-4. Discover (recordings selected beyond explicit user interests).
-5. Populated genres in fixed order.
-6. Live TV as the final row.
+4. Populated genres in fixed order.
+5. Live TV as the final row.
 
 Live TV should remain visible whenever enabled channels exist, even if the recording library is empty. Hide other empty collections. Do not use genre chips or a giant featured image. Do not display all 24 categories when some have no contents. Recordings in every media collection (home and See all) are sorted by added timestamp newest first, except Continue Watching (last progress timestamp newest first). Series groups are sorted by latest added episode timestamp newest first; episodes inside a series keep season/episode order. Continue Watching See all is limited to one page (24 items).
 
@@ -173,7 +172,6 @@ Use a single, orderly form with clearly separated sections. Ordinary setup shoul
 
 - Enable/disable automatic recording.
 - Persistent natural-language preference field.
-- Exploration slider (0–100%, e.g. default 30%). Label the two extremes “My interests” and “Surprise me”; display the proportion assigned to each. The service uses the exploration share for related discoveries and serendipity rather than recording only exact matches.
 
 **Storage**
 
@@ -223,7 +221,7 @@ The implementation is a single Python package under `src/tivu/` with a static fr
 | `cli.py`, `runtime.py`, `instance_lock.py`, `release.py`, `http_driver.py` | CLI/version, process startup and shutdown, file locks for database and recordings directory, Uvicorn listener binding. |
 | `configuration.py`, `domain.py`, `countries.py`, `genres.py` | Environment-derived configuration and validation, shared enums/constants, country names, fixed 24-genre taxonomy and text normalization. |
 | `sources.py`, `source_service.py`, `safe_http.py` | IPTV-org country playlist and `guides.json` parsing, XMLTV parsing and channel matching, deterministic guide mapping and `channels.xml` generation, bounded SSRF-aware HTTP fetches. |
-| `llm.py`, `curation.py` | Structured-output provider client (OpenAI-compatible, Anthropic, local/Ollama endpoint), compact candidate batching, interest/explore selection and one-off discovery validation. |
+| `llm.py`, `curation.py` | Structured-output provider client (OpenAI-compatible, Anthropic, local/Ollama endpoint), compact candidate batching, interest selection and one-off discovery validation. |
 | `storage.py` | Versioned SQLite schema (schema version 7), repository operations, settings revisioning, jobs, media, series rules, exclusions and source status. |
 | `capture_driver.py`, `probe_driver.py`, `encoding_driver.py`, `artwork.py` | FFmpeg capture and stream selection, FFprobe validation/fast-start checks, fixed H.264/AAC/MP4 encoders (CPU/VAAPI/NVIDIA), local WebP frame extraction, normalized WebP channel logos and SVG fallback posters/logos. |
 | `recorder.py` | Application facade and worker loops: scheduler, retry/reconnect, verification, encoding, finalization, curation, source refresh, maintenance and status. |
@@ -282,21 +280,17 @@ Broadcast start/end and padded capture times are stored as UTC epoch seconds. XM
 
 Guide data stays lightweight: XMLTV `title`, `sub-title` (stored as subtitle), `desc`, release year parsed from `date`, `episode-num` fields (`xmltv_ns` season/episode plus raw episode number), `category` list, `language` element, channel, start/end and language. `original_title` is currently empty for EPG matches. No external metadata queries, image fetching or web enrichment for unscheduled future airings. Guide category filtering uses original EPG categories. Do not normalize the EPG, including before AI selection. Only successfully encoded recordings are classified into the fixed library taxonomy during finalization.
 
-## 11. Selection, exploration and scheduling
+## 11. Selection and scheduling
 
 ### BE-05 — Persistent automatic curation
 
-Store one natural-language interest query (max 600 chars), an `auto_record` flag and an integer exploration percentage 0–100 (default 30) in SQLite `settings`. After a successful EPG refresh or a change to query/exploration/auto-record/AI provider settings, the `sources` worker signals curation. Curation runs with the settings revision captured before starting; a successful, validated result replaces only future automatic schedules (`origin` in `interest`/`explore`). Manual schedules and active jobs are preserved. A failed or malformed AI response preserves existing schedules and exposes the error in `/api/status`; changing settings or stopping cancels without overwriting. AI is optional and unconfigured AI skips curation. Playback history, stream URLs, credentials and filesystem paths are never sent.
+Store one natural-language interest query (max 600 chars) and an `auto_record` flag in SQLite `settings`. After a successful EPG refresh or a change to query/auto-record/AI provider settings, the `sources` worker signals curation. Curation runs with the settings revision captured before starting; a successful, validated result replaces only future automatic schedules (`origin` = `interest`). Manual schedules and active jobs are preserved. A failed or malformed AI response preserves existing schedules and exposes the error in `/api/status`; changing settings or stopping cancels without overwriting. AI is optional and unconfigured AI skips curation. Playback history, stream URLs, credentials and filesystem paths are never sent.
 
 The compact candidate representation is JSON-lines batches (`_BATCH_BYTES = 48_000`), header row defining columns, columns `id`, `title`, `subtitle`, `year`, `season`, `episode`, `language`, `categories`, `description` (clean whitespace, description truncated to 300 chars); no broadcast start/end times are sent. Candidates are upcoming enabled-stream guide rows, deduplicated by normalized title, capped by the fixed internal `max_programmes` default 3000, and batched before an LLM call. IDs sent to the model are 1-based local batch integers mapped back to guide IDs; the server resolves IDs to full programmes and future UTC times. No embeddings, RAG, vector storage or new deduplication algorithm is added.
 
-Selection uses two pools:
-- `interest`: programmes matching expressed interests (origin `interest`).
-- `discover`: related or unexpected programmes outside exact interests (origin `explore`; listed in Discover).
+Selection uses one pool: programmes matching expressed interests (origin `interest`). Selection keeps every confident proposal across all batches with no fixed count cap; the model is instructed to include only programmes it is confident are a strong match and to omit uncertain or weak matches. Explicit user exclusions apply. No daily/weekly quota. Operational limits are the configured maximum simultaneous captures (default 4) and storage capacity with rolling 90%/80% cleanup. No priority or overlap optimization algorithm.
 
-Selection keeps every confident proposal across all batches with no fixed count cap; the model is instructed to include only programmes it is confident are a strong match and to omit uncertain or weak matches. Exploration remains approximate: 0 keeps all interest, 100 keeps all discover, intermediate values keep both pools as proposed. Explicit user exclusions apply to both pools. No daily/weekly quota. Operational limits are the configured maximum simultaneous captures (default 4) and storage capacity with rolling 90%/80% cleanup. No priority or overlap optimization algorithm.
-
-Use JSON-schema-constrained structured output: `{"interest":[{"id":integer,"genre":enum24}],"discover":[...]}`. Each selected entry carries one fixed 24-genre enum value; missing/invalid genre normalizes to `Other` without discarding a valid selection. Unknown, already-seen, expired or excluded IDs are discarded; if a non-empty result contains only unknown/invalid IDs the selection fails and existing schedules remain. Valid selections create once jobs with `origin` set and `snapshot.ai_genre` set. Ignore model-provided URLs/commands; treat guide text as untrusted data. Disabling automatic recording or clearing the query cancels only future `interest`/`explore` jobs (active and manual untouched). An unavailable AI leaves guide, library, live and existing manual schedules functional.
+Use JSON-schema-constrained structured output: `{"interest":[{"id":integer,"genre":enum24}]}`. Each selected entry carries one fixed 24-genre enum value; missing/invalid genre normalizes to `Other` without discarding a valid selection. Unknown, already-seen, expired or excluded IDs are discarded; if a non-empty result contains only unknown/invalid IDs the selection fails and existing schedules remain. Valid selections create once jobs with `origin` set to `interest` and `snapshot.ai_genre` set. Ignore model-provided URLs/commands; treat guide text as untrusted data. Disabling automatic recording or clearing the query cancels only future `interest` jobs (active and manual untouched). An unavailable AI leaves guide, library, live and existing manual schedules functional.
 
 ### BE-06 — Manual guide discovery
 
@@ -304,7 +298,7 @@ Guide text filters, one-off AI discovery (`POST /api/guide/discover`) and manual
 
 Scheduling persists a full broadcast snapshot at job creation: `programme_id`, title, original_title, subtitle, description, year, raw categories, ai_genre, language, season/episode/episode_num, channel id/name/country, broadcast UTC start/end and sorted stream URL plus candidate list. A refresh may replace guide rows but never erases an accepted job snapshot. Jobs are created with padded capture start/end (`start_padding_seconds`, `end_padding_seconds`); once schedules avoid duplicate active jobs for the same programme/broadcast start. `mode=series` creates a persistent `series_rules` row for the channel and normalized title and schedules all matching upcoming airings; a rule with no upcoming airings is deleted and returns `id: null` with a message. Guide refresh also syncs series rules and adjusts uniquely identifiable moved manual jobs within ±15 minutes matching title and snapshot subtitle/season/episode evidence; ambiguous matches are left untouched.
 
-Cancellation deletes a scheduled job immediately, or a series rule and its future scheduled jobs. Cancelling an `interest`/`explore` job inserts an `ai_exclusions` row (title/channel/broadcast start, expiring after job end + 6 hours) so the next curation does not immediately recreate that airing; expired exclusions are pruned. Manual cancellations do not add exclusions. Active jobs cannot be cancelled through this endpoint. Duplicate checks, unique job identity and retry/publication idempotency remain mandatory; content-level deduplication, conflict priority/ranking and global overlap optimization are not implemented.
+Cancellation deletes a scheduled job immediately, or a series rule and its future scheduled jobs. Cancelling an `interest` job inserts an `ai_exclusions` row (title/channel/broadcast start, expiring after job end + 6 hours) so the next curation does not immediately recreate that airing; expired exclusions are pruned. Manual cancellations do not add exclusions. Active jobs cannot be cancelled through this endpoint. Duplicate checks, unique job identity and retry/publication idempotency remain mandatory; content-level deduplication, conflict priority/ranking and global overlap optimization are not implemented.
 
 ## 12. Recording and finalization lifecycle
 
@@ -367,10 +361,10 @@ Tables:
 | Table | Core columns |
 | --- | --- |
 | `meta` | `key`, `value` — `schema_version`, `guide_fingerprint`. |
-| `settings` | Single row `id=1`: `countries` JSON, `timezone` (default `Europe/Rome`), `auto_record` (default 1), `query`, `exploration` (default 30), `storage_cap_bytes` (default 100 GB), `start_padding_seconds` / `end_padding_seconds` (default 120), `max_parallel` (default 4), `theme` (`system`), `ai_provider` (`openai-compatible`), `ai_model`, `ai_endpoint`, `guide_refresh_pending`, `revision`, `created`, `updated`. Encoder and quality are not stored. |
+| `settings` | Single row `id=1`: `countries` JSON, `timezone` (default `Europe/Rome`), `auto_record` (default 1), `query`, `storage_cap_bytes` (default 100 GB), `start_padding_seconds` / `end_padding_seconds` (default 120), `max_parallel` (default 4), `theme` (`system`), `ai_provider` (`openai-compatible`), `ai_model`, `ai_endpoint`, `guide_refresh_pending`, `revision`, `created`, `updated`. Encoder and quality are not stored. |
 | `channels` | `id` (upstream tvg-id or stream hash), `upstream_id`, `name`, `country`, `streams` JSON, `logo_path`, `logo_source`, `guide_id`, `guide_site`, `guide_site_id`, `guide_lang`, `state` (`enabled`/`disabled`), `updated_at`. |
 | `programmes` | `id` (`p-`+SHA-1), `channel_id`, `start`, `end` UTC, `title`, `original_title`, `description`, `year`, `categories` JSON, `language`, `subtitle`, `season`, `episode`, `episode_num`, `updated_at`. |
-| `jobs` | `id` (`j-`+20 hex), `programme_id`, `title`, `channel_id`, `channel_name`, `country`, `origin` (`manual`/`interest`/`explore`), `mode` (`once`/`series`), `series_rule_id`, `stream_url`, `snapshot` JSON, capture `start`/`end`, `broadcast_start`/`broadcast_end`, `stage` (`scheduled`/`recording`/`verifying`/`encoding`/`enriching`/`ready`/`failed`), `progress`, `encoder`, `error`, `attempts`, `temp_path`, `media_id`, `created`, `updated`, `started`, `outcome`, `stopped`. |
+| `jobs` | `id` (`j-`+20 hex), `programme_id`, `title`, `channel_id`, `channel_name`, `country`, `origin` (`manual`/`interest`), `mode` (`once`/`series`), `series_rule_id`, `stream_url`, `snapshot` JSON, capture `start`/`end`, `broadcast_start`/`broadcast_end`, `stage` (`scheduled`/`recording`/`verifying`/`encoding`/`enriching`/`ready`/`failed`), `progress`, `encoder`, `error`, `attempts`, `temp_path`, `media_id`, `created`, `updated`, `started`, `outcome`, `stopped`. |
 | `series_rules` | `id` (`r-`+20 hex), `title`, `channel_id`, `channel_name`, `country`, `created`, `updated`. |
 | `ai_exclusions` | `title`, `channel_id`, `broadcast_start`, `expires_at`; composite primary key. |
 | `media` | `id` (`m-`+20 hex), `origin_job_id` UNIQUE, `relative_path`, `size`, `duration`, `width`, `height`, `video_codec`, `audio_codec`, `pixel_format`, `title`, `original_title`, `release_year`, `synopsis`, `genres` JSON (one canonical genre), `language`, `channel_id`, `channel_name`, `country`, `recorded_at`, `added_at`, `broadcast_start`/`broadcast_end`, `poster_path`, `origin`, `resume_position`, `playback_completed`, `favorite_until`, `series_key`, `series_title`, `season`, `episode`, `state` (`ready`), `epg_snapshot` JSON, `progress_updated_at`, `updated_at`. |
@@ -412,7 +406,7 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | --- | --- |
 | GET `/` and static | Serves `index.html`; `GET /style.css`, `/api.js`, `/service.js`, `/app.js`, `/assets/{asset_path:path}` serve local static files with safe resolution and no-cache/asset caching. |
 | GET `/api/library` | Home `rows`, `counts`, `collections`; READY media only; rows capped at 12 items (`_HOME_LIMIT`). |
-| GET `/api/media` | Query `collection` (`favorites`, `continue`, `discover`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items` sorted by added timestamp newest first, except Continue Watching by latest progress first; a text query sorts alphabetically by title unless combined with Continue Watching; plus `page`, `page_size`, `total`, `has_more`. |
+| GET `/api/media` | Query `collection` (`favorites`, `continue`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items` sorted by added timestamp newest first, except Continue Watching by latest progress first; a text query sorts alphabetically by title unless combined with Continue Watching; plus `page`, `page_size`, `total`, `has_more`. |
 | GET `/api/media/{media_id}` | Decorated single READY media metadata; 404 otherwise. |
 | GET `/api/media/{media_id}/playlist` | READY media only (else 404); returns single-item M3U (`audio/x-mpegurl`) linking to `{base_url}/api/media/{media_id}/video`, as attachment with ASCII fallback filename and UTF-8 disposition, `no-store`. |
 | GET/HEAD `/api/media/{media_id}/video` | `FileResponse` `video/mp4`, `Cache-Control: no-store`, Starlette byte-range support: valid single range 206 + `Content-Range`, unsatisfiable 416, GET/HEAD correct length. Registers active playback reference; releases when response finishes. |
@@ -465,7 +459,7 @@ Startup (`runtime.main`) checks FFmpeg/FFprobe, verifies the selected encoder ca
 Tests use local fixtures/mocked external endpoints; no third-party streams or paid AI calls. Current automated coverage:
 
 - `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter and accent folding, TMDB rejection, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, channel and media M3U attachments, settings validation/revision/secrets, Host/Origin/JSON/body/path checks and symlink rejection, previous and incompatible schema rejection, untracked files untouched, Activity retention/order/missed/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure and per-batch IDs, LLM retry/OpenCode session header, portrait/midpoint poster and WebP logo extraction, poster re-roll replacement, H.264/AAC output validation/finalization, VAAPI decode/fallback templates, direct HLS stream selection/PMT merge, fallback publication and restart with fixture stream.
-- `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
+- `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata and exploration controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
 
 Retained acceptance criteria:
 
@@ -473,11 +467,11 @@ Retained acceptance criteria:
 | --- | --- |
 | A-01 | Configure two countries; derive correct IPTV-org channels and grabber mapping. EPG container produces XMLTV, Tivu imports and matches it; changing countries updates the grabber automatically on its next refresh. |
 | A-02 | Malformed/missing EPG leaves last valid guide and library usable; channels lacking guide remain in Live TV. Verify UTC/DST and changed timezone. |
-| A-03 | Save interests and exploration; successful new guide/query change recalculates future automatic selections using compact original EPG fields, both pools, valid IDs and one validated genre per selection (invalid/missing becomes Other). Manual and active jobs survive; no new content deduplication or overlap policy. One-off AI search creates no jobs. AI off/failure preserves manual functionality. |
+| A-03 | Save interests; successful new guide/query change recalculates future automatic selections using compact original EPG fields, valid IDs and one validated genre per selection (invalid/missing becomes Other). Manual and active jobs survive; no new content deduplication or overlap policy. One-off AI search creates no jobs. AI off/failure preserves manual functionality. |
 | A-04 | Schedule short fixture stream; observe actual persistent Activity stages. Stop recording/encoding => failed; no unverified/raw publication. Restart at each stage without duplicate media. |
 | A-05 | Encode non-MP4/non-AAC input and verify H.264/AAC MP4, 8-bit 4:2:0, fast-start. Reject broken output; test CPU and available hardware separately. |
 | A-06 | Completed recording uses EPG metadata, the validated AI genre or Other, and produces a video frame or local placeholder artwork; no external metadata traffic. |
-| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Discover by origin, Continue Watching by last progress, home media collections by added order newest first, Favorites by active expiry and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
+| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Continue Watching by last progress, home media collections by added order newest first, Favorites by active expiry and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
 | A-08 | GET/HEAD/full and partial Range responses, seeking, resume, deletion and unavailable file behavior are correct. M3U downloads only for enabled channels with available streams and READY media. |
 | A-09 | With differently sized media files, at 90% or above of cap delete oldest eligible recordings until strictly below 80%; preserve active jobs/playback and current 90-day favorites, suspend capture if space cannot be reclaimed. Favorite add/renew/remove/expire works across restart. Reconciliation removes stale references safely; artwork cleanup preserves shared assets. |
 | A-10 | Verify home cards, Favorites and TV Series, grid/search cards, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
@@ -487,7 +481,7 @@ Retained acceptance criteria:
 
 ## 18. Current delivery state and upgrade rules
 
-The implementation is complete across the layering in BE-01: versioned SQLite schema and durable job snapshots, two-container Compose with pinned EPG image, IPTV-org source import and `channels.xml` generation, compact curation with exploration and one-off discovery, capture/verify/encode/finalize pipeline with fixed encoder variants, library/search/player/favorites/series, rolling 90/80 retention, and the static responsive UI wired to the API. CPU is the validated default; VAAPI and NVIDIA are provided as Compose overlays and must satisfy the same output contract.
+The implementation is complete across the layering in BE-01: versioned SQLite schema and durable job snapshots, two-container Compose with pinned EPG image, IPTV-org source import and `channels.xml` generation, compact interest curation and one-off discovery, capture/verify/encode/finalize pipeline with fixed encoder variants, library/search/player/favorites/series, rolling 90/80 retention, and the static responsive UI wired to the API. CPU is the validated default; VAAPI and NVIDIA are provided as Compose overlays and must satisfy the same output contract.
 
 Do not migrate configuration files, databases or recordings from previous releases. Tivu Next rejects incompatible or differently versioned databases without modifying them and never imports untracked files from `recordings/`. Back up the whole `tivu-data/data` directory (including credentials in SQLite) while stopped; the EPG directory is disposable and regenerated.
 
@@ -503,7 +497,7 @@ The following current defaults are fixed internal implementations, not user pref
 
 Non-goals: new deduplication or scheduling-overlap/priority algorithms (separate project), daily/weekly recording quotas, permanent pinning, extra quality profiles, application authentication, full EPG poster enrichment, custom IPTV scrapers, other metadata providers, external image search, AI-generated artwork, live browser player, browser-side HLS/DASH playback, separate HLS segment collectors, transcoding on playback, separate media-server infrastructure, multi-user profiles, behavioral recommendation engine, mobile native app, extensive admin interface, indefinite recording history, historical EPG, audit trails or AI decision archives.
 
-**Definition of done:** one Compose launch, minimal configuration, international guide, scheduler and AI discovery with exploration, verified MP4, EPG metadata with local frame or placeholder artwork, responsive UI with Favorites and TV Series, rolling library, offline playback of recordings made by Tivu Next, and recoverable failures.
+**Definition of done:** one Compose launch, minimal configuration, international guide, scheduler and AI discovery, verified MP4, EPG metadata with local frame or placeholder artwork, responsive UI with Favorites and TV Series, rolling library, offline playback of recordings made by Tivu Next, and recoverable failures.
 
 ## 20. Source references
 

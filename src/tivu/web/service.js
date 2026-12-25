@@ -298,7 +298,7 @@
       pools.push(row.items || []);
     });
     const home = state.home.collections || {};
-    ['favorites', 'continue', 'discover'].forEach((key) => {
+    ['favorites', 'continue'].forEach((key) => {
       pools.push(home[key] || []);
     });
     Object.keys(home.genres || {}).forEach((genre) => {
@@ -468,7 +468,7 @@
       row.count = (row.items || []).length;
     });
     const collections = state.home.collections || {};
-    ['favorites', 'continue', 'discover'].forEach((key) => {
+    ['favorites', 'continue'].forEach((key) => {
       collections[key] = filter(collections[key]);
     });
     Object.keys(collections.genres || {}).forEach((genre) => {

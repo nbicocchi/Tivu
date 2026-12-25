@@ -203,8 +203,6 @@ class LibraryService:
             (row for row in items if row["unfinished"]),
             key=lambda row: (-(row["progress_updated_at"] or 0), row["id"]),
         )
-        discover = [row for row in by_added if row["origin"] == "explore"]
-
         rows = []
 
         def add_media_row(key, title, values):
@@ -222,7 +220,6 @@ class LibraryService:
                 "items": series[:_HOME_LIMIT], "count": len(series),
             })
         add_media_row("continue", "Continue Watching", continue_rows)
-        add_media_row("discover", "Discover", discover)
         genre_rows = {}
         for genre in GENRES:
             matching = [row for row in by_added if genre in row["genres"]]
@@ -249,14 +246,12 @@ class LibraryService:
                 "favorites": len(favorites),
                 "series": len(series),
                 "continue": len(continue_rows),
-                "discover": len(discover),
                 "channels": len(channels),
             },
             "collections": {
                 "favorites": favorites[:_HOME_LIMIT],
                 "series": series[:_HOME_LIMIT],
                 "continue": continue_rows[:_HOME_LIMIT],
-                "discover": discover[:_HOME_LIMIT],
                 "genres": {genre: values[:_HOME_LIMIT] for genre, values in genre_rows.items()},
                 "live": live_items[:_HOME_LIMIT],
             },
@@ -272,7 +267,7 @@ class LibraryService:
             raise ValueError("Search text is too long")
         if genre is not None and genre not in GENRES:
             raise ValueError("Unknown genre")
-        if collection not in (None, "", "favorites", "continue", "discover"):
+        if collection not in (None, "", "favorites", "continue"):
             raise ValueError("Unknown collection")
         start = (page - 1) * page_size
         rows, total = self._store.media_page(

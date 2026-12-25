@@ -4,7 +4,6 @@ from enum import Enum
 
 BYTES_PER_GB = 1_000_000_000
 DEFAULT_MAX_GB = 100
-DEFAULT_EXPLORATION = 30
 DEFAULT_MAX_PARALLEL = 4
 DEFAULT_PADDING_SECONDS = 120
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -72,7 +71,6 @@ class RecordingMode(str, Enum):
 class RecordingOrigin(str, Enum):
     MANUAL = "manual"
     INTEREST = "interest"
-    EXPLORE = "explore"
 
 
 class EncoderVariant(str, Enum):

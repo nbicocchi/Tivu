@@ -363,7 +363,7 @@ class Recorder:
             raise Conflict("Settings changed; reload before saving")
 
         allowed = {
-            "revision", "countries", "timezone", "auto_record", "query", "exploration",
+            "revision", "countries", "timezone", "auto_record", "query",
             "storage_cap_bytes", "start_padding_seconds",
             "end_padding_seconds", "max_parallel", "theme", "ai_provider", "ai_model",
             "ai_endpoint", "ai_api_key", "confirm_storage_reduction",
@@ -386,11 +386,6 @@ class Recorder:
             if not isinstance(query, str) or len(query) > MAX_QUERY_LENGTH:
                 raise ValueError(f"query must be at most {MAX_QUERY_LENGTH} characters")
             updates["query"] = query.strip()
-        if "exploration" in payload:
-            value = payload["exploration"]
-            if type(value) is not int or not 0 <= value <= 100:
-                raise ValueError("exploration must be an integer from 0 to 100")
-            updates["exploration"] = value
         if "storage_cap_bytes" in payload:
             cap = payload["storage_cap_bytes"]
             if type(cap) is not int or cap <= 0 or cap > 10**16:
@@ -463,7 +458,6 @@ class Recorder:
             self._cancel_future_auto(now, exclude=Toggle.OFF)
         curation_changed = (
             updated.get("query") != old.get("query")
-            or updated.get("exploration") != old.get("exploration")
             or (bool(updated.get("auto_record")) and not old.get("auto_record"))
         )
         if curation_changed or secrets.get("ai_api_key") or any(
@@ -519,10 +513,9 @@ class Recorder:
             self._curation_error = ""
             self._curation_running = True
             try:
-                interest, discover = curator.select(
+                interest = curator.select(
                     query, candidates, now=now,
                     max_candidates=int(self._config["llm"]["max_programmes"]),
-                    exploration=int(settings["exploration"]),
                 )
             except Exception as error:
                 _LOG.warning("Curation selection failed; keeping existing schedules: %s", error)
@@ -535,7 +528,7 @@ class Recorder:
                 return {"skipped": True, "reason": "Settings changed or service stopped"}
             selected = []
             seen = set()
-            for row, origin in [*interest, *discover]:
+            for row in interest:
                 identifier = row["id"]
                 if identifier in seen:
                     continue
@@ -548,26 +541,23 @@ class Recorder:
                 if channel is None or channel.get("state") != "enabled" or not channel.get("streams"):
                     continue
                 seen.add(identifier)
-                selected.append((programme, origin, normalize_genre(row.get("genre"))))
+                selected.append((programme, normalize_genre(row.get("genre"))))
             if self._stop_event.is_set() or self._settings()["revision"] != settings["revision"]:
                 return {"skipped": True, "reason": "Settings changed or service stopped"}
             self._remove_future_auto(now)
             scheduled = 0
-            for programme, origin, genre in selected:
+            for programme, genre in selected:
                 if self._stop_event.is_set() or self._settings()["revision"] != settings["revision"]:
                     self._remove_future_auto(now)
                     return {"skipped": True, "reason": "Settings changed or service stopped"}
                 if self._active_job_for_programme(programme) is not None:
                     continue
                 if self._create_job(
-                    programme, origin, RecordingMode.ONCE, "", now, ai_genre=genre,
+                    programme, RecordingOrigin.INTEREST.value, RecordingMode.ONCE, "", now,
+                    ai_genre=genre,
                 ) is not None:
                     scheduled += 1
-            return {
-                "interest": len(interest),
-                "explore": len(discover),
-                "scheduled": scheduled,
-            }
+            return {"interest": len(interest), "scheduled": scheduled}
 
     def _upcoming_programmes(self, now):
         rows = self._store.guide_rows(now=now, start_min=now)
@@ -592,14 +582,14 @@ class Recorder:
     def _remove_future_auto(self, now):
         removed = 0
         for job in self._store.jobs_by_stage(_SCHEDULED):
-            if job.get("origin") in (RecordingOrigin.INTEREST.value, RecordingOrigin.EXPLORE.value):
+            if job.get("origin") == RecordingOrigin.INTEREST.value:
                 removed += bool(self._store.cancel_job(job["id"]))
         return removed
 
     def _cancel_future_auto(self, now, exclude=Toggle.ON):
         removed = 0
         for job in self._store.jobs_by_stage(_SCHEDULED):
-            if job.get("origin") not in (RecordingOrigin.INTEREST.value, RecordingOrigin.EXPLORE.value):
+            if job.get("origin") != RecordingOrigin.INTEREST.value:
                 continue
             if not self._store.cancel_job(job["id"]):
                 continue
@@ -963,7 +953,7 @@ class Recorder:
             raise Conflict("Only future scheduled recordings can be cancelled here")
         if not self._store.cancel_job(recording_id):
             raise Conflict("Recording is no longer scheduled")
-        if job.get("origin") in (RecordingOrigin.INTEREST.value, RecordingOrigin.EXPLORE.value):
+        if job.get("origin") == RecordingOrigin.INTEREST.value:
             self._store.add_exclusion(
                 job["title"], job["channel_id"], job["broadcast_start"],
                 job["end"] + _EXCLUSION_GRACE,
