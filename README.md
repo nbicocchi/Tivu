@@ -19,7 +19,7 @@ From the repository root, with Docker Engine and Compose:
 ./launch.sh
 ```
 
-The launcher uses CPU encoding and stores Tivu data in `tivu-data/` next to the script. VAAPI and NVIDIA remain available through `compose.vaapi.yaml` and `compose.nvidia.yaml`; this machine's local VAAPI setup is kept in the ignored `launch.local.sh`.
+The launcher uses CPU encoding and stores Tivu data in `tivu-data/` next to the script. VAAPI and NVIDIA remain available through `compose.vaapi.yaml` and `compose.nvidia.yaml`.
 
 All encoder variants publish verified H.264/AAC MP4 with fast-start metadata. View the active encoder, queue and source freshness under Settings → Advanced.
 
