@@ -17,6 +17,9 @@ async function main() {
     assert.match(await cardM3u.getAttribute('href'), /^\/api\/media\/.+\/playlist$/);
     await page.locator('#home-browser .poster-reroll-btn').first().waitFor();
 
+    await page.locator('#recording-toggle').waitFor();
+    assert.equal(await page.locator('#recording-toggle').getAttribute('aria-pressed'), 'false');
+
     const status = await page.request.get(new URL('/api/status', page.url()).href);
     const { version } = await status.json();
     const badge = page.locator('#wordmark #app-version');

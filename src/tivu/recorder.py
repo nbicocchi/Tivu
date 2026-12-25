@@ -77,6 +77,8 @@ _ENCODING = Status.ENCODING.value
 _ENRICHING = Status.ENRICHING.value
 _READY = Status.READY.value
 _FAILED = Status.FAILED.value
+_PAUSED_STOP_REASON = "Recording stopped by pause"
+_PAUSED_MISSED_REASON = "Recording missed: recording paused"
 
 
 def _finite_number(value):
@@ -109,6 +111,8 @@ class Recorder:
     def __init__(self, config, store=None):
         self._config = config
         self._store = store if store is not None else Store(config["storage"]["database"])
+        self._pause_lock = threading.RLock()
+        self._recording_paused = self._store.meta_get("recording_paused") == "1"
         storage = config["storage"]
         self._artwork = Artwork(storage["artwork_directory"])
         self._files = LibraryFiles(storage["recordings_directory"])
@@ -1084,6 +1088,23 @@ class Recorder:
             "now": now,
         }
 
+    def set_recording_paused(self, paused, now=None):
+        if type(paused) is not bool:
+            raise ValueError("paused must be true or false")
+        now = time.time() if now is None else now
+        with self._pause_lock:
+            self._recording_paused = paused
+            self._store.meta_set("recording_paused", "1" if paused else "0")
+            if paused:
+                for job in self._store.jobs_by_stage(_RECORDING):
+                    self._store.update_job_if(
+                        job["id"], (_RECORDING,), stage=_FAILED,
+                        error=_PAUSED_STOP_REASON, outcome=now, updated=now,
+                        progress=None, stopped=1,
+                    )
+        _LOG.info("Recordings %s", "paused" if paused else "resumed")
+        return {"ok": True, "paused": paused}
+
     def stop_job(self, job_id, now=None):
         now = time.time() if now is None else now
         if not isinstance(job_id, str) or not 1 <= len(job_id) <= 100:
@@ -1143,6 +1164,7 @@ class Recorder:
         suspended = self._suspended_reason or self._library.storage_suspended(cap, reserve, now)
         return {
             "version": release_version(),
+            "recording_paused": self._recording_paused,
             "timezone": settings["timezone"],
             "countries": list(settings.get("countries") or []),
             "storage": {
@@ -1347,6 +1369,10 @@ class Recorder:
             start = float(job["start"])
             if start > now:
                 continue
+            with self._pause_lock:
+                if self._recording_paused:
+                    self._fail_job(job["id"], _PAUSED_MISSED_REASON, now)
+                    continue
             if float(job["end"]) <= now or float(job["broadcast_end"]) <= now:
                 self._fail_job(job["id"], "Recording missed: capture window ended", now)
                 continue
@@ -1360,7 +1386,11 @@ class Recorder:
             if blocked:
                 self._fail_job(job["id"], f"Recording missed: {blocked}", now)
                 continue
-            self._launch_capture(job, now)
+            with self._pause_lock:
+                if self._recording_paused:
+                    self._fail_job(job["id"], _PAUSED_MISSED_REASON, now)
+                    continue
+                self._launch_capture(job, now)
 
     def _launch_capture(self, job, now):
         job_id = job["id"]

@@ -72,6 +72,7 @@
     openGuide: $('open-guide'),
     openActivity: $('open-activity'),
     openSettings: $('open-settings'),
+    recordingToggle: $('recording-toggle'),
     views: {
       [VIEW.LIBRARY]: $('view-library'),
       [VIEW.COLLECTION]: $('view-collection'),
@@ -331,17 +332,6 @@
       updateActivityPolling();
     } else {
       stopActivityPolling();
-    }
-    if (statusTimer !== null) {
-      window.clearInterval(statusTimer);
-      statusTimer = null;
-    }
-    if (view === VIEW.SETTINGS) {
-      statusTimer = window.setInterval(() => {
-        if (!document.hidden) {
-          T.loadStatus().then(buildServiceStatus).catch(() => null);
-        }
-      }, ACTIVITY_POLL_MS);
     }
     if (view === VIEW.LIBRARY) {
       T.loadHome().then(renderHome).catch(() => null);
@@ -3407,6 +3397,7 @@
 
   function bindHeader() {
     els.wordmark.addEventListener('click', goLibrary);
+    els.recordingToggle.addEventListener('click', toggleRecordingPaused);
     els.openGuide.addEventListener('click', openGuide);
     els.openActivity.addEventListener('click', () => {
       if (state.view === VIEW.ACTIVITY) {
@@ -3648,6 +3639,44 @@
 
   /* ---------- Startup ---------- */
 
+  function renderRecordingToggle() {
+    const paused = Boolean(state.status && state.status.recording_paused);
+    els.recordingToggle.classList.toggle('is-paused', paused);
+    els.recordingToggle.setAttribute('aria-pressed', String(paused));
+    const label = paused
+      ? 'Recording paused — click to resume'
+      : 'Recordings active — click to pause';
+    els.recordingToggle.setAttribute('aria-label', label);
+    els.recordingToggle.title = label;
+  }
+
+  async function toggleRecordingPaused() {
+    if (els.recordingToggle.disabled) {
+      return;
+    }
+    const paused = Boolean(state.status && state.status.recording_paused);
+    els.recordingToggle.disabled = true;
+    try {
+      const result = await api.setRecordingPaused(!paused);
+      if (state.status) {
+        state.status.recording_paused = Boolean(result && result.paused);
+      }
+      await T.loadStatus().catch(() => null);
+      renderVersion();
+      renderRecordingToggle();
+      if (state.view === VIEW.SETTINGS) {
+        buildServiceStatus();
+      }
+      if (state.view === VIEW.ACTIVITY) {
+        refreshActivity(true);
+      }
+    } catch (error) {
+      /* Keep the current recording state on failure. */
+    } finally {
+      els.recordingToggle.disabled = false;
+    }
+  }
+
   function renderVersion() {
     const version = state.status && state.status.version;
     if (version) {
@@ -3683,6 +3712,7 @@
       showHomeLoadError(reason && reason.message);
     }
     renderVersion();
+    renderRecordingToggle();
     return results;
   }
 
@@ -3713,6 +3743,18 @@
     bindLive();
     window.addEventListener('resize', handleResize, { passive: true });
     await loadAppData();
+    statusTimer = window.setInterval(() => {
+      if (document.hidden) {
+        return;
+      }
+      T.loadStatus().then(() => {
+        renderVersion();
+        renderRecordingToggle();
+        if (state.view === VIEW.SETTINGS) {
+          buildServiceStatus();
+        }
+      }).catch(() => null);
+    }, ACTIVITY_POLL_MS);
   }
 
   init();

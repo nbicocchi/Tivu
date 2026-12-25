@@ -40,6 +40,7 @@ The normal experience is a single **My Library** home screen. Secondary views ar
 | Header element | Behavior |
 | --- | --- |
 | Tivu wordmark and running version | Return to My Library. |
+| Recording control | Shows active or paused state; click toggles global recording pause. |
 | Pulse / activity icon | Open the recording Activity view. |
 | Calendar / guide icon | Open the text-based TV Guide. |
 | Settings gear | Open the Settings panel. |
@@ -124,6 +125,16 @@ Favorites is an ordinary home collection, not a separate navigation tab. Provide
 ### UI-13 — TV Series
 
 TV Series is a special home collection of series, using series artwork and title plus the number of episodes currently retained. The TV Series collection first lists series groups; opening a series shows a responsive grid of its existing recordings using standard media cards and direct playback. Sort by known season/episode when both are available, otherwise by recording date. Player details show series title and `SxxExx` when both season and episode are known. Do not invent missing episode data. Only recordings with reliable series identity are grouped (see BE-09); other content remains in ordinary genre collections, including Other. No separate series management, subscriptions or per-series retention.
+
+### UI-14 — Recording status and pause control
+
+The header has a dedicated recording control separate from the Activity icon with exactly two states:
+
+- Active (not paused): red button background and filled red dot, tooltip/accessible label “Recordings active — click to pause”.
+- Paused: warning-tone button background and pause-bars icon, tooltip/accessible label “Recording paused — click to resume”.
+- Clicking toggles the global persisted pause state with no confirmation dialog and no success toast. Pulsing stops under `prefers-reduced-motion`; state is conveyed by both icon/shape and colour.
+
+Pausing immediately stops all active `recording` captures, discards partial staging files and marks those jobs Failed with reason “Recording stopped by pause”. Verifying, Encoding and Finalizing jobs continue because they use no network. While paused, the scheduler launches no captures; scheduled jobs whose start passes during pause fail as “Recording missed: recording paused”. Future scheduled jobs run normally after resume. Pause state is shared across clients and persists across restarts.
 
 ## 5. TV Guide
 
@@ -315,6 +326,7 @@ Cancellation deletes a scheduled job immediately, or a series rule and its futur
 5. **Finalize (`enriching`):** validates the encoded file again, builds the media row from the job snapshot, generates frame/fallback artwork, moves the MP4 into `recordings/<job>.mp4`, inserts the media row and marks the job `ready` in one SQLite transaction. Metadata failure is retried once by the enrichment worker; encoding failure is terminal.
 6. **Publish:** media is exposed through Library/Player only after the transaction succeeds. Job id maps to media id `m-` + suffix (or generated uuid).
 7. **Clean:** staging capture, logs and `.encoding` files are removed on success, failure or cancellation. Successful publication removes only temporary sidecars.
+8. **Pause:** global pause is persisted in `meta.recording_paused`; while set, `_launch_due` launches nothing and fails due jobs as missed. Toggling pause stops every active `recording` job with Failed “Recording stopped by pause” and discards its staging files (`_poll_captures` kills the capture and cleans); local verifying/encoding/finalizing stages continue.
 
 Workers are separate daemon threads (`scheduler`, `verify`, `encode`, `enrich`, `sources`, `maintenance`), not HTTP requests. Job stage/progress/error/attempts/times and temp path are durable. On startup `Recorder._recover` reconciles: removes staging files not belonging to active jobs, prunes expired programmes/activity/exclusions, marks interrupted `recording` jobs Failed, marks already-started `scheduled` jobs Failed as missed without starting them late, recovers a complete validated encoded file from `encoding` to `enriching`, resumes `verifying`/`encoding` when capture exists, restores or fails `enriching` when staging/library files are missing, and reconciles the media catalog against local files. Idempotent retries never duplicate media because `media.origin_job_id` is unique.
 
@@ -360,7 +372,7 @@ Tables:
 
 | Table | Core columns |
 | --- | --- |
-| `meta` | `key`, `value` — `schema_version`, `guide_fingerprint`. |
+| `meta` | `key`, `value` — `schema_version`, `guide_fingerprint`, `recording_paused` (`0`/`1`). |
 | `settings` | Single row `id=1`: `countries` JSON, `timezone` (default `Europe/Rome`), `auto_record` (default 1), `query`, `storage_cap_bytes` (default 100 GB), `start_padding_seconds` / `end_padding_seconds` (default 120), `max_parallel` (default 4), `theme` (`system`), `ai_provider` (`openai-compatible`), `ai_model`, `ai_endpoint`, `guide_refresh_pending`, `revision`, `created`, `updated`. Encoder and quality are not stored. |
 | `channels` | `id` (upstream tvg-id or stream hash), `upstream_id`, `name`, `country`, `streams` JSON, `logo_path`, `logo_source`, `guide_id`, `guide_site`, `guide_site_id`, `guide_lang`, `state` (`enabled`/`disabled`), `updated_at`. |
 | `programmes` | `id` (`p-`+SHA-1), `channel_id`, `start`, `end` UTC, `title`, `original_title`, `description`, `year`, `categories` JSON, `language`, `subtitle`, `season`, `episode`, `episode_num`, `updated_at`. |
@@ -427,10 +439,11 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | GET `/api/activity` | Active and two-day terminal jobs (scheduled excluded), progress/error/encoder/flags, `summary` and `counts` with active/finished/failed, `timezone`, `now`. |
 | POST `/api/activity/{job_id}/stop` | Recording or encoding only; marks Failed immediately with user-stopped reason. Other stages 409. |
 | POST `/api/activity/{job_id}/finish` | Recording with live capture only; closes capture cleanly to continue pipeline; otherwise 409. |
+| PUT `/api/recording/paused` | JSON `{paused: boolean}`; persists global pause state, immediately fails active recording jobs with reason “Recording stopped by pause” when pausing, returns `{ok,paused}`. |
 | GET/PUT `/api/settings` | Revision-aware read/save. GET returns saved fields plus `revision`, `ai_api_key_set`, `ai_configured`, `storage`, `storage.slider_max_gb`, `guide_refresh_pending`, `encoder`, `output_format`, `options` (countries, timezones, themes, storage bounds, max parallel/padding limits, encoder, output format), never the secret. PUT requires matching integer `revision`, rejects unknown keys, validates all fields; `ai_api_key` write-only (blank ignored); `confirm_storage_reduction` required to lower cap below usage; revision mismatch 409. |
-| GET `/api/status` | Version, timezone/countries, storage usage/suspension/reserve, source status entries, guide freshness summary, AI configured/available/curation error/running, queue stage counts, encoder, output format and `now`. |
+| GET `/api/status` | Version, `recording_paused`, timezone/countries, storage usage/suspension/reserve, source status entries, guide freshness summary, AI configured/available/curation error/running, queue stage counts, encoder, output format and `now`. |
 
-The browser polls Activity every 3 seconds while open and status every 3 seconds while Settings is open (only when the tab is visible); guide requests use tokens to ignore stale responses, and settings edits are not overwritten by status refreshes. Progress is sent periodically and on lifecycle events. External source/artwork/provider calls remain server-side; browser requests are same-origin local assets/API. Startup loads settings, library and status only; channel lists load when Live TV or Guide opens. Gzip compresses eligible responses of at least 500 bytes when accepted; paths under `/api/artwork/` and `/api/media/` and image/video suffixes are left uncompressed. M3U output sanitizes whitespace and quotes and uses only an enabled channel's validated stream; there is no live proxy or runtime transcoding.
+The browser polls Activity every 3 seconds while open and status every 3 seconds globally while the tab is visible (header recording control and Settings service status); guide requests use tokens to ignore stale responses, and settings edits are not overwritten by status refreshes. Progress is sent periodically and on lifecycle events. External source/artwork/provider calls remain server-side; browser requests are same-origin local assets/API. Startup loads settings, library and status only; channel lists load when Live TV or Guide opens. Gzip compresses eligible responses of at least 500 bytes when accepted; paths under `/api/artwork/` and `/api/media/` and image/video suffixes are left uncompressed. M3U output sanitizes whitespace and quotes and uses only an enabled channel's validated stream; there is no live proxy or runtime transcoding.
 
 ## 16. Security, operation and failure handling
 
@@ -458,7 +471,7 @@ Startup (`runtime.main`) checks FFmpeg/FFprobe, verifies the selected encoder ca
 
 Tests use local fixtures/mocked external endpoints; no third-party streams or paid AI calls. Current automated coverage:
 
-- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter and accent folding, TMDB rejection, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, channel and media M3U attachments, settings validation/revision/secrets, Host/Origin/JSON/body/path checks and symlink rejection, previous and incompatible schema rejection, untracked files untouched, Activity retention/order/missed/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure and per-batch IDs, LLM retry/OpenCode session header, portrait/midpoint poster and WebP logo extraction, poster re-roll replacement, H.264/AAC output validation/finalization, VAAPI decode/fallback templates, direct HLS stream selection/PMT merge, fallback publication and restart with fixture stream.
+- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter and accent folding, TMDB rejection, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, channel and media M3U attachments, settings validation/revision/secrets, Host/Origin/JSON/body/path checks and symlink rejection, previous and incompatible schema rejection, untracked files untouched, Activity retention/order/missed/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, recording pause stop/discard/block/persist/resume, curation validation/replacement/failure and per-batch IDs, LLM retry/OpenCode session header, portrait/midpoint poster and WebP logo extraction, poster re-roll replacement, H.264/AAC output validation/finalization, VAAPI decode/fallback templates, direct HLS stream selection/PMT merge, fallback publication and restart with fixture stream.
 - `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata and exploration controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
 
 Retained acceptance criteria:
@@ -471,13 +484,14 @@ Retained acceptance criteria:
 | A-04 | Schedule short fixture stream; observe actual persistent Activity stages. Stop recording/encoding => failed; no unverified/raw publication. Restart at each stage without duplicate media. |
 | A-05 | Encode non-MP4/non-AAC input and verify H.264/AAC MP4, 8-bit 4:2:0, fast-start. Reject broken output; test CPU and available hardware separately. |
 | A-06 | Completed recording uses EPG metadata, the validated AI genre or Other, and produces a video frame or local placeholder artwork; no external metadata traffic. |
-| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Continue Watching by last progress, home media collections by added order newest first, Favorites by active expiry and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
+| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Continue Watching by last progress, home media collections by added order newest first, Favorites by permanent favorite status and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
 | A-08 | GET/HEAD/full and partial Range responses, seeking, resume, deletion and unavailable file behavior are correct. M3U downloads only for enabled channels with available streams and READY media. |
 | A-09 | With differently sized media files, at 90% or above of cap delete oldest eligible recordings until strictly below 80%; preserve active jobs/playback and favorites, suspend capture if space cannot be reclaimed. Favorite add/remove persists across restart and favorites never expire. Reconciliation removes stale references safely; artwork cleanup preserves shared assets. |
 | A-10 | Verify home cards, Favorites and TV Series, grid/search cards, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
 | A-11 | Trusted-LAN clients use the service without login; test invalid IDs/path traversal, secret redaction, invalid host/origin, untrusted metadata input and bounded network/file downloads. |
 | A-12 | Start independently of the previous release. Reject its database without modifying it and do not import untracked recordings. No removed prototype/reference directory is required. |
 | A-13 | Simulate repeated refresh/record/delete cycles and clock advancement: past guide rows and obsolete channels disappear, Finished/Failed Activity expires after two days including across restart, active jobs remain, media survives Activity pruning, deleted media leaves no tombstone, and artwork cleanup preserves shared assets. |
+| A-14 | Pause immediately stops active captures and discards partials, blocks queued launches, persists across restart, shows header state, and resumes future scheduled recordings without toast or confirmation. |
 
 ## 18. Current delivery state and upgrade rules
 

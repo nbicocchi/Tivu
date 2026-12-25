@@ -281,6 +281,53 @@ svg.icon {
   color: var(--accent);
 }
 
+.recording-toggle,
+.recording-toggle:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  border-color: transparent;
+}
+
+.recording-toggle .recording-glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 4px var(--danger-soft);
+  animation: recording-pulse 1.6s ease-in-out infinite;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.recording-toggle.is-paused,
+.recording-toggle.is-paused:hover {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+  border-color: transparent;
+}
+
+.recording-toggle.is-paused .recording-glyph {
+  width: 11px;
+  height: 13px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(
+    to right,
+    currentColor 0 35%,
+    transparent 35% 65%,
+    currentColor 65% 100%
+  );
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes recording-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 /* ---------- Main / views ---------- */
 
 main {

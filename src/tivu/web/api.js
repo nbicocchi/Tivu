@@ -140,6 +140,9 @@
     finishJob(id) {
       return request('POST', '/api/activity/' + encodeURIComponent(id) + '/finish', {});
     },
+    setRecordingPaused(paused) {
+      return request('PUT', '/api/recording/paused', { paused: Boolean(paused) });
+    },
     settings() {
       return request('GET', '/api/settings');
     },

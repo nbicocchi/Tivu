@@ -538,6 +538,14 @@ def create_app(recorder, hosts=()):
     def activity_finish(job_id: str):
         return recorder.finish_recording(job_id)
 
+    @app.put("/api/recording/paused")
+    def recording_paused(payload: dict):
+        _json_object(payload)
+        paused = payload.get("paused")
+        if type(paused) is not bool:
+            raise ValueError("paused must be true or false")
+        return recorder.set_recording_paused(paused)
+
     # ---- settings / status -------------------------------------------------
 
     @app.get("/api/settings")

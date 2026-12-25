@@ -115,6 +115,71 @@ class RecorderTest(unittest.TestCase):
             "test.us", "http://localhost", self.now,
         )[0])
 
+    def test_recording_pause_stops_captures_and_blocks_launch(self):
+        recorder = Recorder(self.config, self.store)
+        staging = Path(self.config["storage"]["staging_directory"])
+        partial = staging / "active.capture.mkv"
+        partial.write_bytes(b"partial")
+        self.store.create_job({
+            "id": "active", "title": "Active", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": self.now - 10, "end": self.now + 60,
+            "broadcast_start": self.now - 10, "broadcast_end": self.now + 50,
+            "stage": "recording", "temp_path": partial.name,
+            "created": self.now, "updated": self.now,
+        })
+        self.store.create_job({
+            "id": "due", "title": "Due", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": self.now - 1, "end": self.now + 60,
+            "broadcast_start": self.now - 1, "broadcast_end": self.now + 59,
+            "stage": "scheduled", "created": self.now, "updated": self.now,
+        })
+
+        class FakeCapture:
+            reason = None
+
+            def stop(self, reason):
+                self.reason = reason
+
+            def poll(self):
+                return 1
+
+        capture = FakeCapture()
+        recorder._active_captures["active"] = {"capture": capture, "end": self.now + 60}
+        result = recorder.set_recording_paused(True, self.now)
+        self.assertTrue(result["paused"])
+        self.assertTrue(recorder.status(self.now)["recording_paused"])
+        active = self.store.job("active")
+        self.assertEqual(active["stage"], "failed")
+        self.assertEqual(active["error"], "Recording stopped by pause")
+        self.assertEqual(active["stopped"], 1)
+        recorder._poll_captures(self.now)
+        self.assertEqual(capture.reason, "stopped")
+        self.assertNotIn("active", recorder._active_captures)
+        self.assertFalse(partial.exists())
+
+        with patch.object(recorder._captures, "start") as start_capture:
+            recorder._launch_due(self.now)
+            start_capture.assert_not_called()
+        due = self.store.job("due")
+        self.assertEqual(due["stage"], "failed")
+        self.assertEqual(due["error"], "Recording missed: recording paused")
+        self.assertTrue(Recorder(self.config).status(self.now)["recording_paused"])
+
+        self.assertFalse(recorder.set_recording_paused(False, self.now)["paused"])
+        self.store.create_job({
+            "id": "after", "title": "After", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": self.now, "end": self.now + 60,
+            "broadcast_start": self.now, "broadcast_end": self.now + 60,
+            "stage": "scheduled", "created": self.now, "updated": self.now,
+        })
+        with patch.object(recorder._captures, "start", return_value=FakeCapture()) as start_capture:
+            recorder._launch_due(self.now)
+            start_capture.assert_called_once()
+        self.assertEqual(self.store.job("after")["stage"], "recording")
+
     def test_disabling_channel_cancels_scheduled_jobs(self):
         recorder = Recorder(self.config, self.store)
         start = self.now + 600
@@ -319,6 +384,19 @@ class RecorderTest(unittest.TestCase):
         self.assertTrue(json.loads(body)["ai_api_key_set"])
         self.assertNotIn(b"fixture-secret", body)
         self.assertEqual(self.store.credential("ai_api_key"), "fixture-secret")
+        status, _, body = request(
+            "PUT", "/api/recording/paused",
+            {"Content-Type": "application/json"}, b'{"paused":true}',
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["paused"])
+        self.assertTrue(json.loads(request("GET", "/api/status")[2])["recording_paused"])
+        status, _, body = request(
+            "PUT", "/api/recording/paused",
+            {"Content-Type": "application/json"}, b'{"paused":false}',
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["paused"])
 
     def test_previous_database_is_rejected(self):
         database = Path(self.config["storage"]["database"]).with_name("previous.sqlite")
