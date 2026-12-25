@@ -116,6 +116,33 @@ class RecorderTest(unittest.TestCase):
             "test.us", "http://localhost", self.now,
         )[0])
 
+    def test_disabling_channel_cancels_scheduled_jobs(self):
+        recorder = Recorder(self.config, self.store)
+        start = self.now + 600
+        self.store.replace_programmes([{
+            "id": "disabled-channel-programme", "title": "Fixture",
+            "channel_id": "test.us", "start": start, "end": start + 60,
+        }], self.now)
+        job_id = recorder.schedule("disabled-channel-programme", now=self.now)["id"]
+        recorder.set_channel_state("test.us", ChannelState.DISABLED, self.now)
+        self.assertIsNone(self.store.job(job_id))
+
+    def test_launch_drops_scheduled_jobs_on_disabled_channel(self):
+        recorder = Recorder(self.config, self.store)
+        self.store.set_channel_state("test.us", ChannelState.DISABLED.value, self.now)
+        start = self.now + 10
+        self.store.create_job({
+            "id": "stale-disabled", "title": "Stale", "channel_id": "test.us",
+            "channel_name": "Fixture", "stream_url": "https://example.com/fixture.ts",
+            "start": start, "end": start + 60, "broadcast_start": start,
+            "broadcast_end": start + 60, "stage": "scheduled",
+            "created": self.now, "updated": self.now,
+        })
+        with patch.object(recorder._captures, "start") as start_capture:
+            recorder._launch_due(self.now)
+            start_capture.assert_not_called()
+        self.assertIsNone(self.store.job("stale-disabled"))
+
     def test_guide_live_now_filter(self):
         recorder = Recorder(self.config, self.store)
         self.store.replace_programmes([

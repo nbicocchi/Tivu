@@ -1002,9 +1002,16 @@ class Recorder:
         channel = self._store.set_channel_state(channel_id, state.value, now)
         if channel is None:
             raise KeyError("Channel not found")
+        if state is ChannelState.DISABLED:
+            self._cancel_channel_schedules(channel_id)
         self._sources.sync_grabber()
         _LOG.info("Channel %s: %s", channel_id, channel["state"])
         return {"ok": True, "id": channel_id, "enabled": state is ChannelState.ENABLED}
+
+    def _cancel_channel_schedules(self, channel_id):
+        for job in self._store.jobs_by_stage(_SCHEDULED):
+            if job.get("channel_id") == channel_id:
+                self._store.cancel_job(job["id"])
 
     # ---- activity / stop ----------------------------------------------------
 
@@ -1333,6 +1340,10 @@ class Recorder:
         for job in jobs:
             if self._stop_event.is_set():
                 return
+            channel = self._store.channel(job["channel_id"])
+            if channel is None or channel.get("state") != "enabled":
+                self._store.cancel_job(job["id"])
+                continue
             start = float(job["start"])
             if start > now:
                 continue
