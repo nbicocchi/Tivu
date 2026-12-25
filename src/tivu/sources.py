@@ -15,7 +15,6 @@ from .domain import HTTP_SCHEMES
 from .genres import normalize_word
 
 _GZIP_MAGIC = b"\x1f\x8b"
-_M3U_HEADER = "#EXTM3U"
 _M3U_PREFIX = "#EXTINF:"
 _STREAM_PREFIXES = ("http://", "https://")
 _QUALITY_RE = re.compile(r"\((\d{3,4})p\)", re.I)

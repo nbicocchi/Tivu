@@ -14,7 +14,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
 
 from tivu.artwork import Artwork
 from tivu.configuration import load_config
@@ -144,16 +143,6 @@ class RecorderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unknown setting"):
                 recorder.save_settings(payload)
         self.assertEqual(self.store.credential("tmdb_api_key"), "")
-
-    def test_legacy_credentials_file_migrates_to_database(self):
-        config_dir = Path(self.config["storage"]["config_directory"])
-        config_dir.mkdir(parents=True, exist_ok=True)
-        legacy = config_dir / "credentials.json"
-        legacy.write_text(json.dumps({"ai_api_key": "legacy-key"}))
-        recorder = Recorder(self.config, self.store)
-        self.assertTrue(recorder.get_settings()["ai_api_key_set"])
-        self.assertEqual(self.store.credential("ai_api_key"), "legacy-key")
-        self.assertFalse(legacy.exists())
 
     def test_country_playlist_codes(self):
         source = SourceService(self.config, self.store)
@@ -302,8 +291,6 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["ai_api_key_set"])
         self.assertNotIn(b"fixture-secret", body)
-        credentials = Path(self.config["storage"]["config_directory"]) / "credentials.json"
-        self.assertFalse(credentials.exists())
         self.assertEqual(self.store.credential("ai_api_key"), "fixture-secret")
 
     def test_previous_database_is_rejected(self):
@@ -318,6 +305,20 @@ class RecorderTest(unittest.TestCase):
             Store(database)
         self.assertEqual(database.read_bytes(), original)
         self.assertEqual(list(database.parent.glob("previous*")), [database])
+
+    def test_incompatible_schema_version_is_rejected(self):
+        database = Path(self.config["storage"]["database"]).with_name("old-schema.sqlite")
+        with closing(sqlite3.connect(database)) as old:
+            old.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            old.execute("CREATE TABLE settings(id INTEGER PRIMARY KEY)")
+            old.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY)")
+            old.execute("CREATE TABLE media(id TEXT PRIMARY KEY)")
+            old.execute("INSERT INTO meta VALUES('schema_version','6')")
+            old.commit()
+        original = database.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "Use a new data directory"):
+            Store(database)
+        self.assertEqual(database.read_bytes(), original)
 
     def test_existing_files_are_not_imported(self):
         recordings = Path(self.config["storage"]["recordings_directory"])
@@ -668,8 +669,7 @@ class RecorderTest(unittest.TestCase):
             "start": self.now + 60 + index, "end": self.now + 120 + index,
         } for index in range(30)]
         interest, discover = Curator(llm).select(
-            "drama", programmes, zone=ZoneInfo("UTC"),
-            now=self.now, max_candidates=3000, exploration=30,
+            "drama", programmes, now=self.now, max_candidates=3000, exploration=30,
         )
         self.assertEqual(len(interest), 15)
         self.assertEqual(len(discover), 15)
@@ -892,76 +892,6 @@ class RecorderTest(unittest.TestCase):
         finally:
             run.stop()
             run.cleanup()
-
-    def test_capture_follows_hls_program_changes(self):
-        from tivu.capture_driver import Capture
-
-        staging = Path(self.config["storage"]["staging_directory"])
-        staging.mkdir(parents=True, exist_ok=True)
-        stream_dir = staging.parent / "hls-program-change"
-        stream_dir.mkdir()
-        for name, size, extra in (
-            ("a.ts", "640x360", []),
-            ("b.ts", "1280x720", [
-                "-mpegts_start_pid", "512",
-                "-mpegts_pmt_start_pid", "4608",
-                "-mpegts_service_id", "2",
-            ]),
-        ):
-            subprocess.run([
-                "ffmpeg", "-v", "error", "-y",
-                "-f", "lavfi", "-i", f"testsrc2=s={size}:r=25",
-                "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1",
-                "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", *extra, "-f", "mpegts", str(stream_dir / name),
-            ], check=True, timeout=20)
-        (stream_dir / "media.m3u8").write_text(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
-            "#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1.0,\na.ts\n"
-            "#EXTINF:1.0,\nb.ts\n#EXT-X-ENDLIST\n"
-        )
-        (stream_dir / "master.m3u8").write_text(
-            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,"
-            "RESOLUTION=640x360\nmedia.m3u8\n"
-        )
-
-        class Handler(SimpleHTTPRequestHandler):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, directory=stream_dir, **kwargs)
-
-            def log_message(self, *_args):
-                pass
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        worker = Thread(target=server.serve_forever)
-        worker.start()
-        self.addCleanup(worker.join)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        url = f"http://127.0.0.1:{server.server_port}/master.m3u8"
-        output = staging / "hls-probe.capture.mkv"
-        from tivu.safe_http import fetch_url as real_fetch_url
-
-        with patch(
-            "tivu.hls_driver.fetch_url",
-            side_effect=lambda target, **kwargs: real_fetch_url(
-                target, private_access=Toggle.ON, **kwargs,
-            ),
-        ):
-            capture = Capture(output, url, {"id": "hls-probe", "end": time.time() + 20})
-            deadline = time.monotonic() + 10
-            result = None
-            while result is None and time.monotonic() < deadline:
-                result = capture.poll()
-                if result is None:
-                    time.sleep(0.05)
-        self.assertEqual(result, 0)
-        frames = subprocess.run([
-            "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
-            "-show_entries", "stream=nb_read_frames", "-of", "default=nw=1:nk=1",
-            str(output),
-        ], capture_output=True, text=True, check=True).stdout.strip()
-        self.assertEqual(int(frames), 50)
 
     def test_capture_maps_hls_streams_by_type_and_merges_pmt_versions(self):
         from tivu.capture_driver import Capture

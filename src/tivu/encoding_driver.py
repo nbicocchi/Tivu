@@ -180,11 +180,7 @@ class EncodingRun:
         return True
 
     def progress(self):
-        if self._probe is not None:
-            if self._source_info is None:
-                return None
-            return None
-        if not self._duration:
+        if self._probe is not None or not self._duration:
             return None
         return round(max(0.0, min(_PERCENT_MAX, _PERCENT_MAX * self._elapsed / self._duration)), 1)
 

@@ -1,7 +1,6 @@
 """Small structured-output client for OpenAI-compatible and local endpoints."""
 
 import json
-import logging
 import re
 import time
 import uuid
@@ -9,7 +8,6 @@ from urllib.parse import urlsplit
 
 from .safe_http import MAX_TEXT_BYTES, FetchError, fetch_url
 
-_LOG = logging.getLogger(__name__)
 _JSON_TYPE = "application/json"
 _COMPLETIONS_PATH = "/chat/completions"
 _MAX_ATTEMPTS = 3
@@ -17,7 +15,6 @@ _RETRY_DELAYS = (0.8, 2.0)
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 _PROVIDER_ENDPOINTS = {
     "openai-compatible": "https://api.openai.com/v1",
-    "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "ollama": "http://localhost:11434/v1",
 }

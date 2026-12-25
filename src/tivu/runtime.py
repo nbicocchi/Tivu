@@ -58,8 +58,10 @@ def main(cli_error):
         return
     if not shutil.which(FFMPEG_COMMAND):
         cli_error("ffmpeg was not found in PATH")
+        return
     if not shutil.which(FFPROBE_COMMAND):
         cli_error("ffprobe was not found in PATH")
+        return
 
     storage = config["storage"]
     recordings = Path(storage["recordings_directory"]) / _RECORDINGS_LOCK

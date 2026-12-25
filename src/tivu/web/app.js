@@ -13,7 +13,6 @@
 
   const VIEW = T.VIEW;
   const THEME = T.THEME;
-  const GUIDE_PAGE_SIZE = T.GUIDE_PAGE_SIZE;
   const TOAST_MS = T.TOAST_MS;
   const MAX_QUERY_LENGTH = T.MAX_QUERY_LENGTH;
 
@@ -1705,26 +1704,6 @@
     const first = choice.querySelector('.btn');
     if (first) {
       first.focus({ preventScroll: true });
-    }
-  }
-
-  function refreshGuideRow(eventId) {
-    const display = guideDisplayItems().find((entry) => entry.item.id === eventId);
-    const row = findGuideRow(eventId);
-    if (!display || !row) {
-      return;
-    }
-    const action = row.querySelector('.guide-action');
-    const desc = row.querySelector('.guide-desc');
-    const choice = row.querySelector('.record-choice');
-    if (action) {
-      action.innerHTML = guideActionHtml(display.item);
-    }
-    if (desc) {
-      desc.innerHTML = guideDescHtml(display.item);
-    }
-    if (choice) {
-      choice.hidden = true;
     }
   }
 

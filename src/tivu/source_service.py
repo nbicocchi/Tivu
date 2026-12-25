@@ -195,7 +195,7 @@ class SourceService:
             fingerprint = hashlib.sha256(data).hexdigest()
             if self._store.meta_get("guide_fingerprint") == fingerprint:
                 return False
-            _definitions, entries = parse_epg(data, now)
+            _, entries = parse_epg(data, now)
             if not entries:
                 raise SourceError("Guide contains no upcoming programmes")
             matched = match_programmes(entries, channels)
@@ -212,15 +212,3 @@ class SourceService:
             _LOG.warning("Guide refresh failed: %s", error)
             self._store.mark_source(Source.EPG.value, now, str(error))
             return False
-
-    def refresh(self, now=None):
-        now = time.time() if now is None else now
-        channels_ok = self.refresh_channels(now)
-        if self._stopped():
-            return False
-        epg_ok = self.refresh_epg(now)
-        return channels_ok and epg_ok
-
-    def purge_expired(self, now=None):
-        now = time.time() if now is None else now
-        return self._store.purge_expired_programmes(now)

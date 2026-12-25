@@ -58,8 +58,15 @@ class LibraryFiles:
             raise PermissionError("Cannot delete symbolic links")
         path.unlink(missing_ok=True)
 
+
 def _clean(value):
     return " ".join(str(value or "").split())
+
+
+def _m3u_filename(value, fallback):
+    return "".join(
+        char if char.isalnum() or char in "-._" else "-" for char in value
+    ).strip("-")[:60] or fallback
 
 
 class LibraryService:
@@ -494,10 +501,7 @@ class LibraryService:
             f'#EXTINF:{duration_value} tvg-logo="{logo}",{title}\n'
             f"{video}\n"
         )
-        filename = "".join(
-            char if char.isalnum() or char in "-._" else "-" for char in row["title"]
-        ).strip("-")[:60] or "recording"
-        return content, f"{filename}.m3u"
+        return content, f"{_m3u_filename(row['title'], 'recording')}.m3u"
 
     def channel_playlist(self, channel_id, base_url, now):
         if not isinstance(channel_id, str) or not channel_id or len(channel_id) > 200:
@@ -522,10 +526,7 @@ class LibraryService:
             f'#EXTINF:-1 tvg-id="{guide_id}" tvg-logo="{logo}",{name}\n'
             f"{url}\n"
         )
-        filename = "".join(
-            char if char.isalnum() or char in "-._" else "-" for char in channel["name"]
-        ).strip("-")[:60] or "channel"
-        return content, f"{filename}.m3u"
+        return content, f"{_m3u_filename(channel['name'], 'channel')}.m3u"
 
     # ---- storage / reconciliation -------------------------------------------
 
@@ -576,8 +577,8 @@ class LibraryService:
             "media_count": len(rows),
         }
 
-    def storage_suspended(self, cap_bytes, reserve_bytes):
-        usage = self.storage_usage(cap_bytes, time.time())
+    def storage_suspended(self, cap_bytes, reserve_bytes, now=None):
+        usage = self.storage_usage(cap_bytes, now or time.time())
         if usage["filesystem_free_bytes"] < reserve_bytes:
             return "Free disk space is below the reserved margin"
         if usage["used_bytes"] >= cap_bytes * STORAGE_HIGH_WATER:

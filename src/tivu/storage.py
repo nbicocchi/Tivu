@@ -41,7 +41,7 @@ _MEDIA_COLUMNS = {
     "channel_id", "channel_name", "country", "recorded_at", "added_at",
     "broadcast_start", "broadcast_end", "poster_path", "origin", "resume_position",
     "playback_completed", "favorite_until", "series_key", "series_title",
-    "season", "episode", "state", "search_text", "progress_updated_at", "updated_at",
+    "season", "episode", "state", "progress_updated_at", "updated_at",
     "epg_snapshot",
 }
 
@@ -114,32 +114,11 @@ class Store:
         self._check_database()
         with self._write() as db:
             self._create_schema(db)
-            self._upgrade_schema(db)
             db.execute(
                 "INSERT INTO meta(key,value) VALUES('schema_version',?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (str(_SCHEMA_VERSION),),
             )
-
-    @staticmethod
-    def _upgrade_schema(db):
-        stored = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if stored and int(stored[0]) > _SCHEMA_VERSION:
-            raise RuntimeError("Database was created by a newer version of Tivu")
-        columns = {row[1] for row in db.execute("PRAGMA table_info(media)")}
-        if "epg_snapshot" not in columns:
-            db.execute("ALTER TABLE media ADD COLUMN epg_snapshot TEXT NOT NULL DEFAULT '{}'")
-        if "progress_updated_at" not in columns:
-            db.execute("ALTER TABLE media ADD COLUMN progress_updated_at REAL NOT NULL DEFAULT 0")
-            db.execute("UPDATE media SET progress_updated_at=updated_at WHERE updated_at>0")
-        settings_columns = {row[1] for row in db.execute("PRAGMA table_info(settings)")}
-        for column in ("metadata_language", "tmdb_enabled"):
-            if column in settings_columns:
-                try:
-                    db.execute(f"ALTER TABLE settings DROP COLUMN {column}")
-                except sqlite3.OperationalError:
-                    pass
-        db.execute("DROP TABLE IF EXISTS metadata_cache")
 
     def _check_database(self):
         path = Path(self._path).resolve()
@@ -151,10 +130,10 @@ class Store:
             if not tables:
                 return
             if {"meta", "settings", "jobs", "media"} <= tables:
-                version = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-                if version:
+                row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+                if row and row[0] == str(_SCHEMA_VERSION):
                     return
-        raise RuntimeError("This database is not from Tivu Next. Use a new data directory.")
+        raise RuntimeError("This database is not compatible with this version of Tivu. Use a new data directory.")
 
     @contextmanager
     def _write(self):
@@ -325,7 +304,6 @@ class Store:
                 season INTEGER,
                 episode INTEGER,
                 state TEXT NOT NULL DEFAULT 'ready',
-                search_text TEXT NOT NULL DEFAULT '',
                 epg_snapshot TEXT NOT NULL DEFAULT '{}',
                 progress_updated_at REAL NOT NULL DEFAULT 0,
                 updated_at REAL NOT NULL DEFAULT 0
@@ -385,8 +363,6 @@ class Store:
         if row is None:
             return None
         data = dict(row)
-        data.pop("metadata_language", None)
-        data.pop("tmdb_enabled", None)
         data["countries"] = json.loads(data.get("countries") or "[]")
         data["auto_record"] = bool(data["auto_record"])
         data["guide_refresh_pending"] = bool(data["guide_refresh_pending"])
@@ -719,6 +695,9 @@ class Store:
         clean = {key: value for key, value in fields.items() if key in _JOB_COLUMNS}
         if "snapshot" in clean:
             clean["snapshot"] = _json(clean["snapshot"])
+        if not clean:
+            row = self.job(job_id)
+            return row if row and row["stage"] in allowed_stages else None
         placeholders = ",".join("?" for _ in allowed_stages)
         assignments = ", ".join(f"{key}=?" for key in clean)
         with self._write() as db:

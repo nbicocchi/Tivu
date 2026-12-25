@@ -15,6 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from .domain import AiUnavailable, ChannelState, Conflict, Toggle
 from .http_driver import bind_app
+from .release import release_version
 
 _LOG = logging.getLogger(__name__)
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -313,7 +314,7 @@ class _VideoResponse(FileResponse):
 
 def create_app(recorder, hosts=()):
     app = FastAPI(
-        title="Tivu", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None,
+        title="Tivu", version=release_version(), docs_url=None, redoc_url=None, openapi_url=None,
     )
     configured_hosts = _configured_hosts(hosts)
     app.add_middleware(SecurityMiddleware, configured_hosts=configured_hosts)

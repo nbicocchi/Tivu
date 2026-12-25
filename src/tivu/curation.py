@@ -1,11 +1,9 @@
 """Compact programme snapshots and structured LLM selection."""
 
 import json
-import logging
 
 from .genres import GENRES, normalize_genre, normalize_word
 
-_LOG = logging.getLogger(__name__)
 _MAX_DESCRIPTION = 300
 _BATCH_BYTES = 48_000
 _ROW_FIELDS = (
@@ -63,7 +61,7 @@ def _description(value):
     return text[:_MAX_DESCRIPTION - 1].rsplit(" ", 1)[0] + "…"
 
 
-def compact_row(programme, zone):
+def compact_row(programme):
     return {
         "id": programme["id"],
         "title": _clean(programme.get("title")),
@@ -77,7 +75,7 @@ def compact_row(programme, zone):
     }
 
 
-def build_snapshot(programmes, zone, now, limit):
+def build_snapshot(programmes, now, limit):
     """Deduplicate by title and compact upcoming guide rows into a bounded list."""
     rows = []
     seen_titles = set()
@@ -89,7 +87,7 @@ def build_snapshot(programmes, zone, now, limit):
             continue
         if title:
             seen_titles.add(title)
-        rows.append(compact_row(programme, zone))
+        rows.append(compact_row(programme))
         if len(rows) >= limit:
             break
     return rows
@@ -169,12 +167,12 @@ class Curator:
     def __init__(self, llm):
         self._llm = llm
 
-    def select(self, query, programmes, *, zone, now, limit=None, max_candidates, exploration):
+    def select(self, query, programmes, *, now, max_candidates, exploration):
         if not self._llm.available():
             raise RuntimeError("AI is not configured")
         if not str(query or "").strip():
             raise RuntimeError("Enter viewing preferences")
-        rows = build_snapshot(programmes, zone, now, max_candidates)
+        rows = build_snapshot(programmes, now, max_candidates)
         if not rows:
             return [], []
         prompt = (
@@ -203,7 +201,10 @@ class Curator:
             raise RuntimeError("AI selected an unknown programme")
         # Never duplicate a programme across pools.
         discover = [identifier for identifier in discover if identifier not in interest]
-        interest, discover = self._apply_share(interest, discover, exploration)
+        if exploration == 0:
+            discover = []
+        elif exploration == 100:
+            interest = []
         by_id = {row["id"]: row for row in rows}
         return (
             [({**by_id[identifier], "genre": genres.get(identifier, "Other")}, "interest")
@@ -212,19 +213,12 @@ class Curator:
              for identifier in discover],
         )
 
-    def _apply_share(self, interest, discover, exploration):
-        if exploration == 0:
-            return interest, []
-        if exploration == 100:
-            return [], discover
-        return interest, discover
-
-    def discover(self, query, programmes, *, zone, now, limit=None, max_candidates):
+    def discover(self, query, programmes, *, now, max_candidates):
         if not self._llm.available():
             raise RuntimeError("AI is not configured")
         if not str(query or "").strip():
             raise RuntimeError("Enter a discovery query")
-        rows = build_snapshot(programmes, zone, now, max_candidates)
+        rows = build_snapshot(programmes, now, max_candidates)
         if not rows:
             return []
         schema = {

@@ -1,6 +1,5 @@
 """Application facade: settings, sources, curation, jobs and activity."""
 
-import json
 import logging
 import math
 import os
@@ -8,7 +7,7 @@ import shutil
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -111,7 +110,6 @@ class Recorder:
         self._config = config
         self._store = store if store is not None else Store(config["storage"]["database"])
         storage = config["storage"]
-        self._import_legacy_credentials()
         self._artwork = Artwork(storage["artwork_directory"])
         self._files = LibraryFiles(storage["recordings_directory"])
         self._library = LibraryService(self._store, self._files, self._artwork)
@@ -135,22 +133,6 @@ class Recorder:
         self._recover(now)
 
     # ---- configuration helpers ---------------------------------------------
-
-    def _import_legacy_credentials(self):
-        path = Path(self._config["storage"]["config_directory"]) / "credentials.json"
-        if not path.is_file():
-            return
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return
-        key = data.get("ai_api_key") if isinstance(data, dict) else None
-        if isinstance(key, str) and key.strip() and not self._store.credential("ai_api_key"):
-            self._store.set_credential("ai_api_key", key.strip())
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
     def _secret(self, key):
         stored = self._store.credential(key)
@@ -221,17 +203,11 @@ class Recorder:
             except OSError:
                 pass
 
-    def _remove_segments(self, job_id):
-        directory = self._staging / f"{job_id}.capture.mkv.segments"
-        if directory.parent == self._staging and directory.is_dir():
-            shutil.rmtree(directory, ignore_errors=True)
-
     def _cleanup_job_files(self, job):
         job_id = job["id"]
         temp = job.get("temp_path") or ""
         names = {temp, f"{job_id}.capture.mkv", f"{job_id}.capture.mkv.log",
-                 f"{job_id}.capture.mkv.mux", f"{job_id}.mp4",
-                 f"{job_id}.mp4.encoding", f"{job_id}.mp4.encoding.log"}
+                 f"{job_id}.mp4", f"{job_id}.mp4.encoding", f"{job_id}.mp4.encoding.log"}
         for name in names:
             if not name:
                 continue
@@ -239,7 +215,6 @@ class Recorder:
                 self._staging_path(name).unlink(missing_ok=True)
             except (OSError, PermissionError):
                 pass
-        self._remove_segments(job_id)
 
     def _fail_job(self, job_id, reason, now):
         updated = self._store.update_job_if(
@@ -524,33 +499,6 @@ class Recorder:
 
     # ---- sources / curation -------------------------------------------------
 
-    def refresh_now(self, now=None, refresh_ai=Toggle.ON):
-        now = time.time() if now is None else now
-        with self._refresh_lock:
-            if self._stop_event.is_set():
-                return {"channels": False, "guide": False}
-            channels_ok = self._sources.refresh_channels(now)
-            has_channels = bool(self._store.channels())
-            guide_ok = self._sources.refresh_epg(now) if has_channels else False
-            if not has_channels:
-                self._store.mark_source(Source.EPG.value, now, "No channels available")
-            if channels_ok and guide_ok:
-                if self._settings().get("guide_refresh_pending"):
-                    self._store.save_settings_fields({"guide_refresh_pending": False}, now)
-            if channels_ok or guide_ok:
-                self._store.purge_expired_programmes(now)
-            if guide_ok:
-                self._move_manual_jobs(now)
-                self._sync_series_rules(now)
-                if refresh_ai:
-                    settings = self._settings()
-                    if settings.get("auto_record") and str(settings.get("query") or "").strip():
-                        try:
-                            self.run_curation(now)
-                        except Exception as error:
-                            _LOG.warning("Automatic curation failed: %s", error)
-            return {"channels": channels_ok, "guide": guide_ok}
-
     def run_curation(self, now=None):
         now = time.time() if now is None else now
         with self._refresh_lock:
@@ -566,14 +514,13 @@ class Recorder:
             if not llm.configured():
                 self._curation_error = ""
                 return {"skipped": True, "reason": "AI is not configured"}
-            zone = self._zone(settings)
             candidates = self._upcoming_programmes(now)
             curator = Curator(llm)
             self._curation_error = ""
             self._curation_running = True
             try:
                 interest, discover = curator.select(
-                    query, candidates, zone=zone, now=now,
+                    query, candidates, now=now,
                     max_candidates=int(self._config["llm"]["max_programmes"]),
                     exploration=int(settings["exploration"]),
                 )
@@ -671,12 +618,11 @@ class Recorder:
         llm = self._llm()
         if not llm.configured():
             raise AiUnavailable("AI is not configured")
-        settings = self._settings()
         candidates = self._upcoming_programmes(now)
         curator = Curator(llm)
         try:
             rows = curator.discover(
-                query, candidates, zone=self._zone(settings), now=now,
+                query, candidates, now=now,
                 max_candidates=int(self._config["llm"]["max_programmes"]),
             )
         except (LlmError, RuntimeError) as error:
@@ -768,17 +714,11 @@ class Recorder:
     def _parse_day(self, date_text, settings):
         try:
             year, month, day = (int(part) for part in date_text.split("-"))
-            zone = self._zone(settings)
-            start = datetime(year, month, day, tzinfo=zone).timestamp()
-            end = datetime(year, month, day, tzinfo=zone).timestamp()
-            end_dt = datetime.fromtimestamp(start, zone).replace(
-                hour=0, minute=0, second=0, microsecond=0,
-            )
-            from datetime import timedelta
-            end = (end_dt + timedelta(days=1)).timestamp()
+            start = datetime(year, month, day, tzinfo=self._zone(settings))
+            end = start + timedelta(days=1)
         except (ValueError, TypeError, OverflowError):
             raise ValueError("Invalid day filter; use YYYY-MM-DD") from None
-        return start, end
+        return start.timestamp(), end.timestamp()
 
     @staticmethod
     def _parse_bool(value):
@@ -1194,8 +1134,6 @@ class Recorder:
         usage = self._library.storage_usage(cap, now)
         sources = []
         for row in self._store.sources():
-            if row["name"] == "epg_last_checked":
-                continue
             sources.append(dict(row))
         known = {row["name"] for row in sources}
         for name in (Source.CHANNELS.value, Source.EPG.value):
@@ -1205,7 +1143,7 @@ class Recorder:
                 })
         llm = self._llm(settings)
         counts = self._store.job_counts()
-        suspended = self._suspended_reason or self._library.storage_suspended(cap, reserve)
+        suspended = self._suspended_reason or self._library.storage_suspended(cap, reserve, now)
         return {
             "version": release_version(),
             "timezone": settings["timezone"],
@@ -1350,7 +1288,7 @@ class Recorder:
                 capture.stop("completed")
                 code = capture.poll()
             if code is None:
-                self._update_recording_progress(job, active, now)
+                self._update_recording_progress(job, now)
                 continue
             del self._active_captures[job_id]
             if capture.reason in ("stopped", "shutdown"):
@@ -1388,7 +1326,7 @@ class Recorder:
                 self._fail_job(job_id, str(error), now)
                 self._cleanup_job_files(job)
 
-    def _update_recording_progress(self, job, active, now):
+    def _update_recording_progress(self, job, now):
         start = float(job["start"])
         end = float(job["end"])
         if end <= start:
@@ -1616,8 +1554,8 @@ class Recorder:
     def _enrich_job(self, job):
         job_id = job["id"]
         now = time.time()
-        if self._store.media_by_job(job_id) is not None:
-            media = self._store.media_by_job(job_id)
+        media = self._store.media_by_job(job_id)
+        if media is not None:
             self._store.update_job(
                 job_id, stage=_READY, media_id=media["id"], outcome=job.get("outcome") or now,
                 error="", progress=None, temp_path="", updated=now,
@@ -1712,9 +1650,6 @@ class Recorder:
                 key: value for key, value in snapshot.items()
                 if key not in ("stream_url", "stream_candidates")
             },
-            "search_text": normalize_word(" ".join((
-                title, original_title, " ".join(genres), str(release_year or ""), synopsis,
-            ))),
             "updated_at": now,
         }
         self._store.publish_media(media, job_id, now)

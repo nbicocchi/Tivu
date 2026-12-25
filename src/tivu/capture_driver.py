@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 from .domain import FFMPEG_COMMAND
-from .hls_driver import HLS_FALLBACK, HlsCollector
 from .probe_driver import STREAM_PROTOCOLS, MediaProbe
 
 _LOG = logging.getLogger(__name__)
@@ -60,9 +59,6 @@ class Capture:
         self._result = None
         self._probe = MediaProbe(url)
         self._hls = False
-        self._collector = None
-        self._video_ordinal = 0
-        self._audio_ordinal = None
 
     @property
     def reason(self):
@@ -77,12 +73,6 @@ class Capture:
             self._probe.stop()
             self._probe = None
             self._result = 1
-            return
-        if self._collector is not None:
-            if reason in ("stopped", "shutdown"):
-                self._collector.abort()
-            else:
-                self._collector.finish()
             return
         if self._process is None:
             return
@@ -101,30 +91,6 @@ class Capture:
             return self._result
         if self._probe is not None:
             return self._prepare()
-        if self._collector is not None:
-            code = self._collector.poll()
-            if code is None:
-                return None
-            if code == HLS_FALLBACK:
-                self._collector = None
-                try:
-                    self._start(self._video_ordinal, self._audio_ordinal)
-                except OSError as error:
-                    _LOG.error("Capture fallback failed: %s", error)
-                    self._result = 1
-                    return self._result
-                if self._reason == "completed":
-                    try:
-                        self._process.stdin.write(b"q\n")
-                        self._process.stdin.flush()
-                    except (OSError, ValueError):
-                        pass
-                elif self._reason in ("stopped", "shutdown"):
-                    self._process.kill()
-                    self._process.wait()
-                return None
-            self._result = code
-            return code
         if self._stop_time and time.monotonic() - self._stop_time > _STOP_TIMEOUT:
             self._process.kill()
         code = self._process.poll()
@@ -161,21 +127,12 @@ class Capture:
                 _type_ordinal(streams, audio, "audio") if audio is not None else None
             )
             self._hls = "hls" in str(info.get("format", {}).get("format_name", ""))
-            self._video_ordinal = video_ordinal
-            self._audio_ordinal = audio_ordinal
-            if self._hls:
-                self._collector = HlsCollector(self._output, self._url, self._recording)
-                self._collector.start()
-            else:
-                self._start(video_ordinal, audio_ordinal)
+            self._start(video_ordinal, audio_ordinal)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             _LOG.error("Capture preparation failed: %s", error)
             self._result = 1
         finally:
-            if (
-                self._result is not None or self._process is not None
-                or self._collector is not None
-            ):
+            if self._result is not None or self._process is not None:
                 self._probe.stop()
                 self._probe = None
         return self._result
@@ -187,7 +144,7 @@ class Capture:
             "-rw_timeout", str(_STREAM_TIMEOUT_US), "-protocol_whitelist", STREAM_PROTOCOLS,
         ]
         if self._hls:
-            # Reuse streams when Pluto ad breaks change PMT/PIDs mid-run.
+            # Reuse streams when HLS PMT/PID layout changes mid-run.
             command.extend(["-seg_format_options", "merge_pmt_versions=1"])
         command.extend([
             "-i", self._url,

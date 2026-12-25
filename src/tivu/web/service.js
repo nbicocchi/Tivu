@@ -16,9 +16,7 @@
 
   const THEME = Object.freeze({ LIGHT: 'light', DARK: 'dark', SYSTEM: 'system' });
   const MS_PER_SECOND = 1000;
-  const MS_PER_MINUTE = 60 * 1000;
   const SECONDS_PER_MINUTE = 60;
-  const SECONDS_PER_HOUR = 3600;
   const GUIDE_PAGE_SIZE = 20;
   const MEDIA_PAGE_SIZE = 100;
   const LIMITED_COLLECTION_PAGE_SIZE = 24;
@@ -32,7 +30,6 @@
     home: { rows: [], counts: {}, collections: {} },
     channels: { countries: [], available: [] },
     countryNames: Object.create(null),
-    channelNames: Object.create(null),
     library: {
       query: '',
       carouselOffsets: {},
@@ -55,9 +52,6 @@
       mediaId: null,
       media: null,
       originView: VIEW.LIBRARY,
-      originCollection: null,
-      saveTimer: null,
-      lastPosition: 0,
     },
     guide: {
       items: [],
@@ -73,7 +67,6 @@
       channel: 'all',
       genre: 'all',
       scheduledOnly: false,
-      limit: GUIDE_PAGE_SIZE,
       expandedIds: new Set(),
       choiceEventId: null,
       aiQuery: '',
@@ -85,15 +78,10 @@
     activity: {
       jobs: [],
       counts: { active: 0, finished: 0, failed: 0 },
-      timer: null,
       confirmStopId: null,
       scrollY: 0,
-      loading: false,
     },
-    settingsDraft: null,
     settingsReturnView: VIEW.LIBRARY,
-    settingsScrollY: 0,
-    settingsSavedNote: '',
   };
 
   /* ---------- Text and formatting helpers ---------- */
@@ -299,10 +287,6 @@
     (options.countries || []).forEach((item) => {
       state.countryNames[item.code] = item.name;
     });
-    state.channelNames = Object.create(null);
-    (state.channels.available || []).forEach((channel) => {
-      state.channelNames[channel.id] = channel.name;
-    });
   }
 
   function mediaPools() {
@@ -364,26 +348,6 @@
   async function loadStatus() {
     state.status = await api.status();
     return state.status;
-  }
-
-  async function bootstrap() {
-    const results = await Promise.all([
-      loadSettings(),
-      loadHome(),
-      loadChannels(),
-      loadStatus(),
-    ]);
-    return {
-      settings: results[0],
-      home: results[1],
-      channels: results[2],
-      status: results[3],
-    };
-  }
-
-  function resetGuidePaging() {
-    state.guide.limit = GUIDE_PAGE_SIZE;
-    state.guide.choiceEventId = null;
   }
 
   function guideFilterParams() {
@@ -577,8 +541,6 @@
     THEME,
     state,
     MS_PER_SECOND,
-    MS_PER_MINUTE,
-    GUIDE_PAGE_SIZE,
     TOAST_MS,
     MAX_QUERY_LENGTH,
     BYTES_PER_GB,
@@ -604,8 +566,6 @@
     loadHome,
     loadChannels,
     loadStatus,
-    bootstrap,
-    resetGuidePaging,
     loadGuide,
     loadMoreGuide,
     clearGuide,

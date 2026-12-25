@@ -98,7 +98,6 @@ def _storage():
         "recordings_directory": str(root / "recordings"),
         "staging_directory": str(root / "staging"),
         "artwork_directory": str(root / "artwork"),
-        "config_directory": str(root / "config"),
         "reserve_free_gb": _env_float("TIVU_RESERVE_FREE_GB", 1, 0),
     }
 

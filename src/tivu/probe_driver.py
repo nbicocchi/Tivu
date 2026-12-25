@@ -17,7 +17,6 @@ _ERROR_TAIL_BYTES = 4096
 _REQUIRED_VIDEO_CODEC = "h264"
 _REQUIRED_PIXEL_FORMAT = "yuv420p"
 _REQUIRED_AUDIO_CODEC = "aac"
-_REQUIRED_FORMAT = "mov,mp4,m4a,3gp,3g2,mj2"
 STREAM_PROTOCOLS = "http,https,tcp,tls,crypto"
 
 
