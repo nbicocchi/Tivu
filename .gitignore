@@ -36,3 +36,4 @@ chatgpt.json.lock
 
 # Tivu Next runtime data.
 /tivu-data/
+/launch.local.sh

@@ -4,6 +4,8 @@ import json
 import logging
 import re
 import time
+import uuid
+from urllib.parse import urlsplit
 
 from .safe_http import MAX_TEXT_BYTES, FetchError, fetch_url
 
@@ -33,8 +35,6 @@ def _redact(text, key):
 
 
 def _validate_url(url):
-    from urllib.parse import urlsplit
-
     try:
         parts = urlsplit(url)
         _ = parts.port
@@ -56,6 +56,7 @@ class LlmClient:
         self._key = api_key or ""
         self._timeout = timeout
         self._provider = provider
+        self._session = str(uuid.uuid4())
 
     def configured(self):
         if self._endpoint in ("https://api.openai.com/v1", "https://api.anthropic.com/v1") and not self._key:
@@ -64,6 +65,10 @@ class LlmClient:
 
     def available(self):
         return self.configured()
+
+    def _opencode_go(self):
+        parts = urlsplit(self._endpoint)
+        return parts.hostname == "opencode.ai" and parts.path.startswith("/inference/go/")
 
     def generate(self, messages, schema, name="response"):
         if not self.configured():
@@ -84,6 +89,8 @@ class LlmClient:
             },
         }
         headers = {"Content-Type": _JSON_TYPE, "Accept": _JSON_TYPE}
+        if self._opencode_go():
+            headers["x-opencode-session"] = self._session
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
         data = self._send(_COMPLETIONS_PATH, payload, headers)

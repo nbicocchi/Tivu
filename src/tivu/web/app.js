@@ -17,12 +17,6 @@
   const TOAST_MS = T.TOAST_MS;
   const MAX_QUERY_LENGTH = T.MAX_QUERY_LENGTH;
 
-  const CARD_SCOPE = Object.freeze({
-    HOME: 'home',
-    SEARCH: 'search',
-    COLLECTION: 'collection',
-  });
-
   const RECORD_MODE = Object.freeze({ ONCE: 'once', SERIES: 'series' });
   const STAGE_LABELS = Object.freeze({
     scheduled: 'Scheduled',
@@ -38,7 +32,6 @@
   const ROW_NAMES = Object.freeze({
     favorites: 'Favorites',
     continue: 'Continue Watching',
-    recent: 'Recently Added',
     discover: 'Discover',
     live: 'Live TV',
   });
@@ -410,6 +403,13 @@
       + FAVORITE_STAR_PATH + '"></path></svg>';
   }
 
+  function posterRerollButtonHtml(media) {
+    const title = escapeHtml(media.title);
+    return '<button class="poster-reroll-btn" type="button" data-action="poster-reroll" data-id="'
+      + escapeHtml(media.id) + '" aria-label="New poster for ' + title + '" title="New poster">'
+      + '<svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg></button>';
+  }
+
   function favoriteButtonHtml(media) {
     const active = Boolean(media.favorite);
     const title = escapeHtml(media.title);
@@ -513,21 +513,6 @@
       + '</div></div>';
   }
 
-  function detailsPanelHtml(media, scope) {
-    const panelId = 'details-' + scope + '-' + domId(media.id);
-    const id = escapeHtml(media.id);
-    return '<button class="details-toggle" type="button" data-action="toggle-details" data-id="'
-      + id + '" aria-expanded="false" aria-controls="' + escapeHtml(panelId) + '">'
-      + '<span class="details-label">Details</span>'
-      + '<svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>'
-      + '</button>'
-      + '<div class="details-panel" id="' + escapeHtml(panelId) + '" hidden>'
-      + detailsContentHtml(media)
-      + favoriteRowHtml(media)
-      + deleteControlsHtml(media)
-      + '</div>';
-  }
-
   function playerDetailsHtml(media) {
     return '<h2 class="player-details-title">Details</h2>'
       + detailsContentHtml(media)
@@ -535,7 +520,7 @@
       + deleteControlsHtml(media);
   }
 
-  function cardHtml(media, scope) {
+  function cardHtml(media) {
     const progress = clamp(Number(media.progress) || 0, 0, PERCENT_MAX);
     const hasProgress = progress > 0 && progress < PERCENT_MAX && Boolean(media.unfinished);
     const progressLine = hasProgress
@@ -550,14 +535,17 @@
       + '<div class="poster-frame">'
       + '<button class="poster-btn" type="button" data-action="play" data-id="' + id
       + '" aria-label="Play ' + title + '" title="Play ' + title + '">' + posterHtml(media) + '</button>'
-      + favoriteButtonHtml(media)
+      + '<div class="poster-controls">' + posterRerollButtonHtml(media)
+      + favoriteButtonHtml(media) + '</div>'
       + progressLine
       + '</div>'
       + '<div class="card-body">'
       + '<h3 class="card-title"><button class="card-title-btn" type="button" data-action="play" data-id="'
       + id + '">' + title + '</button></h3>'
-      + '<p class="card-meta">' + escapeHtml(meta) + '</p>'
-      + (scope === CARD_SCOPE.HOME ? '' : detailsPanelHtml(media, scope))
+      + '<div class="card-meta-row"><p class="card-meta">' + escapeHtml(meta) + '</p>'
+      + '<a class="card-m3u" href="' + escapeHtml(api.mediaPlaylistUrl(media.id))
+      + '" download aria-label="Download M3U for ' + title + '">'
+      + '<svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>M3U</a></div>'
       + '</div>'
       + '</article>';
   }
@@ -657,7 +645,7 @@
     const isChannels = row.kind === 'channel';
     const renderCard = isChannels
       ? channelCardHtml
-      : row.kind === 'series' ? seriesCardHtml : (media) => cardHtml(media, CARD_SCOPE.HOME);
+      : row.kind === 'series' ? seriesCardHtml : (media) => cardHtml(media);
     const cards = row.items.map(renderCard).join('');
     const carouselClass = isChannels ? 'carousel carousel--channels' : 'carousel';
 
@@ -782,7 +770,7 @@
       + '<h2>Results for “' + escapeHtml(query) + '”</h2>'
       + '<p>' + plural(total, 'recording', 'recordings') + '</p>'
       + '</div>'
-      + '<div class="card-grid">' + items.map((media) => cardHtml(media, CARD_SCOPE.SEARCH)).join('') + '</div>';
+      + '<div class="card-grid">' + items.map((media) => cardHtml(media)).join('') + '</div>';
   }
 
   function syncLibrarySearch() {
@@ -998,7 +986,7 @@
 
     if (collection.kind === 'series' && !collection.seriesKey) {
       const items = collection.seriesList || [];
-      els.collectionMeta.textContent = plural(items.length, 'series', 'series') + ' · sorted alphabetically';
+      els.collectionMeta.textContent = plural(items.length, 'series', 'series') + ' · sorted by latest episode';
       if (items.length === 0) {
         setCollectionEmpty('No TV series yet', 'Recorded episodes grouped by series will appear here.', 'card-grid');
         return;
@@ -1017,12 +1005,9 @@
     } else if (collection.kind === 'continue') {
       els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
         + ' · sorted by latest progress';
-    } else if (collection.kind === 'recent') {
-      els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
-        + ' · sorted by newest added';
     } else {
       els.collectionMeta.textContent = plural(items.length, 'recording', 'recordings')
-        + ' · sorted alphabetically';
+        + ' · sorted by newest added';
     }
     if (items.length === 0) {
       setCollectionEmpty('Nothing here yet', 'No recordings in this collection right now.', 'card-grid');
@@ -1031,7 +1016,7 @@
     els.collectionEmpty.hidden = true;
     els.collectionGrid.className = 'card-grid';
     els.collectionGrid.hidden = false;
-    els.collectionGrid.innerHTML = items.map((media) => cardHtml(media, CARD_SCOPE.COLLECTION)).join('');
+    els.collectionGrid.innerHTML = items.map((media) => cardHtml(media)).join('');
   }
 
   /* ---------- Player ---------- */
@@ -1230,6 +1215,30 @@
     } catch (error) {
       button.disabled = false;
       showToast(error.message || 'Could not update favorite');
+    }
+  }
+
+  async function regeneratePoster(button) {
+    const id = button.dataset.id;
+    if (!id || button.disabled) {
+      return;
+    }
+    button.disabled = true;
+    try {
+      const updated = await api.regeneratePoster(id);
+      await T.loadHome().catch(() => null);
+      if (state.player.media && state.player.media.id === id) {
+        state.player.media = updated;
+      }
+      if (state.view === VIEW.LIBRARY) {
+        refreshLibraryViews();
+      } else if (state.view === VIEW.COLLECTION) {
+        await reloadCurrentCollection();
+      }
+      showToast('Poster updated');
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message || 'Could not update poster');
     }
   }
 
@@ -3167,20 +3176,6 @@
 
   /* ---------- Library, collection and player interactions ---------- */
 
-  function toggleDetails(button) {
-    const panel = document.getElementById(button.getAttribute('aria-controls'));
-    if (!panel) {
-      return;
-    }
-    const expanded = button.getAttribute('aria-expanded') === 'true';
-    button.setAttribute('aria-expanded', String(!expanded));
-    panel.hidden = expanded;
-    const label = button.querySelector('.details-label');
-    if (label) {
-      label.textContent = expanded ? 'Details' : 'Hide details';
-    }
-  }
-
   function askDelete(button) {
     const panel = button.closest('.details-panel');
     const confirm = panel ? panel.querySelector('.confirm-box') : null;
@@ -3300,8 +3295,8 @@
       openPlayer(actionEl.dataset.id);
       return;
     }
-    if (action === 'toggle-details') {
-      toggleDetails(actionEl);
+    if (action === 'poster-reroll') {
+      regeneratePoster(actionEl);
       return;
     }
     if (isFavoriteAction(action)) {
@@ -3356,8 +3351,8 @@
       openPlayer(actionEl.dataset.id);
       return;
     }
-    if (action === 'toggle-details') {
-      toggleDetails(actionEl);
+    if (action === 'poster-reroll') {
+      regeneratePoster(actionEl);
       return;
     }
     if (isFavoriteAction(action)) {
@@ -3728,7 +3723,6 @@
     const results = await Promise.allSettled([
       T.loadSettings(),
       T.loadHome(),
-      T.loadChannels(),
       T.loadStatus(),
     ]);
     if (results[0].status === 'fulfilled') {

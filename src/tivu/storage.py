@@ -873,15 +873,13 @@ class Store:
     def media_page(self, collection, genre, text, now, limit, offset):
         clauses = ["state='ready'"]
         params = []
-        order = "fold(title),title,id"
+        order = "added_at DESC,id"
         if collection == "favorites":
             clauses.append("favorite_until>?")
             params.append(now)
         elif collection == "continue":
             clauses.append("resume_position>0 AND playback_completed=0")
             order = "progress_updated_at DESC,id"
-        elif collection == "recent":
-            order = "added_at DESC,id"
         elif collection == "discover":
             clauses.append("origin='explore'")
         if genre:
@@ -894,6 +892,8 @@ class Store:
                 "|| ' ' || channel_name || ' ' || country), ?) > 0"
             )
             params.append(text)
+            if collection != "continue":
+                order = "fold(title),title,id"
         selection = " FROM media WHERE " + " AND ".join(clauses)
         with self._read() as db:
             db.execute("BEGIN")

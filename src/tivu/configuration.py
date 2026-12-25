@@ -10,7 +10,7 @@ from .domain import DEFAULT_SERVER_HOST, HTTP_SCHEMES, LOCALHOST, EncoderVariant
 
 _MAX_PORT = 65535
 _DEFAULT_REFRESH_MINUTES = 360
-_DEFAULT_LLM = {"max_programmes": 3000, "timeout_seconds": 30}
+_DEFAULT_LLM = {"max_programmes": 3000, "timeout_seconds": 120}
 
 
 def _finite(value):

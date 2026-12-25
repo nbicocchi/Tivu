@@ -4,6 +4,7 @@ import hashlib
 import html
 import logging
 import math
+import random
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,9 +16,23 @@ from .safe_http import FetchError, fetch_image
 _LOG = logging.getLogger(__name__)
 _FRAME_TIMEOUT = 20
 _LOGO_TIMEOUT = 3
+_LOGO_CONVERT_TIMEOUT = 10
 _POSTER_WIDTH = 600
 _POSTER_HEIGHT = 900
-_POSTER_QUALITY = 2
+_POSTER_QUALITY = 75
+_LOGO_WIDTH = 320
+_LOGO_HEIGHT = 180
+_LOGO_QUALITY = 80
+_POSTER_FILTER = (
+    "crop=w='min(iw,ih*2/3)':h='min(ih,iw*3/2)':x='(iw-ow)/2':y='(ih-oh)/2',"
+    f"scale={_POSTER_WIDTH}:{_POSTER_HEIGHT}:flags=lanczos"
+)
+_LOGO_FILTER = (
+    f"scale=w='min({_LOGO_WIDTH},iw)':h='min({_LOGO_HEIGHT},ih)':"
+    "force_original_aspect_ratio=decrease:flags=lanczos"
+)
+_WEBP_ARGS = ["-frames:v", "1", "-c:v", "libwebp", "-quality", str(_POSTER_QUALITY)]
+_LOGO_WEBP_ARGS = ["-frames:v", "1", "-c:v", "libwebp", "-quality", str(_LOGO_QUALITY)]
 
 _PALETTE = (
     ("#123b3a", "#0b1f24"), ("#33234a", "#131124"), ("#4a2b25", "#1c1215"),
@@ -111,17 +126,10 @@ class Artwork:
             self._write(path, svg.encode())
         return f"posters/{name}"
 
-    def channel_logo(self, channel_id, name, source=""):
+    def channel_logo(self, channel_id, name):
+        """Return the deterministic local placeholder logo for a channel."""
         folder = self._root / "logos"
         folder.mkdir(exist_ok=True)
-        if source:
-            try:
-                data, extension = fetch_image(source, timeout=_LOGO_TIMEOUT)
-                filename = f"channel-{_digest(source)}{extension}"
-                self._write(folder / filename, data)
-                return f"logos/{filename}"
-            except FetchError:
-                pass
         name_file = f"channel-{_digest(channel_id)}.svg"
         path = folder / name_file
         if not path.exists():
@@ -141,27 +149,69 @@ class Artwork:
             self._write(path, svg.encode())
         return f"logos/{name_file}"
 
-    def frame(self, video_path, key, duration=None):
+    def _convert(self, source, target, video_filter, codec_args, timeout):
+        """Run FFmpeg on an image through a temporary file and replace target."""
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, suffix=target.suffix, delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+            command = [
+                FFMPEG_COMMAND, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-i", str(source), "-vf", video_filter, *codec_args, str(temporary),
+            ]
+            result = subprocess.run(
+                command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=timeout, check=False,
+            )
+            if result.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
+                temporary.unlink(missing_ok=True)
+                return False
+            temporary.replace(target)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            return False
+
+    def fetch_logo(self, source):
+        """Fetch and normalize a remote channel logo; None on failure."""
+        folder = self._root / "logos"
+        folder.mkdir(exist_ok=True)
+        name = f"channel-{_digest(source)}.webp"
+        path = folder / name
+        if path.is_file() and not path.is_symlink():
+            return f"logos/{name}"
+        try:
+            data, extension = fetch_image(source, timeout=_LOGO_TIMEOUT)
+        except FetchError:
+            return None
+        input_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=folder, suffix=extension, delete=False,
+            ) as stream:
+                stream.write(data)
+                input_path = Path(stream.name)
+            if not self._convert(
+                input_path, path, _LOGO_FILTER, _LOGO_WEBP_ARGS, _LOGO_CONVERT_TIMEOUT,
+            ):
+                return None
+            return f"logos/{name}"
+        finally:
+            if input_path is not None:
+                input_path.unlink(missing_ok=True)
+
+    def _extract_poster(self, video_path, name, seek):
         folder = self._root / "posters"
         folder.mkdir(exist_ok=True)
-        name = f"frame-{_digest(key)}.jpg"
         path = folder / name
-        if path.exists():
-            return f"posters/{name}"
-        seek = _midpoint(duration)
-        if seek is None:
-            try:
-                seek = _midpoint(media_duration(probe_once(video_path))) or 0.0
-            except Exception:
-                seek = 0.0
-        temporary = self._root / (name + ".tmp.jpg")
+        temporary = folder / (name + ".tmp.webp")
         command = [
             FFMPEG_COMMAND, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-            "-ss", f"{seek:.3f}", "-i", str(video_path), "-frames:v", "1",
-            "-vf",
-            "crop=w='min(iw,ih*2/3)':h='min(ih,iw*3/2)':x='(iw-ow)/2':y='(ih-oh)/2',"
-            f"scale={_POSTER_WIDTH}:{_POSTER_HEIGHT}:flags=lanczos",
-            "-q:v", str(_POSTER_QUALITY), str(temporary),
+            "-ss", f"{seek:.3f}", "-i", str(video_path),
+            "-vf", _POSTER_FILTER, *_WEBP_ARGS, str(temporary),
         ]
         try:
             result = subprocess.run(
@@ -176,6 +226,36 @@ class Artwork:
         except (OSError, subprocess.SubprocessError):
             temporary.unlink(missing_ok=True)
             return None
+
+    def frame(self, video_path, key, duration=None):
+        folder = self._root / "posters"
+        folder.mkdir(exist_ok=True)
+        name = f"frame-{_digest(key)}.webp"
+        if (folder / name).exists():
+            return f"posters/{name}"
+        seek = _midpoint(duration)
+        if seek is None:
+            try:
+                seek = _midpoint(media_duration(probe_once(video_path))) or 0.0
+            except Exception:
+                seek = 0.0
+        return self._extract_poster(video_path, name, seek)
+
+    def random_frame(self, video_path, key, duration=None):
+        try:
+            total = float(duration)
+        except (TypeError, ValueError):
+            total = 0.0
+        if total <= 0:
+            try:
+                total = float(media_duration(probe_once(video_path)) or 0)
+            except Exception:
+                total = 0.0
+        if total <= 0:
+            return None
+        seek = random.uniform(total * 0.10, total * 0.90)
+        name = f"frame-{_digest(key)}.webp"
+        return self._extract_poster(video_path, name, seek)
 
     def cleanup_orphans(self, referenced):
         """Remove managed artwork not referenced by media or channels."""

@@ -2,6 +2,7 @@
 
 import logging
 import math
+import queue
 import shutil
 import threading
 import time
@@ -72,8 +73,23 @@ class LibraryService:
         self._played_until = {}
         self._playback_lock = threading.RLock()
         self._reclaiming = False
+        self._logo_queue = queue.Queue()
+        self._logo_lock = threading.Lock()
+        self._logo_seen = set()
+        self._logo_worker = None
+        self._poster_lock = threading.Lock()
 
     # ---- decoration ---------------------------------------------------------
+
+    def _poster_url(self, row):
+        path = self._artwork.resolve(row.get("poster_path") or "")
+        version = ""
+        if path is not None:
+            try:
+                version = f"?v={path.stat().st_mtime_ns}"
+            except OSError:
+                version = ""
+        return f"/api/artwork/{quote(row['id'], safe='')}{version}"
 
     def decorate(self, row, now):
         duration = float(row.get("duration") or 0)
@@ -122,7 +138,7 @@ class LibraryService:
             "series_title": row.get("series_title") or "",
             "season": row.get("season"),
             "episode": row.get("episode"),
-            "poster_url": f"/api/artwork/{quote(row['id'], safe='')}",
+            "poster_url": self._poster_url(row),
             "video_url": f"/api/media/{quote(row['id'], safe='')}/video",
         }
 
@@ -166,24 +182,21 @@ class LibraryService:
             group["latest_added"] = max(group["latest_added"], item["added_at"] or 0)
         return sorted(
             groups.values(),
-            key=lambda row: (normalize_word(row["title"]), row["id"]),
+            key=lambda row: (-(row["latest_added"] or 0), normalize_word(row["title"]), row["id"]),
         )
 
     def home(self, now):
         items = self._decorated(now)
-        by_title = sorted(
-            items, key=lambda row: (normalize_word(row["title"]), row["id"]),
+        by_added = sorted(
+            items, key=lambda row: (-(row["added_at"] or 0), row["id"]),
         )
-        favorites = [row for row in by_title if row["favorite"]]
+        favorites = [row for row in by_added if row["favorite"]]
         series = self._series_groups(items)
         continue_rows = sorted(
             (row for row in items if row["unfinished"]),
             key=lambda row: (-(row["progress_updated_at"] or 0), row["id"]),
         )
-        recent_rows = sorted(
-            items, key=lambda row: (-(row["added_at"] or 0), row["id"]),
-        )
-        discover = [row for row in by_title if row["origin"] == "explore"]
+        discover = [row for row in by_added if row["origin"] == "explore"]
 
         rows = []
 
@@ -202,11 +215,10 @@ class LibraryService:
                 "items": series[:_HOME_LIMIT], "count": len(series),
             })
         add_media_row("continue", "Continue Watching", continue_rows)
-        add_media_row("recent", "Recently Added", recent_rows)
         add_media_row("discover", "Discover", discover)
         genre_rows = {}
         for genre in GENRES:
-            matching = [row for row in by_title if genre in row["genres"]]
+            matching = [row for row in by_added if genre in row["genres"]]
             if not matching:
                 continue
             key = f"genre:{genre}"
@@ -230,7 +242,6 @@ class LibraryService:
                 "favorites": len(favorites),
                 "series": len(series),
                 "continue": len(continue_rows),
-                "recent": len(recent_rows),
                 "discover": len(discover),
                 "channels": len(channels),
             },
@@ -238,7 +249,6 @@ class LibraryService:
                 "favorites": favorites[:_HOME_LIMIT],
                 "series": series[:_HOME_LIMIT],
                 "continue": continue_rows[:_HOME_LIMIT],
-                "recent": recent_rows[:_HOME_LIMIT],
                 "discover": discover[:_HOME_LIMIT],
                 "genres": {genre: values[:_HOME_LIMIT] for genre, values in genre_rows.items()},
                 "live": live_items[:_HOME_LIMIT],
@@ -255,7 +265,7 @@ class LibraryService:
             raise ValueError("Search text is too long")
         if genre is not None and genre not in GENRES:
             raise ValueError("Unknown genre")
-        if collection not in (None, "", "favorites", "continue", "recent", "discover"):
+        if collection not in (None, "", "favorites", "continue", "discover"):
             raise ValueError("Unknown collection")
         start = (page - 1) * page_size
         rows, total = self._store.media_page(
@@ -402,13 +412,39 @@ class LibraryService:
         if channel is not None:
             path = self._artwork.resolve(channel.get("logo_path") or "")
             if path is None:
-                relative = self._artwork.channel_logo(
-                    identifier, channel["name"], channel.get("logo_source") or "",
-                )
+                relative = self._artwork.channel_logo(identifier, channel["name"])
                 self._store.save_channel_logo(identifier, relative)
                 path = self._artwork.resolve(relative)
+            source = channel.get("logo_source") or ""
+            if source and channel.get("state") == "enabled" and path.suffix.lower() == ".svg":
+                self._schedule_logo(identifier, source)
             return path
         raise KeyError("Artwork not found")
+
+    def _schedule_logo(self, channel_id, source):
+        with self._logo_lock:
+            if channel_id in self._logo_seen:
+                return
+            self._logo_seen.add(channel_id)
+            if self._logo_worker is None:
+                self._logo_worker = threading.Thread(
+                    target=self._logo_worker_loop, name="artwork-logos", daemon=True,
+                )
+                self._logo_worker.start()
+            self._logo_queue.put((channel_id, source))
+
+    def _logo_worker_loop(self):
+        while True:
+            channel_id, source = self._logo_queue.get()
+            try:
+                relative = self._artwork.fetch_logo(source)
+                if relative is None:
+                    continue
+                channel = self._store.channel(channel_id)
+                if channel is not None and channel.get("logo_source") == source:
+                    self._store.save_channel_logo(channel_id, relative)
+            except Exception:
+                _LOG.exception("Channel logo fetch failed: %s", channel_id)
 
     def cleanup_artwork(self):
         referenced = set()
@@ -420,7 +456,48 @@ class LibraryService:
                 referenced.add(channel["logo_path"])
         return self._artwork.cleanup_orphans(referenced)
 
-    # ---- channels playlist --------------------------------------------------
+    # ---- playlists ----------------------------------------------------------
+
+    def regenerate_poster(self, media_id, now):
+        with self._poster_lock:
+            row = self._media(media_id)
+            video = self._files.path(row["relative_path"])
+            relative = self._artwork.random_frame(video, media_id, row.get("duration"))
+            if relative is None:
+                raise RuntimeError("Could not generate poster")
+            old = row.get("poster_path") or ""
+            if old != relative:
+                updated = self._store.update_media(
+                    media_id, poster_path=relative, updated_at=now,
+                )
+                old_path = self._artwork.resolve(old)
+                if old_path is not None:
+                    try:
+                        old_path.unlink()
+                    except OSError:
+                        _LOG.warning("Could not remove previous poster %s", old)
+                self.cleanup_artwork()
+            else:
+                updated = row
+            return self.decorate(updated, now)
+
+    def media_playlist(self, media_id, base_url):
+        row = self._media(media_id)
+        title = _clean(row.get("title")).replace('"', "'")[:200] or "Recording"
+        duration = float(row.get("duration") or 0)
+        duration_value = int(round(duration)) if duration > 0 else -1
+        base = base_url.rstrip("/")
+        video = f"{base}/api/media/{quote(row['id'], safe='')}/video"
+        logo = f"{base}/api/artwork/{quote(row['id'], safe='')}"
+        content = (
+            "#EXTM3U\n"
+            f'#EXTINF:{duration_value} tvg-logo="{logo}",{title}\n'
+            f"{video}\n"
+        )
+        filename = "".join(
+            char if char.isalnum() or char in "-._" else "-" for char in row["title"]
+        ).strip("-")[:60] or "recording"
+        return content, f"{filename}.m3u"
 
     def channel_playlist(self, channel_id, base_url, now):
         if not isinstance(channel_id, str) or not channel_id or len(channel_id) > 200:

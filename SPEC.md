@@ -15,7 +15,7 @@ This document describes the implemented production interface and backend: My Lib
 - IPTV-org is the exclusive upstream channel and guide ecosystem. Use its official EPG container, not custom guide scrapers.
 - Metadata comes exclusively from the EPG. No external metadata providers, databases or web scraping. A video frame and local placeholder artwork provide imagery.
 - One personal installation, one shared library, one saved interest query. No application authentication, login, accounts, profiles or complex recommendation engine. SQLite represents current state, not an accumulating historical archive; two days of terminal recording Activity is the sole diagnostic history exception.
-- Browser playback uses verified H.264/AAC MP4 directly, and live TV uses a downloaded M3U for an external player.
+- Browser playback uses verified H.264/AAC MP4 directly; live TV and recordings offer downloaded M3U playlists for external players.
 - The production frontend is the static application in `src/tivu/web/`: `index.html`, `style.css`, `api.js` (HTTP transport), `service.js` (state, formatting, data loading) and `app.js` (views and interaction), with local SVG demo artwork under `assets/`. It uses no fixtures, framework, bundler or `prototype/` directory. No React, Vue, Tailwind or new frontend build system.
 - The application is a single process with worker threads over local SQLite and filesystem storage. Do not introduce Redis, external databases, task brokers, microservices or on-demand transcoding.
 
@@ -59,12 +59,11 @@ Default sequence (fixed in `LibraryService.home`; rows with no items are omitted
 1. Favorites (only if active favorites exist).
 2. TV Series (only if identifiable series recordings exist).
 3. Continue Watching (only if unfinished recordings exist).
-4. Recently Added.
-5. Discover (recordings selected beyond explicit user interests).
-6. Populated genres in fixed order.
-7. Live TV as the final row.
+4. Discover (recordings selected beyond explicit user interests).
+5. Populated genres in fixed order.
+6. Live TV as the final row.
 
-Live TV should remain visible whenever channels exist, even if the recording library is empty. Hide other empty collections. Do not use genre chips or a giant featured image. Do not display all 24 categories when some have no contents. Recordings and series in every home collection and its See all grid are sorted alphabetically by title (case-insensitive), except Continue Watching (last progress timestamp newest first) and Recently Added (added timestamp newest first), whose See all grids are each limited to one page (24 items); episodes inside a series keep season/episode order.
+Live TV should remain visible whenever channels exist, even if the recording library is empty. Hide other empty collections. Do not use genre chips or a giant featured image. Do not display all 24 categories when some have no contents. Recordings in every media collection (home and See all) are sorted by added timestamp newest first, except Continue Watching (last progress timestamp newest first). Series groups are sorted by latest added episode timestamp newest first; episodes inside a series keep season/episode order. Continue Watching See all is limited to one page (24 items).
 
 ### UI-02 — Media cards
 
@@ -73,20 +72,15 @@ Each home card has a prominent vertical poster and the following information dir
 - Title.
 - Release year and duration on a compact secondary line.
 - Thin progress indication only when playback is unfinished.
+- Small M3U download link at the right of the year/duration line, like Live TV, for the recording URL.
 
 Home cards have no extra metadata line and no Details expander. Full information lives in the player view (UI-05).
 
 **Clicking the poster or title must immediately navigate to the browser player and attempt immediate playback. Do not open an enlarged poster.**
 
-Collection and search-result cards use the same poster/title/year/duration layout and add a small inline Details expander (e.g. chevron). Expanding Details reveals, within the same card or its immediately associated inline area (the toggle label changes from “Details” to “Hide details”):
+Next to the poster favorite star, provide a small refresh/re-roll button that asks FFmpeg for a new poster frame at a random timestamp between 10% and 90% of the recording duration (same 2:3 crop, 600×900 WebP). Extract to a temporary file and atomically replace the deterministic `posters/frame-<digest(media_id)>.webp` poster; a failed extraction keeps the previous poster valid and unchanged. The poster URL carries the file modification time as `?v=` so the immutable cache refreshes without a new filename; when replacing a fallback SVG or different legacy path, update `poster_path` and delete the previous file.
 
-- Short synopsis, original title and genres.
-- Series title and `SxxExx` when the recording is grouped into a series.
-- Original channel and country, plus recording date.
-- Available language, codecs, dimensions, 8-bit 4:2:0 format and file size information.
-- Favorite status with expiry/renewal controls and Delete action with inline confirmation before deletion.
-
-Hide unknown optional metadata rather than displaying repeated “N/A” labels. Expansion works by touch and keyboard and does not trigger playback. Poster alignment stays stable when a card expands. Do not create a separate media-details page, modal or large artwork backdrop.
+Collection and search-result cards use the same poster/title/year/duration layout and have no inline Details expander; full information and controls live in the player view (UI-05). Do not create a separate media-details page, modal or large artwork backdrop.
 
 ### UI-03 — Fixed genre collections
 
@@ -96,19 +90,27 @@ Action, Adventure, Animation, Biography, Comedy, Crime, Documentary, Drama, Fami
 
 This is Tivu’s approved taxonomy, inspired by streaming services, not an assertion about Netflix’s official categories. It is not user-configurable. Library genres come only from the AI curation selection, validated against these 24 categories; recordings without a valid AI genre are Other. A recording may appear in multiple collections without duplication in search. Do not add genre creation or merging tools.
 
-Clicking the heading or See all opens a simple responsive grid of every matching recording, using the same card design and interactions, including the inline Details expander. Provide a back action. Sort alphabetically by title, except Continue Watching (latest progress first) and Recently Added (newest added first); those two are each limited to one page of 24.
+Clicking the heading or See all opens a simple responsive grid of every matching recording, using the same card design and interactions. Provide a back action. Sort by added timestamp newest first, except Continue Watching (latest progress first), which is limited to one page of 24.
 
 ### UI-04 — Integrated search
 
 Use a single search field directly on My Library, with a clear-input action and Escape handling. Search the local library by title, original title, genre, release year, synopsis, channel name and country. The field debounces requests (180 ms) and fetches all pages of local results.
 
-While a query is active, replace the horizontal rows with a single responsive search-results grid using search-result cards with the inline Details expander. Show a friendly empty-results message. Clearing the field restores the normal home layout and browsing position. No AI chat and no upcoming broadcasts in library search.
+While a query is active, replace the horizontal rows with a single responsive search-results grid using search-result cards. Show a friendly empty-results message. Clearing the field restores the normal home layout and browsing position. No AI chat and no upcoming broadcasts in library search.
 
 ### UI-05 — Browser player
 
 Provide a minimal dedicated player view with the title, a year/duration/genre meta line, a back action naming the originating view, and a 16:9 native HTML5 video player. Attempt playback immediately after the user selects a poster; show native controls if browser autoplay policy prevents it. Play only verified local MP4 recordings via HTTP Range. Resume from saved position, save playback progress while playing (at most every 5 seconds), on pause, end, tab hide and unload; positions at or above 95% mark playback complete and reset resume progress. Show unavailable files clearly. Internal HTTP playback is reference-counted; deletion is rejected with 409 while a video request is active.
 
-Below the player, show a Details section with the same metadata, series, favorite and delete controls as the inline Details panel.
+Below the player, show a Details section containing:
+
+- Short synopsis, original title and genres.
+- Series title and `SxxExx` when the recording is grouped into a series.
+- Original channel and country, plus recording date.
+- Available language, codecs, dimensions, 8-bit 4:2:0 format and file size information.
+- Favorite status with expiry/renewal controls and Delete action with inline confirmation before deletion.
+
+Hide unknown optional metadata rather than displaying repeated “N/A” labels.
 
 ### UI-06 — Live TV
 
@@ -118,7 +120,7 @@ Clicking an enabled channel with an available stream immediately downloads its s
 
 ### UI-12 — Favorites
 
-Favorites is an ordinary home collection, not a separate navigation tab. Provide a small overlay star control on cards (distinct from poster playback) and favorite controls in details/player. Clicking it marks the recording as a favorite until 90 days from now. The star reflects active status; details show the expiry date, Renew 90 days and Remove favorite controls. Removing clears protection immediately. At expiry, the recording leaves Favorites and becomes eligible for normal FIFO cleanup; expiry does not itself delete the recording. Renewing sets a fresh 90-day term from the request time. Do not expose a duration setting or permanent pin. Favorite and expiry are shared across clients. Explicit confirmed deletion remains possible.
+Favorites is an ordinary home collection, not a separate navigation tab. Provide a small overlay star control on cards (distinct from poster playback) and favorite controls in player details. Clicking it marks the recording as a favorite until 90 days from now. The star reflects active status; details show the expiry date, Renew 90 days and Remove favorite controls. Removing clears protection immediately. At expiry, the recording leaves Favorites and becomes eligible for normal FIFO cleanup; expiry does not itself delete the recording. Renewing sets a fresh 90-day term from the request time. Do not expose a duration setting or permanent pin. Favorite and expiry are shared across clients. Explicit confirmed deletion remains possible.
 
 ### UI-13 — TV Series
 
@@ -194,7 +196,7 @@ Use one collapsible section, not another administration page. The following cont
 - Recording start/end padding in minutes (backend stores seconds; default 120 seconds each; server maximum 3600 seconds) and maximum simultaneous recordings (default 4, range 1–16 server-side; the form renders the server maximum). No total or daily recording budget.
 - Compact service status refreshed while the settings view is open: IPTV-org channels, guide freshness with refresh-pending state, AI status (configured/running/curation error), recording queue counts, active encoder and an additional Storage warning when captures are suspended.
 
-Credentials are submitted only to the same-origin trusted-local backend (no application login), saved in the SQLite `credentials` table and never returned to the browser. The client supports OpenAI-compatible JSON-schema endpoints, Anthropic tool-schema requests, a local/Ollama endpoint preset and custom HTTP(S) endpoints with server-side URL validation. No page for statistics, category normalization, caching parameters or source refresh intervals.
+Credentials are submitted only to the same-origin trusted-local backend (no application login), saved in the SQLite `credentials` table and never returned to the browser. The client supports OpenAI-compatible JSON-schema endpoints (with a per-client `x-opencode-session` header on OpenCode Go endpoints), Anthropic tool-schema requests, a local/Ollama endpoint preset and custom HTTP(S) endpoints with server-side URL validation. No page for statistics, category normalization, caching parameters or source refresh intervals.
 
 ## 8. Responsive interaction and visual quality
 
@@ -223,7 +225,7 @@ The implementation is a single Python package under `src/tivu/` with a static fr
 | `sources.py`, `source_service.py`, `safe_http.py` | IPTV-org country playlist and `guides.json` parsing, XMLTV parsing and channel matching, deterministic guide mapping and `channels.xml` generation, bounded SSRF-aware HTTP fetches. |
 | `llm.py`, `curation.py` | Structured-output provider client (OpenAI-compatible, Anthropic, local/Ollama endpoint), compact candidate batching, interest/explore selection and one-off discovery validation. |
 | `storage.py` | Versioned SQLite schema (schema version 7), repository operations, settings revisioning, jobs, media, series rules, exclusions and source status. |
-| `capture_driver.py`, `probe_driver.py`, `encoding_driver.py`, `artwork.py` | FFmpeg capture and stream selection, FFprobe validation/fast-start checks, fixed H.264/AAC/MP4 encoders (CPU/VAAPI/NVIDIA), local JPEG frame extraction and SVG fallback posters/logos. |
+| `capture_driver.py`, `probe_driver.py`, `encoding_driver.py`, `artwork.py` | FFmpeg capture and stream selection, FFprobe validation/fast-start checks, fixed H.264/AAC/MP4 encoders (CPU/VAAPI/NVIDIA), local WebP frame extraction, normalized WebP channel logos and SVG fallback posters/logos. |
 | `recorder.py` | Application facade and worker loops: scheduler, retry/reconnect, verification, encoding, finalization, curation, source refresh, maintenance and status. |
 | `library.py` | Library catalog reads, home collections, search pagination, playback state, favorites, series grouping, channel playlists, artwork resolution, storage accounting and rolling cleanup. |
 | `webserver.py` | FastAPI routes, static frontend serving, Host/Origin/body/Content-Type checks, error mapping and media Range responses. |
@@ -346,7 +348,7 @@ Store one library genre per media row: `[normalize_genre(snapshot.ai_genre)]`, w
 
 Series grouping is conservative: only if the snapshot has a non-null season or episode and a non-empty normalized title, set `series_title = title` and `series_key = "epg:" + slug(channel_id + "|" + language + "|" + normalized_title)` (lowercase alphanumeric/dash, max 120 chars). Recordings lacking season/episode are never grouped and remain in their genre collection (often Other). Store `series_key`, `series_title`, optional `season`/`episode` directly on media rows; no series table.
 
-Generate an artwork frame from the encoded local video at the midpoint (center-cropped from the original frame to 2:3, then scaled to 600×900 JPEG, quality 2) when possible; otherwise generate a deterministic local SVG placeholder poster with title/initial and palette. Channel logos try a bounded local fetch of the playlist logo (3 s timeout, 4 MB limit, raster signature validation) with deterministic fallback SVG logo on failure. Unknown metadata is omitted. Artwork failures do not block publication. Use FFprobe duration for playback. Original broadcast snapshot is stored in `media.epg_snapshot` without stream URLs/candidates.
+Generate an artwork frame from the encoded local video at the midpoint (center-cropped from the original frame to 2:3, then scaled to 600×900 WebP, quality 75) when possible; otherwise generate a deterministic local SVG placeholder poster with title/initial and palette. Channel logos are normalized to at most 320×180 WebP. Missing channel logos serve a deterministic fallback SVG immediately and fetch the bounded playlist logo asynchronously (3 s timeout, 4 MB limit, raster signature validation), saving it on success. Unknown metadata is omitted. Artwork failures do not block publication. Use FFprobe duration for playback. Original broadcast snapshot is stored in `media.epg_snapshot` without stream URLs/candidates.
 
 ### BE-10 — Local metadata
 
@@ -411,15 +413,17 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | --- | --- |
 | GET `/` and static | Serves `index.html`; `GET /style.css`, `/api.js`, `/service.js`, `/app.js`, `/assets/{path}` serve local static files with safe resolution and no-cache/asset caching. |
 | GET `/api/library` | Home `rows`, `counts`, `collections`; READY media only; rows capped at 12 items (`_HOME_LIMIT`). |
-| GET `/api/media` | Query `collection` (`favorites`, `continue`, `recent`, `discover`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items` sorted alphabetically by title except Continue Watching by latest progress first and Recently Added by newest added first, `page`, `page_size`, `total`, `has_more`. |
+| GET `/api/media` | Query `collection` (`favorites`, `continue`, `discover`), `genre` (one of 24), `q` (max 600, folded substring over title/original_title/genres/year/synopsis/channel/country), `page` ≥ 1, `page_size` 1–100 default 24. Returns `items` sorted by added timestamp newest first, except Continue Watching by latest progress first and text search alphabetically by title, `page`, `page_size`, `total`, `has_more`. |
 | GET `/api/media/{id}` | Decorated single READY media metadata; 404 otherwise. |
+| GET `/api/media/{id}/playlist` | READY media only (else 404); returns single-item M3U (`audio/x-mpegurl`) linking to `{base_url}/api/media/{id}/video`, as attachment with ASCII fallback filename and UTF-8 disposition, `no-store`. |
 | GET/HEAD `/api/media/{id}/video` | `FileResponse` `video/mp4`, `Cache-Control: no-store`, Starlette byte-range support: valid single range 206 + `Content-Range`, unsatisfiable 416, GET/HEAD correct length. Registers active playback reference; releases when response finishes. |
 | PUT `/api/media/{id}/progress` | JSON `{position: finite number ≥ 0}`. Clamps to duration; `≤0` resets; `≥95%` duration marks `playback_completed=true` and `resume_position=0`, otherwise stores position. Returns updated decorated media. |
+| POST `/api/media/{id}/poster` | JSON `{}`; extracts a random 10–90% poster frame with FFmpeg to the deterministic poster path via atomic temp replace, versions the poster URL by file mtime, updates `poster_path` only when replacing a fallback/legacy path, returns updated decorated media; 404 unknown/not ready, failure keeps previous poster. |
 | PUT `/api/media/{id}/favorite` | JSON `{active: boolean}`. `true` sets `favorite_until = now + 90 days`, `false` clears it; returns updated media. |
 | DELETE `/api/media/{id}` | Confirmed client deletion; 409 if that media is actively streaming (`Conflict`), else removes file/catalog/artwork and returns `{ok,id}`. |
-| GET `/api/series` | `{items:[{kind:"series",id,series_key,title,episode_count,latest_added,poster_url}],total}` sorted alphabetically by title. |
+| GET `/api/series` | `{items:[{kind:"series",id,series_key,title,episode_count,latest_added,poster_url}],total}` sorted by latest added episode newest first. |
 | GET `/api/series/{key:path}` | `{key,title,episode_count,items}` sorted by known season/episode then recorded_at; 404 if no retained recordings for key. |
-| GET `/api/artwork/{identifier}` | Resolves/generates local media poster or channel logo/fallback; `private, max-age=3600`; 404 unknown. |
+| GET `/api/artwork/{identifier}` | Resolves/generates local media poster or channel logo/fallback; posters `private, max-age=31536000, immutable`, logos `private, max-age=3600`; 404 unknown. |
 | GET `/api/channels` | `{countries: selectedCodes, available: all channels}` with `id,name,country,country_name,logo_url,has_guide,stream_count,stream_available,enabled`; disabled channels included. |
 | PUT `/api/channels/{id}/state` | JSON `{enabled: boolean}`; persists state and rewrites shared `channels.xml`; returns `{ok,id,enabled}`. |
 | GET `/api/channels/{id}/playlist` | Enabled channel with valid stream only (else 404/400); returns single-channel M3U (`audio/x-mpegurl`) as attachment with ASCII fallback filename and UTF-8 disposition, `no-store`. |
@@ -433,7 +437,7 @@ FastAPI routes in `webserver.py` call only `Recorder` methods. Requests validate
 | GET/PUT `/api/settings` | Revision-aware read/save. GET returns saved fields plus `revision`, `ai_api_key_set`, `ai_configured`, `storage`, `storage.slider_max_gb`, `guide_refresh_pending`, `encoder`, `output_format`, `options` (countries, timezones, themes, storage bounds, max parallel/padding limits), never the secret. PUT requires matching integer `revision`, rejects unknown keys, validates all fields; `ai_api_key` write-only (blank ignored); `confirm_storage_reduction` required to lower cap below usage; revision mismatch 409. |
 | GET `/api/status` | Version, timezone/countries, storage usage/suspension/reserve, source status entries, guide freshness summary, AI configured/available/curation error/running, queue stage counts, encoder, output format and `now`. |
 
-The browser polls Activity every 3 seconds while open and status every 3 seconds while Settings is open (only when the tab is visible); guide requests use tokens to ignore stale responses, and settings edits are not overwritten by status refreshes. Progress is sent periodically and on lifecycle events. External source/artwork/provider calls remain server-side; browser requests are same-origin local assets/API. M3U output escapes XML/attribute newlines and uses only an enabled channel's validated stream; there is no live proxy or runtime transcoding.
+The browser polls Activity every 3 seconds while open and status every 3 seconds while Settings is open (only when the tab is visible); guide requests use tokens to ignore stale responses, and settings edits are not overwritten by status refreshes. Progress is sent periodically and on lifecycle events. External source/artwork/provider calls remain server-side; browser requests are same-origin local assets/API. Startup loads settings, library and status only; channel lists load when Live TV or Guide opens. Text/JSON responses gzip when accepted; raster artwork and video are served uncompressed. M3U output escapes XML/attribute newlines and uses only an enabled channel's validated stream; there is no live proxy or runtime transcoding.
 
 ## 16. Security, operation and failure handling
 
@@ -461,8 +465,8 @@ Startup (`runtime.main`) checks FFmpeg/FFprobe, verifies the selected encoder ca
 
 Tests use local fixtures/mocked external endpoints; no third-party streams or paid AI calls. Current automated coverage:
 
-- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter, TMDB rejection, legacy credential import, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, M3U attachment, settings validation/revision/secrets, Host/Origin/JSON/body/path checks, previous database rejection, untracked files untouched, Activity two-day retention/order/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure, LLM retry/redaction, portrait poster and midpoint frame extraction, H.264/AAC output validation/finalization, fallback publication and restart with fixture stream.
-- `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search/details, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
+- `tests/test_integration.py`: startup/settings persistence, channel disable state and grabber sync, guide live filter, TMDB rejection, legacy credential import, country playlist codes, source refresh preservation/failure, HTTP media GET/HEAD/Range/416, channel and media M3U attachments, settings validation/revision/secrets, Host/Origin/JSON/body/path checks, previous database rejection, untracked files untouched, Activity two-day retention/order/stop rules, finish-to-pipeline, storage hysteresis/protection/favorites, curation validation/replacement/failure, LLM retry/redaction, portrait poster and midpoint frame extraction, poster re-roll replacement, H.264/AAC output validation/finalization, fallback publication and restart with fixture stream.
+- `tests/browser_fixture.py` + `tests/browser.cjs` (Playwright/Chromium): populated UI smoke test for version badge, Live TV last-row layout/search/country clear/download/channel toggle/logo fit, poster playback, search, favorites, Activity Stop & encode confirmation, Settings absence of removed metadata controls, no overflow at 320/390/768/1440 px in light/dark, guide pagination/schedule/cancel, and zero page errors.
 
 Retained acceptance criteria:
 
@@ -474,10 +478,10 @@ Retained acceptance criteria:
 | A-04 | Schedule short fixture stream; observe actual persistent Activity stages. Stop recording/encoding => failed; no unverified/raw publication. Restart at each stage without duplicate media. |
 | A-05 | Encode non-MP4/non-AAC input and verify H.264/AAC MP4, 8-bit 4:2:0, fast-start. Reject broken output; test CPU and available hardware separately. |
 | A-06 | Completed recording uses EPG metadata, the validated AI genre or Other, and produces a video frame or local placeholder artwork; no external metadata traffic. |
-| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Discover by origin, Continue Watching by progress, Recently Added by publication order, Favorites by active expiry and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
-| A-08 | GET/HEAD/full and partial Range responses, seeking, resume, deletion and unavailable file behavior are correct. M3U downloads only for enabled channels with available streams. |
+| A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Discover by origin, Continue Watching by last progress, home media collections by added order newest first, Favorites by active expiry and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
+| A-08 | GET/HEAD/full and partial Range responses, seeking, resume, deletion and unavailable file behavior are correct. M3U downloads only for enabled channels with available streams and READY media. |
 | A-09 | With differently sized media files, at 90% or above of cap delete oldest eligible recordings until strictly below 80%; preserve active jobs/playback and current 90-day favorites, suspend capture if space cannot be reclaimed. Favorite add/renew/remove/expire works across restart. Reconciliation removes stale references safely; artwork cleanup preserves shared assets. |
-| A-10 | Verify home cards, Favorites and TV Series, grid/search expanders, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
+| A-10 | Verify home cards, Favorites and TV Series, grid/search cards, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
 | A-11 | Trusted-LAN clients use the service without login; test invalid IDs/path traversal, secret redaction, invalid host/origin, untrusted metadata input and bounded network/file downloads. |
 | A-12 | Start independently of the previous release. Reject its database without modifying it and do not import untracked recordings. No removed prototype/reference directory is required. |
 | A-13 | Simulate repeated refresh/record/delete cycles and clock advancement: past guide rows and obsolete channels disappear, Finished/Failed Activity expires after two days including across restart, active jobs remain, media survives Activity pruning, deleted media leaves no tombstone, and artwork cleanup preserves shared assets. |
@@ -493,10 +497,10 @@ Do not migrate configuration files, databases or recordings from the previous re
 The following current defaults are fixed internal implementations, not user preferences:
 
 - Activity retention: 2 days; favorite protection: 90 days; playback completion threshold: 95%; playback protection grace: 15 seconds.
-- Storage hysteresis: 90% high water, 80% low water; default cap 100 GB; default reserve free space 1 GB; maintenance loop every 20 seconds; home row limit 12; Continue Watching and Recently Added See all page 24; search debounce 180 ms; guide pagination 20 rows (30 API default); Activity/status polling 3 seconds.
-- Source refresh default 360 minutes; guide XMLTV poll 300 seconds; manual moved-airing match window ±15 minutes; AI exclusion grace 6 hours; default max parallel 4 (limit 16); padding default 120 seconds each (max 3600); LLM batch byte budget 48,000, description 300 chars, max candidates 3000, no fixed result count cap, timeout 30 s with 3 attempts/backoff.
+- Storage hysteresis: 90% high water, 80% low water; default cap 100 GB; default reserve free space 1 GB; maintenance loop every 20 seconds; home row limit 12; Continue Watching See all page 24; search debounce 180 ms; guide pagination 20 rows (30 API default); Activity/status polling 3 seconds.
+- Source refresh default 360 minutes; guide XMLTV poll 300 seconds; manual moved-airing match window ±15 minutes; AI exclusion grace 6 hours; default max parallel 4 (limit 16); padding default 120 seconds each (max 3600); LLM batch byte budget 48,000, description 300 chars, max candidates 3000, no fixed result count cap, timeout 120 s with 3 attempts/backoff.
 - Encoder templates: CPU `libx264 -preset medium -crf 28`; VAAPI `h264_vaapi -qp 28` on `/dev/dri/renderD128` with VAAPI hardware decode (software-decode fallback on mid-stream resolution change); NVIDIA `h264_nvenc -preset p4 -cq 28`; all `-c:a aac -b:a 128k -ac 2`, `yuv420p`, `-movflags +faststart`. No quality tuning in UI.
-- Series grouping occurs only with season or episode evidence and uses channel/language/normalized-title identity. Artwork frame is midpoint 600×900 JPEG; fallback SVG posters/logos are local.
+- Series grouping occurs only with season or episode evidence and uses channel/language/normalized-title identity. Artwork frame is midpoint 600×900 WebP; channel logos are normalized to ≤320×180 WebP; fallback SVG posters/logos are local.
 
 Non-goals: new deduplication or scheduling-overlap/priority algorithms (separate project), daily/weekly recording quotas, permanent pinning, extra quality profiles, application authentication, full EPG poster enrichment, custom IPTV scrapers, other metadata providers, external image search, AI-generated artwork, live browser player, HLS/DASH, transcoding on playback, separate media-server infrastructure, multi-user profiles, behavioral recommendation engine, mobile native app, extensive admin interface, indefinite recording history, historical EPG, audit trails or AI decision archives.
 

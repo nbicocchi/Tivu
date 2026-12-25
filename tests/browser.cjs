@@ -12,6 +12,10 @@ async function main() {
     const poster = page.locator('#home-browser .poster-btn[data-action="play"]').first();
     await poster.waitFor();
     assert.equal(await page.locator('#home-browser .details-toggle').count(), 0);
+    const cardM3u = page.locator('#home-browser .card-m3u').first();
+    await cardM3u.waitFor();
+    assert.match(await cardM3u.getAttribute('href'), /^\/api\/media\/.+\/playlist$/);
+    await page.locator('#home-browser .poster-reroll-btn').first().waitFor();
 
     const status = await page.request.get(new URL('/api/status', page.url()).href);
     const { version } = await status.json();
@@ -73,7 +77,7 @@ async function main() {
     await page.locator('#player-back').click();
     const search = page.locator('#library-search');
     await search.fill('Sea Stories 0');
-    await page.locator('#search-results .details-toggle').waitFor();
+    await page.locator('#search-results .card').waitFor();
     assert.equal(await page.locator('#search-results .card').count(), 1);
     await search.press('Escape');
     await poster.waitFor();
@@ -84,11 +88,9 @@ async function main() {
     }
     await star.click();
     await page.locator('#home-browser [data-kind="favorites"]').first().waitFor();
-    await page.locator('#home-browser [data-kind="recent"]').first().click();
-    const details = page.locator('#collection-grid .details-toggle').first();
-    await details.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await details.getAttribute('aria-expanded'), 'true');
+    await page.locator('#home-browser [data-kind="favorites"]').first().click();
+    await page.locator('#collection-grid .card').waitFor();
+    assert.equal(await page.locator('#collection-grid .details-toggle').count(), 0);
 
     await page.locator('#open-activity').click();
     const recordingJob = page.locator('[data-job-id="recording-fixture"]');

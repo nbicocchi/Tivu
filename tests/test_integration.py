@@ -1,3 +1,5 @@
+import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -216,6 +218,10 @@ class RecorderTest(unittest.TestCase):
             finally:
                 connection.close()
 
+        status, headers, body = request("GET", "/app.js", {"Accept-Encoding": "gzip"})
+        self.assertEqual((status, headers.get("content-encoding")), (200, "gzip"))
+        self.assertLess(len(body), 133720)
+        self.assertIn(b"Tivu production frontend", gzip.decompress(body))
         video = "/api/media/fixture/video"
         self.assertIn("text/html", request("GET", "/")[1]["content-type"])
         status, _, body = request("GET", "/api/media?q=fixture")
@@ -231,6 +237,31 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("attachment", headers["content-disposition"])
         self.assertIn(b"https://example.com/fixture.ts\n", body)
+        status, headers, body = request("GET", "/api/media/fixture/playlist")
+        self.assertEqual((status, headers["content-type"]), (200, "audio/x-mpegurl"))
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertIn("attachment", headers["content-disposition"])
+        self.assertIn(b"#EXTM3U\n", body)
+        self.assertIn(b"Fixture", body)
+        self.assertIn(
+            f"http://127.0.0.1:{server.server_port}/api/media/fixture/video\n".encode(),
+            body,
+        )
+        self.assertEqual(request("GET", "/api/media/missing/playlist")[0], 404)
+        poster_video = Path(self.config["storage"]["recordings_directory"]) / "poster.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(poster_video),
+        ], check=True, timeout=15)
+        self.store.insert_media({
+            "id": "poster", "origin_job_id": "poster", "relative_path": "poster.mp4",
+            "title": "Poster", "duration": 1, "recorded_at": 1, "added_at": 1,
+        })
+        status, _, body = request(
+            "POST", "/api/media/poster/poster", {"Content-Type": "application/json"}, b"{}",
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("/api/artwork/poster?v=", json.loads(body)["poster_url"])
         self.assertEqual(request("GET", "/api/status", {"Host": "untrusted.example"})[0], 400)
         with patch.object(recorder, "discover", side_effect=AiUnavailable("AI request failed: timeout")):
             status, _, body = request(
@@ -466,7 +497,7 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(job["stage"], "failed")
         self.assertEqual(job["error"], "Capture failed (code 1)")
 
-    def test_home_collections_sorted_by_title(self):
+    def test_home_collections_sorted_by_added_at(self):
         recorder = Recorder(self.config, self.store)
         for identifier, title, added in (
             ("m-z", "Zulu", 300), ("m-a", "alpha", 100), ("m-b", "Bravo", 200),
@@ -479,36 +510,47 @@ class RecorderTest(unittest.TestCase):
                 "favorite_until": self.now + 1000, "resume_position": 5,
                 "series_key": "series-" + identifier, "series_title": title,
             })
-        expected = ["alpha", "Bravo", "Zulu"]
-        recent_expected = ["Zulu", "Bravo", "alpha"]
+        expected_added = ["Zulu", "Bravo", "alpha"]
+        expected_continue = ["alpha", "Bravo", "Zulu"]
         home = recorder.library_home(now=self.now)
         rows = {row["key"]: row for row in home["rows"]}
-        for key in ("favorites", "series", "continue", "discover", "genre:Drama"):
-            self.assertEqual([row["title"] for row in rows[key]["items"]], expected, key)
+        self.assertNotIn("recent", rows)
+        self.assertNotIn("recent", home["counts"])
+        self.assertNotIn("recent", home["collections"])
+        for key in ("favorites", "series", "discover", "genre:Drama"):
+            self.assertEqual(
+                [row["title"] for row in rows[key]["items"]], expected_added, key,
+            )
         self.assertEqual(
-            [row["title"] for row in rows["recent"]["items"]], recent_expected,
+            [row["title"] for row in rows["continue"]["items"]], expected_continue,
         )
-        for collection in ("favorites", "continue", "discover"):
+        for collection in ("favorites", "discover"):
             titles = [
                 row["title"] for row in recorder.list_media(
                     collection=collection, now=self.now,
                 )["items"]
             ]
-            self.assertEqual(titles, expected, collection)
-        recent_titles = [
+            self.assertEqual(titles, expected_added, collection)
+        continue_titles = [
             row["title"] for row in recorder.list_media(
-                collection="recent", now=self.now,
+                collection="continue", now=self.now,
             )["items"]
         ]
-        self.assertEqual(recent_titles, recent_expected)
+        self.assertEqual(continue_titles, expected_continue)
         genre_titles = [
             row["title"] for row in recorder.list_media(genre="Drama", now=self.now)["items"]
         ]
-        self.assertEqual(genre_titles, expected)
+        self.assertEqual(genre_titles, expected_added)
         series_titles = [
             row["title"] for row in recorder.series_list(now=self.now)["items"]
         ]
-        self.assertEqual(series_titles, expected)
+        self.assertEqual(series_titles, expected_added)
+        search_titles = [
+            row["title"] for row in recorder.list_media(q="a", now=self.now)["items"]
+        ]
+        self.assertEqual(search_titles, ["alpha", "Bravo", "Zulu"])
+        with self.assertRaises(ValueError):
+            recorder.list_media(collection="recent", now=self.now)
 
     def test_continue_watching_sorted_by_last_progress(self):
         recorder = Recorder(self.config, self.store)
@@ -675,6 +717,25 @@ class RecorderTest(unittest.TestCase):
         recorder.save_settings({"revision": 3, "auto_record": False})
         self.assertEqual([job["id"] for job in self.store.jobs()], [manual_id])
 
+    def test_opencode_go_session_header(self):
+        from tivu.llm import LlmClient
+
+        response = json.dumps({
+            "choices": [{"message": {"content": "{\"ids\":[1]}"}, "finish_reason": "stop"}],
+        }).encode()
+        client = LlmClient("https://opencode.ai/inference/go/v1", "fixture", "fixture-key")
+        with patch("tivu.llm.fetch_url", return_value=(object(), response)) as fetch:
+            client.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
+            client.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
+        headers = [call.kwargs["headers"] for call in fetch.call_args_list]
+        session = headers[0].get("x-opencode-session")
+        self.assertTrue(session)
+        self.assertEqual(headers[1].get("x-opencode-session"), session)
+        standard = LlmClient("https://example.com/v1", "fixture", "fixture-key")
+        with patch("tivu.llm.fetch_url", return_value=(object(), response)) as fetch:
+            standard.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
+        self.assertNotIn("x-opencode-session", fetch.call_args.kwargs["headers"])
+
     def test_ai_retries_transient_provider_failure(self):
         from tivu.llm import LlmClient
         from tivu.safe_http import FetchError
@@ -700,12 +761,68 @@ class RecorderTest(unittest.TestCase):
             "-t", "6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
         ], check=True, timeout=15)
         relative = artwork.frame(source, "poster-test")
+        self.assertTrue(relative.endswith(".webp"))
         path = artwork.resolve(relative)
         probe = subprocess.run([
             "ffprobe", "-v", "error", "-select_streams", "v:0",
             "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path),
         ], capture_output=True, text=True, check=True)
         self.assertEqual(probe.stdout.strip(), "600,900")
+
+    def test_artwork_logo_is_resized_webp(self):
+        artwork = Artwork(self.config["storage"]["artwork_directory"])
+        source = Path(self.config["storage"]["staging_directory"]) / "logo.png"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=800x600",
+            "-frames:v", "1", str(source),
+        ], check=True, timeout=15)
+        with patch("tivu.artwork.fetch_image", return_value=(source.read_bytes(), ".png")):
+            relative = artwork.fetch_logo("https://example.com/logo.png")
+        self.assertTrue(relative.endswith(".webp"))
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0",
+            str(artwork.resolve(relative)),
+        ], capture_output=True, text=True, check=True)
+        self.assertEqual(probe.stdout.strip(), "240,180")
+
+    def test_regenerate_poster_replaces_previous(self):
+        recorder = Recorder(self.config, self.store)
+        recordings = Path(self.config["storage"]["recordings_directory"])
+        recordings.mkdir(parents=True, exist_ok=True)
+        video = recordings / "poster.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=15",
+            "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+        ], check=True, timeout=15)
+        root = Path(self.config["storage"]["artwork_directory"])
+        posters = root / "posters"
+        posters.mkdir(parents=True, exist_ok=True)
+        old = posters / "old.webp"
+        old.write_bytes(b"old")
+        self.store.insert_media({
+            "id": "m-poster", "origin_job_id": "poster-job", "relative_path": "poster.mp4",
+            "title": "Poster", "duration": 2, "poster_path": "posters/old.webp",
+            "recorded_at": 1, "added_at": 1,
+        })
+        first = recorder.regenerate_poster("m-poster", self.now)
+        first_path = self.store.media("m-poster")["poster_path"]
+        self.assertFalse(old.exists())
+        self.assertTrue((root / first_path).is_file())
+        self.assertIn("?v=", first["poster_url"])
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0",
+            str(root / first_path),
+        ], capture_output=True, text=True, check=True)
+        self.assertEqual(probe.stdout.strip(), "600,900")
+        second = recorder.regenerate_poster("m-poster", self.now + 1)
+        second_path = self.store.media("m-poster")["poster_path"]
+        self.assertEqual(first_path, second_path)
+        self.assertNotEqual(first["poster_url"], second["poster_url"])
+        self.assertTrue((root / second_path).is_file())
+        self.assertEqual(second_path, f"posters/frame-{hashlib.sha1(b'm-poster').hexdigest()[:16]}.webp")
 
     def test_poster_frame_uses_middle_timestamp(self):
         artwork = Artwork(self.config["storage"]["artwork_directory"])

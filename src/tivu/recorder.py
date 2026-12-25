@@ -1052,6 +1052,13 @@ class Recorder:
         rows.sort(key=lambda row: (row["name"].casefold(), row["id"]))
         return {"countries": list(settings.get("countries") or []), "available": rows}
 
+    def regenerate_poster(self, media_id, now=None):
+        now = time.time() if now is None else now
+        return self._library.regenerate_poster(media_id, now)
+
+    def media_playlist(self, media_id, base_url):
+        return self._library.media_playlist(media_id, base_url)
+
     def channel_playlist(self, channel_id, base_url, now=None):
         now = time.time() if now is None else now
         return self._library.channel_playlist(channel_id, base_url, now)

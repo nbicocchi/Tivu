@@ -90,6 +90,9 @@
         { keepalive: Boolean(keepalive) },
       );
     },
+    regeneratePoster(id) {
+      return request('POST', '/api/media/' + encodeURIComponent(id) + '/poster', {});
+    },
     favorite(id, active) {
       return request(
         'PUT',
@@ -112,6 +115,9 @@
     },
     playlistUrl(id) {
       return '/api/channels/' + encodeURIComponent(id) + '/playlist';
+    },
+    mediaPlaylistUrl(id) {
+      return '/api/media/' + encodeURIComponent(id) + '/playlist';
     },
     guide(params) {
       return request('GET', '/api/guide' + queryString(params));

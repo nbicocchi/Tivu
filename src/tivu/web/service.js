@@ -314,7 +314,7 @@
       pools.push(row.items || []);
     });
     const home = state.home.collections || {};
-    ['favorites', 'continue', 'recent', 'discover'].forEach((key) => {
+    ['favorites', 'continue', 'discover'].forEach((key) => {
       pools.push(home[key] || []);
     });
     Object.keys(home.genres || {}).forEach((genre) => {
@@ -504,7 +504,7 @@
       row.count = (row.items || []).length;
     });
     const collections = state.home.collections || {};
-    ['favorites', 'continue', 'recent', 'discover'].forEach((key) => {
+    ['favorites', 'continue', 'discover'].forEach((key) => {
       collections[key] = filter(collections[key]);
     });
     Object.keys(collections.genres || {}).forEach((genre) => {
@@ -559,7 +559,7 @@
     } else if (kind) {
       params.collection = kind;
     }
-    if (kind === 'continue' || kind === 'recent') {
+    if (kind === 'continue') {
       const result = await api.listMedia({
         collection: kind, page: 1, page_size: LIMITED_COLLECTION_PAGE_SIZE,
       });

@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 from .domain import AiUnavailable, ChannelState, Conflict, Toggle
 from .http_driver import bind_app
@@ -20,6 +21,11 @@ _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _ASSETS_ROOT = (_WEB_ROOT / "assets").resolve()
 _MAX_BODY_BYTES = 65_536
 _JSON_TYPE = "application/json"
+_GZIP_MIN_BYTES = 500
+_UNCOMPRESSED_PATHS = ("/api/artwork/", "/api/media/")
+_UNCOMPRESSED_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".mp4")
+_POSTER_CACHE = "private, max-age=31536000, immutable"
+_LOGO_CACHE = "private, max-age=3600"
 _MUTATING = {"POST", "PUT", "PATCH"}
 _BODY_METHODS = _MUTATING | {"DELETE"}
 _HTML = "text/html; charset=utf-8"
@@ -201,6 +207,24 @@ class SecurityMiddleware:
         await response(scope, receive, send)
 
 
+class _CompressionMiddleware:
+    """Gzip text/JSON responses while leaving media files untouched."""
+
+    def __init__(self, app):
+        self._app = app
+        self._gzip = GZipMiddleware(app, minimum_size=_GZIP_MIN_BYTES)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        path = str(scope.get("path", ""))
+        if path.startswith(_UNCOMPRESSED_PATHS) or path.lower().endswith(_UNCOMPRESSED_SUFFIXES):
+            await self._app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
 class _HeadersMiddleware:
     """Adds baseline browser security headers to every response."""
 
@@ -258,6 +282,23 @@ def _json_object(payload):
     return payload
 
 
+def _m3u_response(content, filename, fallback="playlist.m3u"):
+    ascii_name = "".join(
+        char if char.isascii() and (char.isalnum() or char in "-._") else "-"
+        for char in filename
+    ) or fallback
+    return Response(
+        content=content.encode("utf-8"), media_type="audio/x-mpegurl",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(filename)}"
+            ),
+        },
+    )
+
+
 class _VideoResponse(FileResponse):
     def __init__(self, path, release):
         super().__init__(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
@@ -277,6 +318,7 @@ def create_app(recorder, hosts=()):
     configured_hosts = _configured_hosts(hosts)
     app.add_middleware(SecurityMiddleware, configured_hosts=configured_hosts)
     app.add_middleware(_HeadersMiddleware)
+    app.add_middleware(_CompressionMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def _invalid_request(_request, _error):
@@ -384,6 +426,11 @@ def create_app(recorder, hosts=()):
             raise ValueError("position is required")
         return recorder.update_progress(media_id, payload["position"])
 
+    @app.post("/api/media/{media_id}/poster")
+    def media_poster(media_id: str, payload: dict):
+        _json_object(payload)
+        return recorder.regenerate_poster(media_id)
+
     @app.put("/api/media/{media_id}/favorite")
     def media_favorite(media_id: str, payload: dict):
         _json_object(payload)
@@ -409,9 +456,10 @@ def create_app(recorder, hosts=()):
     def artwork(identifier: str):
         path = recorder.artwork_path(identifier)
         media_type = _MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        cache = _POSTER_CACHE if path.parent.name == "posters" else _LOGO_CACHE
         return FileResponse(
             path, media_type=media_type,
-            headers={"Cache-Control": "private, max-age=3600"},
+            headers={"Cache-Control": cache},
         )
 
     # ---- channels ----------------------------------------------------------
@@ -429,24 +477,17 @@ def create_app(recorder, hosts=()):
         state = ChannelState.ENABLED if enabled else ChannelState.DISABLED
         return recorder.set_channel_state(channel_id, state)
 
+    @app.get("/api/media/{media_id}/playlist")
+    def media_playlist(media_id: str, request: Request):
+        base_url = str(request.base_url).rstrip("/")
+        content, filename = recorder.media_playlist(media_id, base_url)
+        return _m3u_response(content, filename, "recording.m3u")
+
     @app.get("/api/channels/{channel_id}/playlist")
     def channel_playlist(channel_id: str, request: Request):
         base_url = str(request.base_url).rstrip("/")
         content, filename = recorder.channel_playlist(channel_id, base_url)
-        ascii_name = "".join(
-            char if char.isascii() and (char.isalnum() or char in "-._") else "-"
-            for char in filename
-        ) or "channel.m3u"
-        return Response(
-            content=content.encode("utf-8"), media_type="audio/x-mpegurl",
-            headers={
-                "Cache-Control": "no-store",
-                "Content-Disposition": (
-                    f'attachment; filename="{ascii_name}"; '
-                    f"filename*=UTF-8''{quote(filename)}"
-                ),
-            },
-        )
+        return _m3u_response(content, filename, "channel.m3u")
 
     # ---- guide / recordings ------------------------------------------------
 

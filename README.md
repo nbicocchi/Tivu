@@ -13,11 +13,13 @@ A personal TV streaming library and recorder for IPTV-org: a VCR for the future 
 
 ## Install
 
-From the repository root, with Docker Engine and Compose, edit `launch.sh` and keep enabled only the encoder block you need: CPU, VAAPI or NVIDIA. The script sets data paths, UID/GID and render-device access. VAAPI uses `/dev/dri/renderD128`; NVIDIA requires NVIDIA drivers and the NVIDIA Container Toolkit.
+From the repository root, with Docker Engine and Compose:
 
 ```bash
 ./launch.sh
 ```
+
+The launcher uses CPU encoding and stores Tivu data in `tivu-data/` next to the script. VAAPI and NVIDIA remain available through `compose.vaapi.yaml` and `compose.nvidia.yaml`; this machine's local VAAPI setup is kept in the ignored `launch.local.sh`.
 
 All encoder variants publish verified H.264/AAC MP4 with fast-start metadata. View the active encoder, queue and source freshness under Settings → Advanced.
 
