@@ -1643,7 +1643,7 @@ class Recorder:
             "broadcast_start": snapshot.get("broadcast_start") or job["broadcast_start"],
             "broadcast_end": snapshot.get("broadcast_end") or job["broadcast_end"],
             "poster_path": poster, "origin": job.get("origin") or RecordingOrigin.MANUAL.value,
-            "resume_position": 0, "playback_completed": 0, "favorite_until": None,
+            "resume_position": 0, "playback_completed": 0, "favorite": 0,
             "series_key": series_key, "series_title": series_title,
             "season": season, "episode": episode,
             "state": _READY,

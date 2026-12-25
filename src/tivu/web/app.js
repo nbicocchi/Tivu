@@ -406,10 +406,10 @@
   function favoriteButtonHtml(media) {
     const active = Boolean(media.favorite);
     const title = escapeHtml(media.title);
-    const action = active ? 'Remove ' + title + ' from favorites' : 'Favorite ' + title + ' for 90 days';
+    const action = active ? 'Remove ' + title + ' from favorites' : 'Add ' + title + ' to favorites';
     return '<button class="favorite-btn" type="button" data-action="favorite-toggle" data-id="'
       + escapeHtml(media.id) + '" aria-pressed="' + (active ? 'true' : 'false')
-      + '" aria-label="' + action + '" title="' + (active ? 'Remove favorite' : 'Favorite for 90 days')
+      + '" aria-label="' + action + '" title="' + (active ? 'Remove favorite' : 'Add to favorites')
       + '">' + starIconHtml() + '</button>';
   }
 
@@ -476,15 +476,12 @@
         + '<p>Not in Favorites</p>'
         + '<button class="btn btn-secondary btn-small" type="button" data-action="favorite-toggle" data-id="'
         + id + '" aria-pressed="false">'
-        + '<span class="favorite-star-inline">' + starIconHtml() + '</span>Favorite for 90 days</button>'
+        + '<span class="favorite-star-inline">' + starIconHtml() + '</span>Add to favorites</button>'
         + '</div>';
     }
-    const until = media.favorite_until ? T.formatDate(media.favorite_until) : '';
     return '<div class="favorite-row">'
       + '<p><span class="favorite-star-inline is-active">' + starIconHtml() + '</span>'
-      + 'Favorite' + (until ? ' until ' + escapeHtml(until) : '') + '</p>'
-      + '<button class="btn btn-secondary btn-small" type="button" data-action="favorite-renew" data-id="'
-      + id + '">Renew 90 days</button>'
+      + 'Favorite</p>'
       + '<button class="btn btn-ghost btn-small" type="button" data-action="favorite-toggle" data-id="'
       + id + '" aria-pressed="true" aria-label="Remove ' + title + ' from favorites">Remove favorite</button>'
       + '</div>';
@@ -1180,7 +1177,7 @@
   }
 
   function isFavoriteAction(action) {
-    return action === 'favorite-toggle' || action === 'favorite-renew';
+    return action === 'favorite-toggle';
   }
 
   async function toggleFavorite(button) {
@@ -1189,8 +1186,7 @@
     if (!media) {
       return;
     }
-    const action = button.dataset.action;
-    const active = action === 'favorite-renew' ? true : !Boolean(media.favorite);
+    const active = !Boolean(media.favorite);
     button.disabled = true;
     try {
       const updated = await T.setFavorite(id, active);
@@ -1204,7 +1200,7 @@
       } else if (state.view === VIEW.COLLECTION) {
         await reloadCurrentCollection();
       }
-      showToast(active ? 'Added to Favorites for 90 days' : 'Removed from Favorites');
+      showToast(active ? 'Added to Favorites' : 'Removed from Favorites');
     } catch (error) {
       button.disabled = false;
       showToast(error.message || 'Could not update favorite');

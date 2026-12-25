@@ -20,7 +20,6 @@ from tivu.configuration import load_config
 from tivu.curation import Curator
 from tivu.domain import (
     ACTIVITY_RETENTION_SECONDS,
-    FAVORITE_SECONDS,
     AiUnavailable,
     ChannelState,
     Conflict,
@@ -536,7 +535,7 @@ class RecorderTest(unittest.TestCase):
                 "relative_path": identifier + ".mp4", "title": title,
                 "genres": ["Drama"],
                 "recorded_at": added, "added_at": added,
-                "favorite_until": self.now + 1000, "resume_position": 5,
+                "favorite": 1, "resume_position": 5,
                 "series_key": "series-" + identifier, "series_title": title,
             })
         expected_added = ["Zulu", "Bravo", "alpha"]
@@ -666,7 +665,8 @@ class RecorderTest(unittest.TestCase):
                 "title": name, "size": size, "recorded_at": index + 1, "added_at": index + 1,
             })
         favorite = recorder.set_favorite("media-0", Toggle.ON, self.now)
-        self.assertEqual(favorite["favorite_until"], self.now + FAVORITE_SECONDS)
+        self.assertTrue(favorite["favorite"])
+        self.assertNotIn("favorite_until", favorite)
         recorder.begin_playback("media-1")
         try:
             status = recorder.maintain(self.now)
@@ -674,7 +674,12 @@ class RecorderTest(unittest.TestCase):
             recorder.end_playback("media-1")
         self.assertEqual(status["storage"]["used_bytes"], 60)
         self.assertEqual({row["id"] for row in recorder.list_media()["items"]}, {"media-0", "media-1"})
-        self.assertFalse(Recorder(self.config).get_media("media-0", self.now + FAVORITE_SECONDS)["favorite"])
+        future = self.now + 10 * 365 * 24 * 60 * 60
+        restarted = Recorder(self.config)
+        self.assertTrue(restarted.get_media("media-0", future)["favorite"])
+        self.assertIn("media-0", {row["id"] for row in restarted.list_media(collection="favorites", now=future)["items"]})
+        removed = restarted.set_favorite("media-0", Toggle.OFF, future)
+        self.assertFalse(removed["favorite"])
 
     def test_curation_keeps_all_confident_batch_proposals(self):
         class FakeLlm:

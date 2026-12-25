@@ -39,7 +39,7 @@ _MEDIA_COLUMNS = {
     "release_year", "synopsis", "genres", "language",
     "channel_id", "channel_name", "country", "recorded_at", "added_at",
     "broadcast_start", "broadcast_end", "poster_path", "origin", "resume_position",
-    "playback_completed", "favorite_until", "series_key", "series_title",
+    "playback_completed", "favorite", "series_key", "series_title",
     "season", "episode", "state", "progress_updated_at", "updated_at",
     "epg_snapshot",
 }
@@ -296,7 +296,7 @@ class Store:
                 origin TEXT NOT NULL DEFAULT 'manual',
                 resume_position REAL NOT NULL DEFAULT 0,
                 playback_completed INTEGER NOT NULL DEFAULT 0,
-                favorite_until REAL,
+                favorite INTEGER NOT NULL DEFAULT 0,
                 series_key TEXT NOT NULL DEFAULT '',
                 series_title TEXT NOT NULL DEFAULT '',
                 season INTEGER,
@@ -852,8 +852,7 @@ class Store:
         params = []
         order = "added_at DESC,id"
         if collection == "favorites":
-            clauses.append("favorite_until>?")
-            params.append(now)
+            clauses.append("favorite=1")
         elif collection == "continue":
             clauses.append("resume_position>0 AND playback_completed=0")
             order = "progress_updated_at DESC,id"

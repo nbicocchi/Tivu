@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 from .domain import (
     BYTES_PER_GB,
-    FAVORITE_SECONDS,
     MAX_QUERY_LENGTH,
     STORAGE_HIGH_WATER,
     STORAGE_LOW_WATER,
@@ -102,8 +101,7 @@ class LibraryService:
         duration = float(row.get("duration") or 0)
         resume = float(row.get("resume_position") or 0)
         completed = bool(row.get("playback_completed"))
-        favorite_until = row.get("favorite_until")
-        favorite = bool(favorite_until and favorite_until > now)
+        favorite = bool(row.get("favorite"))
         progress = 0.0
         if duration > 0 and resume > 0 and not completed:
             progress = round(min(100.0, 100.0 * resume / duration), 1)
@@ -140,7 +138,6 @@ class LibraryService:
             "progress": progress,
             "unfinished": bool(resume > 0 and not completed),
             "favorite": favorite,
-            "favorite_until": favorite_until if favorite else None,
             "series_key": row.get("series_key") or "",
             "series_title": row.get("series_title") or "",
             "season": row.get("season"),
@@ -375,11 +372,11 @@ class LibraryService:
     def set_favorite(self, media_id, state, now):
         if not isinstance(state, Toggle):
             raise ValueError("Invalid favorite state")
-        until = now + FAVORITE_SECONDS if state is Toggle.ON else None
+        favorite = 1 if state is Toggle.ON else 0
         with self._playback_lock:
             self._media(media_id)
             updated = self._store.update_media(
-                media_id, favorite_until=until, updated_at=now,
+                media_id, favorite=favorite, updated_at=now,
             )
         return self.decorate(updated, now)
 
@@ -604,10 +601,7 @@ class LibraryService:
             for row in ordered:
                 if used < low:
                     break
-                if row["id"] in protected:
-                    continue
-                favorite_until = row.get("favorite_until")
-                if favorite_until and favorite_until > now:
+                if row["id"] in protected or row.get("favorite"):
                     continue
                 try:
                     self._files.delete(row["relative_path"])
