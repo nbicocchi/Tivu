@@ -122,7 +122,6 @@
     activityEmpty: $('activity-empty'),
     settingsBack: $('settings-back'),
     settingsBackLabel: $('settings-back-label'),
-    settingsAdvanced: $('settings-advanced'),
     settingsForm: $('settings-form'),
     countryChips: $('country-chips'),
     countrySearch: $('country-search'),
@@ -146,8 +145,6 @@
     aiEndpoint: $('ai-endpoint'),
     aiCredential: $('ai-credential'),
     aiCredentialHelp: $('ai-credential-help'),
-    encoder: $('encoder'),
-    outputFormat: $('output-format'),
     startPadding: $('start-padding'),
     endPadding: $('end-padding'),
     simultaneousLimit: $('simultaneous-limit'),
@@ -2554,6 +2551,7 @@
     const scheduled = Number(queue.scheduled || 0);
     const encoding = Number(queue.encoding || 0);
     const encoderLabel = ENCODER_LABELS[status.encoder] || String(status.encoder || '').toUpperCase() || 'Unknown';
+    const outputFormat = status.output_format || 'H.264 / AAC / MP4';
     const items = [
       {
         label: 'IPTV-org channels',
@@ -2578,7 +2576,7 @@
       {
         label: 'Encoder',
         tone: encoding > 0 ? 'ok' : 'idle',
-        value: encoderLabel + ' · ' + plural(encoding, 'job encoding', 'jobs encoding'),
+        value: encoderLabel + ' · ' + outputFormat + ' · ' + plural(encoding, 'job encoding', 'jobs encoding'),
       },
     ];
     if (status.storage && status.storage.suspended_reason) {
@@ -2739,10 +2737,6 @@
       els.aiCredentialHelp, draft.aiKeySet,
       'Stored securely on the server and never returned to the browser. Leave blank to keep the current key.',
     );
-    els.encoder.value = ENCODER_LABELS[(state.settings.options && state.settings.options.encoder) || draft.encoder]
-      || String((state.settings.options && state.settings.options.encoder) || 'cpu').toUpperCase();
-    els.outputFormat.value = (state.settings.options && state.settings.options.output_format)
-      || state.settings.output_format || 'H.264 / AAC / MP4';
     els.startPadding.value = String(Math.round(draft.startPaddingMinutes * 10) / 10);
     els.endPadding.value = String(Math.round(draft.endPaddingMinutes * 10) / 10);
     els.simultaneousLimit.value = String(draft.maxParallel);
@@ -2790,7 +2784,6 @@
     draftCountrySearch = '';
     els.countrySearch.value = '';
     els.settingsSaved.textContent = '';
-    els.settingsAdvanced.open = false;
     els.storageReductionConfirm.hidden = true;
     buildCountryOptions();
     renderSettings();

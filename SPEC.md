@@ -183,6 +183,7 @@ Use a single, orderly form with clearly separated sections. Ordinary setup shoul
 
 - Enable/disable automatic recording.
 - Persistent natural-language preference field.
+- AI provider selector (`openai-compatible`, `anthropic`, `ollama`, or `custom` endpoint; arbitrary saved provider names remain selectable), model, optional endpoint URL and write-only masked credential input (blank preserves a saved key; configured state is indicated).
 
 **Storage**
 
@@ -196,14 +197,13 @@ Use a single, orderly form with clearly separated sections. Ordinary setup shoul
 - Light / Dark / System theme selector. Switching theme updates all views immediately.
 - No separate theme toggle in the header.
 
-### UI-10 — Advanced (collapsed by default)
+### UI-10 — Recording and service status
 
-Use one collapsible section, not another administration page. The following controls should not clutter the ordinary setup:
+Keep these controls visible in the single form; do not hide a small group of settings inside a collapsed Advanced section.
 
-- AI provider selector (`openai-compatible`, `anthropic`, `ollama`, or `custom` endpoint; arbitrary saved provider names remain selectable), model, optional endpoint URL and write-only masked credential input (blank preserves a saved key; configured state is indicated).
-- Read-only active encoder (CPU / VAAPI / NVIDIA) and mandatory output: H.264 / AAC / MP4. Encoder is determined by the deployment variant (`TIVU_ENCODER`), not an ordinary setting. No quality selector, FFmpeg command or advanced tuning controls.
 - Recording start/end padding in minutes (backend stores seconds; default 120 seconds each; server maximum 3600 seconds) and maximum simultaneous recordings (default 4, range 1–16 server-side; the form renders the server maximum). No total or daily recording budget.
-- Compact service status refreshed while the settings view is open: IPTV-org channels, guide freshness with refresh-pending state, AI status (configured/running/curation error), recording queue counts, active encoder and an additional Storage warning when captures are suspended.
+- Encoder and mandatory output format H.264 / AAC / MP4 are determined by the deployment variant (`TIVU_ENCODER`), not form fields; no quality selector, FFmpeg command or tuning controls. Show active encoder and output format in Service status.
+- Compact service status refreshed while the settings view is open: IPTV-org channels, guide freshness with refresh-pending state, AI status (configured/running/curation error), recording queue counts, active encoder/output format and an additional Storage warning when captures are suspended. It is the final visible Settings section.
 
 Credentials are submitted only to the same-origin trusted-local backend (no application login), saved in the SQLite `credentials` table and never returned to the browser. The client supports OpenAI-compatible JSON-schema endpoints (with a per-client `x-opencode-session` header on OpenCode Go endpoints), Anthropic tool-schema requests, a local/Ollama endpoint preset and custom HTTP(S) endpoints with server-side URL validation. No page for statistics, category normalization, caching parameters or source refresh intervals.
 
@@ -250,7 +250,7 @@ The current service implements the scheduler, source import, AI curation/discove
 - **tivu:** Python/FastAPI application plus FFmpeg/FFprobe and all worker threads (scheduler, verify, encode, enrich, refresh, maintenance). Serves the static UI and API on the same origin. Default environment: `TIVU_HOST=0.0.0.0`, `TIVU_PORT=17863`, `TIVU_ENCODER=cpu`, `TIVU_EPG_DIR=/epg`, `TIVU_AI_API_KEY` optional. Runs as `${TIVU_UID:-1000}:${TIVU_GID:-1000}` with `restart: unless-stopped` and JSON-file log rotation (10 MB × 3). Persistent mounts: `${TIVU_DATA_DIR:-./tivu-data/data}` → `/data/tivu-data` and `${TIVU_EPG_DIR:-./tivu-data/epg}` → `/epg`. The container sets `XDG_DATA_HOME=/data`.
 - **epg:** pinned `ghcr.io/iptv-org/epg@sha256:c77d5ea8234bd9badb0c36811896baea56bd31072110cd361efdde594112685a`. Only this service uses Node.js. Environment uses `CRON_SCHEDULE=0 */6 * * *` and `RUN_AT_STARTUP=false`; mounts the same `${TIVU_EPG_DIR:-./tivu-data/epg}` directory at `/epg/public`. It reads `channels.xml` written by Tivu and writes generated XMLTV files there. No EPG port is published.
 
-Tivu fetches XMLTV from `TIVU_EPG_URL`, default `http://epg:3000/guide.xml`; configuration rejects endpoints other than the internal `epg` host, loopback/private addresses. `compose.vaapi.yaml` sets `TIVU_ENCODER=vaapi`, maps the render device and requires `TIVU_RENDER_GID`. `compose.nvidia.yaml` uses `gpus: all` and sets `TIVU_ENCODER=nvidia` with NVIDIA driver capabilities `compute,video,utility`. No additional always-on services. Health/status information belongs in Settings → Advanced.
+Tivu fetches XMLTV from `TIVU_EPG_URL`, default `http://epg:3000/guide.xml`; configuration rejects endpoints other than the internal `epg` host, loopback/private addresses. `compose.vaapi.yaml` sets `TIVU_ENCODER=vaapi`, maps the render device and requires `TIVU_RENDER_GID`. `compose.nvidia.yaml` uses `gpus: all` and sets `TIVU_ENCODER=nvidia` with NVIDIA driver capabilities `compute,video,utility`. No additional always-on services. Health/status information lives in Settings → Service status.
 
 The EPG refresh path is asynchronous: Tivu writes `/epg/channels.xml` atomically with mode 0644, preserving directory-inode semantics; the EPG container reads it on its next scheduled grab (`RUN_AT_STARTUP=false`). Tivu shows `guide_refresh_pending` after selected countries change until a refresh succeeds. The refresh loop polls XMLTV every five minutes and ignores unchanged bytes by SHA-256 fingerprint.
 
@@ -487,7 +487,7 @@ Retained acceptance criteria:
 | A-07 | Completed recordings are placed in one of the 24 fixed genres only via validated AI selection, otherwise Other; Continue Watching by last progress, home media collections by added order newest first, Favorites by permanent favorite status and TV Series by reliable grouping. Search returns each media row once. Offline browsing and playback work. |
 | A-08 | GET/HEAD/full and partial Range responses, seeking, resume, deletion and unavailable file behavior are correct. M3U downloads only for enabled channels with available streams and READY media. |
 | A-09 | With differently sized media files, at 90% or above of cap delete oldest eligible recordings until strictly below 80%; preserve active jobs/playback and favorites, suspend capture if space cannot be reclaimed. Favorite add/remove persists across restart and favorites never expire. Reconciliation removes stale references safely; artwork cleanup preserves shared assets. |
-| A-10 | Verify home cards, Favorites and TV Series, grid/search cards, player details, Activity, Guide, Live TV, Settings and Advanced (default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
+| A-10 | Verify home cards, Favorites and TV Series, grid/search cards, player details, Activity, Guide, Live TV, Settings (sources, availability, recording, storage, appearance, service status; default 4 workers, no quality or authentication controls) in light/dark themes at 320, 390, 768 and 1440 px, keyboard/touch, no overflow. Verify Live TV search and country filtering combine and the first click downloads the M3U without a dialog. |
 | A-11 | Trusted-LAN clients use the service without login; test invalid IDs/path traversal, secret redaction, invalid host/origin, untrusted metadata input and bounded network/file downloads. |
 | A-12 | Start independently of the previous release. Reject its database without modifying it and do not import untracked recordings. No removed prototype/reference directory is required. |
 | A-13 | Simulate repeated refresh/record/delete cycles and clock advancement: past guide rows and obsolete channels disappear, Finished/Failed Activity expires after two days including across restart, active jobs remain, media survives Activity pruning, deleted media leaves no tombstone, and artwork cleanup preserves shared assets. |

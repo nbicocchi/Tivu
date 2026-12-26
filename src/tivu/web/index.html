@@ -334,6 +334,55 @@
             <p class="field-help">Used when guide data refreshes or your curation preferences change. Existing manual schedules are preserved.</p>
           </div>
 
+          <fieldset class="settings-group">
+            <legend>AI provider</legend>
+            <div class="form-grid">
+              <div class="field-group">
+                <label class="field-label" for="ai-provider">Provider</label>
+                <select id="ai-provider">
+                  <option value="openai-compatible">OpenAI-compatible</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="ollama">Local / Ollama</option>
+                  <option value="custom">Custom endpoint</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="ai-model">Model</label>
+                <input id="ai-model" type="text" placeholder="e.g. gpt-4.1-mini" autocomplete="off">
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="ai-endpoint">Endpoint <span class="optional">(optional)</span></label>
+                <input id="ai-endpoint" type="url" placeholder="https://example.invalid/v1" autocomplete="off" inputmode="url">
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="ai-credential">AI credential</label>
+                <input id="ai-credential" type="password" placeholder="API key" autocomplete="new-password" spellcheck="false">
+                <p class="field-help" id="ai-credential-help">Stored securely on the server and never returned to the browser. Leave blank to keep the current key.</p>
+              </div>
+            </div>
+          </fieldset>
+        </section>
+
+        <section class="settings-section" aria-labelledby="set-recording">
+          <div class="section-head">
+            <h2 id="set-recording">Recording</h2>
+            <p>Start and end padding plus simultaneous recordings. Encoder and output format are determined by the deployment variant.</p>
+          </div>
+
+          <div class="form-grid form-grid-three">
+            <div class="field-group">
+              <label class="field-label" for="start-padding">Start padding (min)</label>
+              <input id="start-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="end-padding">End padding (min)</label>
+              <input id="end-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="simultaneous-limit">Simultaneous limit</label>
+              <input id="simultaneous-limit" type="number" min="1" max="8" step="1" value="4" inputmode="numeric">
+            </div>
+          </div>
         </section>
 
         <section class="settings-section" aria-labelledby="set-storage">
@@ -401,82 +450,13 @@
           </fieldset>
         </section>
 
-        <details class="advanced" id="settings-advanced">
-          <summary>
-            <span class="advanced-summary-text">
-              <strong>Advanced</strong>
-              <span class="field-help">Provider, encoding and recording options</span>
-            </span>
-            <svg class="icon summary-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
-          </summary>
-          <div class="advanced-body">
-            <fieldset class="adv-group">
-              <legend>AI provider</legend>
-              <div class="form-grid">
-                <div class="field-group">
-                  <label class="field-label" for="ai-provider">Provider</label>
-                  <select id="ai-provider">
-                    <option value="openai-compatible">OpenAI-compatible</option>
-                    <option value="anthropic">Anthropic</option>
-                    <option value="ollama">Local / Ollama</option>
-                    <option value="custom">Custom endpoint</option>
-                  </select>
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="ai-model">Model</label>
-                  <input id="ai-model" type="text" placeholder="e.g. gpt-4.1-mini" autocomplete="off">
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="ai-endpoint">Endpoint <span class="optional">(optional)</span></label>
-                  <input id="ai-endpoint" type="url" placeholder="https://example.invalid/v1" autocomplete="off" inputmode="url">
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="ai-credential">AI credential</label>
-                  <input id="ai-credential" type="password" placeholder="API key" autocomplete="new-password" spellcheck="false">
-                  <p class="field-help" id="ai-credential-help">Stored securely on the server and never returned to the browser. Leave blank to keep the current key.</p>
-                </div>
-              </div>
-            </fieldset>
-
-            <fieldset class="adv-group">
-              <legend>Encoding</legend>
-              <div class="form-grid">
-                <div class="field-group">
-                  <label class="field-label" for="encoder">Active encoder (read-only)</label>
-                  <input id="encoder" type="text" value="CPU" readonly aria-readonly="true" class="readonly-input">
-                  <p class="field-help">Determined by the deployment variant.</p>
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="output-format">Output format (read-only)</label>
-                  <input id="output-format" type="text" value="H.264 / AAC / MP4" readonly aria-readonly="true" class="readonly-input">
-                </div>
-              </div>
-            </fieldset>
-
-            <fieldset class="adv-group">
-              <legend>Recording</legend>
-              <div class="form-grid form-grid-three">
-                <div class="field-group">
-                  <label class="field-label" for="start-padding">Start padding (min)</label>
-                  <input id="start-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="end-padding">End padding (min)</label>
-                  <input id="end-padding" type="number" min="0" max="30" step="1" value="2" inputmode="numeric">
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="simultaneous-limit">Simultaneous limit</label>
-                  <input id="simultaneous-limit" type="number" min="1" max="8" step="1" value="4" inputmode="numeric">
-                </div>
-              </div>
-            </fieldset>
-
-            <div class="adv-group">
-              <h3>Service status</h3>
-              <ul class="service-status" id="service-status"></ul>
-            </div>
+        <section class="settings-section" aria-labelledby="set-service">
+          <div class="section-head">
+            <h2 id="set-service">Service status</h2>
+            <p>Live deployment and worker status, refreshed while Settings is open.</p>
           </div>
-        </details>
+          <ul class="service-status" id="service-status"></ul>
+        </section>
 
         <div class="form-actions">
           <p class="save-note" id="settings-saved" role="status" aria-live="polite"></p>

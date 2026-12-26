@@ -109,6 +109,9 @@ async function main() {
     assert.equal(await page.locator('#view-settings #tmdb-credential').count(), 0);
     assert.equal(await page.locator('#view-settings #metadata-language').count(), 0);
     assert.equal(await page.locator('#view-settings #exploration').count(), 0);
+    assert.equal(await page.locator('#view-settings #settings-advanced').count(), 0);
+    assert.equal(await page.locator('#view-settings #encoder').count(), 0);
+    assert.equal(await page.locator('#view-settings #service-status').count(), 1);
     await page.locator('#wordmark').click();
 
     for (const width of [320, 390, 768, 1440]) {
