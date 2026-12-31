@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#081312"/>
+      <stop offset="0.55" stop-color="#102a28"/>
+      <stop offset="1" stop-color="#0a1112"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.55">
+      <stop offset="0" stop-color="#59c7b8" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#59c7b8" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect width="1280" height="720" fill="url(#glow)"/>
+  <g opacity="0.14" stroke="#9ad9e8" stroke-width="1">
+    <line x1="0" y1="180" x2="1280" y2="180"/><line x1="0" y1="360" x2="1280" y2="360"/><line x1="0" y1="540" x2="1280" y2="540"/>
+    <line x1="320" y1="0" x2="320" y2="720"/><line x1="640" y1="0" x2="640" y2="720"/><line x1="960" y1="0" x2="960" y2="720"/>
+  </g>
+  <circle cx="640" cy="330" r="96" fill="none" stroke="#59c7b8" stroke-width="3" opacity="0.55"/>
+  <circle cx="640" cy="330" r="64" fill="#59c7b8" opacity="0.16"/>
+  <path d="M622 292 L686 330 L622 368 Z" fill="#f1e8d6" opacity="0.9"/>
+  <text x="640" y="492" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="44" font-weight="700" letter-spacing="1" fill="#f1e8d6">Tivu player demonstration</text>
+  <text x="640" y="542" text-anchor="middle" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="20" letter-spacing="3" fill="#8fbab4">SAMPLE CLIP · NOT THIS RECORDING</text>
+  <rect width="1280" height="720" filter="url(#grain)" opacity="0.08"/>
+</svg>

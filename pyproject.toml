@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tivu"
+version = "1.0.0"
+description = "Personal television streaming library and recorder"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.116,<1",
+    "pydantic>=2.9,<3",
+    "uvicorn>=0.32,<1",
+]
+
+[project.optional-dependencies]
+test = ["ruff>=0.9,<1"]
+
+[project.scripts]
+tivu = "tivu.cli:main"
+
+[project.urls]
+Repository = "https://github.com/nbicocchi/Tivu"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+tivu = [
+    "web/*.html",
+    "web/*.css",
+    "web/*.js",
+    "web/assets/*.svg",
+    "web/assets/*/*.svg",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "SIM117"]

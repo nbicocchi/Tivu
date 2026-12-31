@@ -1,0 +1,6 @@
+services:
+  tivu:
+    gpus: all
+    environment:
+      TIVU_ENCODER: nvidia
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility

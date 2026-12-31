@@ -1,0 +1,8 @@
+services:
+  tivu:
+    environment:
+      TIVU_ENCODER: vaapi
+    devices:
+      - "${TIVU_RENDER_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128"
+    group_add:
+      - "${TIVU_RENDER_GID:?Run with TIVU_RENDER_GID from stat -Lc '%g' /dev/dri/renderD128}"

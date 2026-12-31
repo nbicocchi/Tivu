@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" width="480" height="270" role="img">
+<defs>
+  <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#10261c"/><stop offset="1" stop-color="#274b35"/>
+  </linearGradient>
+  <filter id="lgrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="480" height="270" rx="18" fill="url(#lbg)"/>
+<circle cx="430" cy="30" r="120" fill="#e6c67b" opacity="0.08"/><circle cx="430" cy="30" r="78" fill="none" stroke="#e6c67b" stroke-width="2" opacity="0.18"/><path d="M0 238 C90 214 180 252 270 232 C340 216 410 244 480 226 L480 270 L0 270 Z" fill="#000" opacity="0.16"/>
+<circle cx="92" cy="140" r="48" fill="none" stroke="#e6c67b" stroke-width="5"/><ellipse cx="92" cy="140" rx="22" ry="48" fill="none" stroke="#e6c67b" stroke-width="3.5" opacity="0.7"/><line x1="44" y1="140" x2="140" y2="140" stroke="#e6c67b" stroke-width="3.5" opacity="0.7"/><line x1="92" y1="92" x2="92" y2="188" stroke="#e6c67b" stroke-width="3" opacity="0.8"/>
+<text x="182" y="168" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="2.5" fill="#e6c67b">MERIDIAN</text>
+<line x1="184" y1="188" x2="344" y2="188" stroke="#e6c67b" stroke-width="3" opacity="0.85"/>
+<rect width="480" height="270" rx="18" filter="url(#lgrain)" opacity="0.06"/>
+</svg>

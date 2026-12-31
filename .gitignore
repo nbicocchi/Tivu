@@ -1,0 +1,38 @@
+# Python environments and caches.
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/build/
+/dist/
+*.egg-info/
+
+# Runtime data and recordings.
+/.tivu/
+/config/
+/config.toml
+/data/
+/recordings/
+*.sqlite
+*.sqlite-*
+*.sqlite.lock
+*.log
+
+# Test reports and browser artifacts.
+.coverage
+.coverage.*
+/htmlcov/
+/.playwright-mcp/
+
+# Local secrets.
+chatgpt.json
+chatgpt.json.lock
+.chatgpt-*
+.env
+.env.*
+!.env.example
+
+# Tivu Next runtime data.
+/tivu-data/

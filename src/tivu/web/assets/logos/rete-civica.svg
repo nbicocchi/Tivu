@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" width="480" height="270" role="img">
+<defs>
+  <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#17385c"/><stop offset="1" stop-color="#0f253d"/>
+  </linearGradient>
+  <filter id="lgrain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+</defs>
+<rect width="480" height="270" rx="18" fill="url(#lbg)"/>
+<circle cx="430" cy="30" r="120" fill="#9ad9e8" opacity="0.08"/><circle cx="430" cy="30" r="78" fill="none" stroke="#9ad9e8" stroke-width="2" opacity="0.18"/><path d="M0 238 C90 214 180 252 270 232 C340 216 410 244 480 226 L480 270 L0 270 Z" fill="#000" opacity="0.16"/>
+<path d="M54 198 L54 128 A38 38 0 0 1 130 128 L130 198" fill="none" stroke="#dcebf6" stroke-width="8"/><line x1="40" y1="198" x2="144" y2="198" stroke="#dcebf6" stroke-width="6"/><line x1="74" y1="198" x2="74" y2="138" stroke="#dcebf6" stroke-width="4" opacity="0.55"/><line x1="110" y1="198" x2="110" y2="138" stroke="#dcebf6" stroke-width="4" opacity="0.55"/><line x1="92" y1="90" x2="92" y2="198" stroke="#dcebf6" stroke-width="4" opacity="0.35"/>
+<text x="182" y="150" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="2" fill="#dcebf6">RETE</text>
+<text x="184" y="198" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="500" letter-spacing="7" fill="#9ad9e8">CIVICA</text>
+<rect width="480" height="270" rx="18" filter="url(#lgrain)" opacity="0.06"/>
+</svg>

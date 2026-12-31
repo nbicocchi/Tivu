@@ -1,0 +1,8 @@
+**
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+!src/tivu/
+!src/tivu/**
+**/__pycache__
