@@ -55,23 +55,6 @@ Start Tivu with CPU encoding:
 docker compose up -d
 ```
 
-To update, change the image tag in `compose.yaml` to a newer release, then
-pull and recreate the service:
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-Back up `tivu-data/data` before updating. The image tag matches the Tivu
-version shown in the app; `latest` tracks the latest release.
-
-To build locally from source instead:
-
-```bash
-docker compose -f compose.yaml -f compose.dev.yaml up -d --build
-```
-
 Open [http://localhost:17863](http://localhost:17863) on the Docker host.
 
 ### 2. Set up your TV guide
