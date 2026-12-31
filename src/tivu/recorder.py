@@ -144,9 +144,14 @@ class Recorder:
         self._sources = SourceService(config, self._store, self._stop_event)
         self._refresh_event = threading.Event()
         self._curation_event = threading.Event()
-        self._curation_error = ""
         self._curation_running = False
         self._refresh_lock = threading.RLock()
+        self._curation_error = self._store.meta_get("curation_error", "")
+        last_success = self._store.meta_get("curation_last_success", "")
+        try:
+            self._curation_last_success = float(last_success) if last_success else None
+        except ValueError:
+            self._curation_last_success = None
         self._active_captures = {}
         self._suspended_reason = None
         self._variant = EncoderVariant(config["encoding"]["variant"])
@@ -361,7 +366,6 @@ class Recorder:
         )
         cap_gb = math.ceil(cap_bytes / BYTES_PER_GB)
         max_gb = max(1, capacity_gb, cap_gb)
-        llm = self._llm(settings)
         ai_key = self._secret("ai_api_key")
         options = {
             "countries": [
@@ -380,7 +384,6 @@ class Recorder:
         payload = {key: value for key, value in settings.items() if key not in ("created",)}
         payload["revision"] = settings["revision"]
         payload["ai_api_key_set"] = bool(ai_key)
-        payload["ai_configured"] = llm.configured()
         payload["storage"] = usage
         payload["storage"]["slider_max_gb"] = max_gb
         payload["storage"]["reserve_free_gb"] = round(reserve / BYTES_PER_GB, 2)
@@ -482,6 +485,14 @@ class Recorder:
                 raise ValueError("Invalid ai_api_key")
             if value.strip():
                 secrets["ai_api_key"] = value.strip()
+
+        pending = {**old, **updates}
+        if pending.get("auto_record"):
+            key = secrets.get("ai_api_key") or self._secret("ai_api_key")
+            error = self._curation_setup_error(pending, key)
+            if error:
+                raise ValueError(error)
+
         try:
             updated = self._store.save_settings(updates, revision, now)
         except RevisionConflict:
@@ -498,15 +509,17 @@ class Recorder:
             updated.get("query") or ""
         ).strip()
         if auto_off or query_cleared:
-            self._curation_error = ""
             self._cancel_future_auto(now, exclude=Toggle.OFF)
         curation_changed = (
             updated.get("query") != old.get("query")
             or (bool(updated.get("auto_record")) and not old.get("auto_record"))
         )
-        if curation_changed or secrets.get("ai_api_key") or any(
+        ai_changed = bool(secrets.get("ai_api_key")) or any(
             updated.get(key) != old.get(key) for key in ("ai_endpoint", "ai_model", "ai_provider")
-        ):
+        )
+        if auto_off or query_cleared or curation_changed or ai_changed:
+            self._reset_curation_outcome()
+        if curation_changed or ai_changed:
             self._curation_event.set()
         if "storage_cap_bytes" in updates and "confirm_storage_reduction" in payload:
             self.maintain(now)
@@ -537,24 +550,52 @@ class Recorder:
 
     # ---- sources / curation -------------------------------------------------
 
+    def _curation_setup_error(self, settings, key):
+        if not str(settings.get("query") or "").strip():
+            return "Enter a persistent preference for automatic curation"
+        llm = LlmClient(
+            settings.get("ai_endpoint") or "", settings.get("ai_model") or "", key,
+            provider=settings.get("ai_provider") or "openai-compatible",
+        )
+        labels = {
+            "model": "AI model", "endpoint": "AI endpoint", "credential": "AI credential",
+        }
+        missing = llm.missing_settings()
+        return f"Automatic curation requires {labels[missing[0]]}" if missing else ""
+
+    def _set_curation_error(self, message):
+        self._curation_error = message
+        self._store.meta_set("curation_error", message)
+
+    def _set_curation_success(self, now):
+        self._curation_last_success = now
+        self._store.meta_set("curation_last_success", now)
+        self._set_curation_error("")
+
+    def _reset_curation_outcome(self):
+        self._curation_last_success = None
+        self._store.meta_set("curation_last_success", "")
+        self._set_curation_error("")
+
     def run_curation(self, now=None):
         now = time.time() if now is None else now
         with self._refresh_lock:
             settings = self._settings()
             if not settings.get("auto_record"):
-                self._curation_error = ""
+                self._set_curation_error("")
                 return self._cancel_future_auto(now, exclude=Toggle.OFF)
             query = str(settings.get("query") or "").strip()
             if not query:
-                self._curation_error = ""
+                self._set_curation_error("")
                 return self._cancel_future_auto(now, exclude=Toggle.OFF)
             llm = self._llm(settings)
-            if not llm.configured():
-                self._curation_error = ""
-                return {"skipped": True, "reason": "AI is not configured"}
+            if not llm.available():
+                message = "AI settings are incomplete"
+                self._set_curation_error(message)
+                return {"skipped": True, "reason": message}
             candidates = self._upcoming_programmes(now)
             curator = Curator(llm)
-            self._curation_error = ""
+            self._set_curation_error("")
             self._curation_running = True
             try:
                 interest = curator.select(
@@ -564,7 +605,7 @@ class Recorder:
             except Exception as error:
                 _LOG.warning("Curation selection failed; keeping existing schedules: %s", error)
                 if self._settings()["revision"] == settings["revision"]:
-                    self._curation_error = str(error)
+                    self._set_curation_error(str(error))
                 return {"error": str(error), "skipped": True}
             finally:
                 self._curation_running = False
@@ -601,6 +642,7 @@ class Recorder:
                     ai_genre=genre,
                 ) is not None:
                     scheduled += 1
+            self._set_curation_success(now)
             return {"interest": len(interest), "scheduled": scheduled}
 
     def _upcoming_programmes(self, now):
@@ -650,8 +692,8 @@ class Recorder:
         if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_LENGTH:
             raise ValueError("Enter a discovery query")
         llm = self._llm()
-        if not llm.configured():
-            raise AiUnavailable("AI is not configured")
+        if not llm.available():
+            raise AiUnavailable("AI settings are incomplete")
         candidates = self._upcoming_programmes(now)
         curator = Curator(llm)
         try:
@@ -1227,6 +1269,22 @@ class Recorder:
                     "name": name, "last_success": None, "last_attempt": None, "error": None,
                 })
         llm = self._llm(settings)
+        query = str(settings.get("query") or "").strip()
+        if self._curation_running:
+            curation_state, curation_error = "running", ""
+        elif not settings.get("auto_record"):
+            curation_state, curation_error = "off", ""
+        elif not query:
+            curation_state, curation_error = "no_preference", ""
+        elif self._curation_error:
+            curation_state, curation_error = "error", self._curation_error
+        elif not llm.available():
+            curation_state = "error"
+            curation_error = "AI settings are incomplete"
+        elif self._curation_last_success:
+            curation_state, curation_error = "success", ""
+        else:
+            curation_state, curation_error = "waiting", ""
         counts = self._store.job_counts()
         suspended = self._suspended_reason or self._library.storage_suspended(cap, reserve, now)
         return {
@@ -1246,9 +1304,10 @@ class Recorder:
                 "refresh_pending": bool(settings.get("guide_refresh_pending")),
             },
             "ai": {
-                "configured": llm.configured(), "available": llm.configured(),
-                "curation_error": self._curation_error,
+                "curation_state": curation_state,
+                "curation_error": curation_error,
                 "curation_running": self._curation_running,
+                "curation_last_success": self._curation_last_success,
             },
             "queue": {
                 "scheduled": counts.get(_SCHEDULED, 0),

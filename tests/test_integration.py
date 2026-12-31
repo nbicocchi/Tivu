@@ -10,7 +10,11 @@ import time
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import (
+    BaseHTTPRequestHandler,
+    SimpleHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
@@ -66,7 +70,8 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(settings["timezone"], "Europe/Rome")
         self.assertEqual(settings["max_parallel"], 4)
         self.assertEqual(settings["storage_cap_bytes"], 100_000_000_000)
-        self.assertFalse(settings["ai_configured"])
+        self.assertFalse(settings["auto_record"])
+        self.assertNotIn("ai_configured", settings)
         recorder.save_settings({
             "revision": settings["revision"], "countries": ["IT"], "timezone": "Europe/Paris",
             "max_parallel": 7, "ai_model": "from-settings", "ai_endpoint": "https://example.com/v1",
@@ -76,7 +81,8 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(restarted["timezone"], "Europe/Paris")
         self.assertEqual(restarted["max_parallel"], 7)
         self.assertEqual(restarted["ai_model"], "from-settings")
-        self.assertTrue(restarted["ai_configured"])
+        self.assertFalse(restarted["auto_record"])
+        self.assertNotIn("ai_configured", restarted)
 
     def test_channel_disable_persists_and_excludes_epg(self):
         shared = Path(self.config["storage"]["data_directory"]) / "epg"
@@ -795,7 +801,7 @@ class RecorderTest(unittest.TestCase):
         ], self.now)
         manual_id = recorder.schedule("manual", now=self.now)["id"]
         recorder.save_settings({
-            "revision": 1, "query": "Nature",
+            "revision": 1, "auto_record": True, "query": "Nature",
             "ai_endpoint": "https://example.com/v1", "ai_model": "fixture",
         })
         with patch("tivu.llm.LlmClient.generate", return_value={
@@ -821,13 +827,89 @@ class RecorderTest(unittest.TestCase):
             self.assertEqual(recorder.discover("Sea", self.now)["items"][0]["id"], "sea")
         with patch("tivu.llm.LlmClient.generate", return_value={"interest": [{"id": 999, "genre": "Drama"}]}):
             self.assertTrue(recorder.run_curation(self.now)["skipped"])
-        self.assertIn("unknown programme", recorder.status(self.now)["ai"]["curation_error"])
-        recorder.save_settings({"revision": 2, "ai_endpoint": "", "ai_model": ""})
-        self.assertTrue(recorder.run_curation(self.now)["skipped"])
-        self.assertEqual(recorder.status(self.now)["ai"]["curation_error"], "")
+        ai_status = recorder.status(self.now)["ai"]
+        self.assertEqual(ai_status["curation_state"], "error")
+        self.assertIn("unknown programme", ai_status["curation_error"])
         self.assertEqual(self.store.jobs(), original)
-        recorder.save_settings({"revision": 3, "auto_record": False})
+        recorder.save_settings({"revision": 2, "auto_record": False})
+        ai_status = recorder.status(self.now)["ai"]
+        self.assertEqual(ai_status["curation_state"], "off")
+        self.assertEqual(ai_status["curation_error"], "")
         self.assertEqual([job["id"] for job in self.store.jobs()], [manual_id])
+
+    def test_auto_record_requires_complete_ai_setup(self):
+        recorder = Recorder(self.config, self.store)
+        settings = recorder.get_settings()
+        revision = settings["revision"]
+        payloads = (
+            {"revision": revision, "auto_record": True},
+            {
+                "revision": revision, "auto_record": True, "query": "Nature",
+            },
+            {
+                "revision": revision, "auto_record": True, "query": "Nature",
+                "ai_model": "fixture", "ai_endpoint": "https://api.openai.com/v1",
+            },
+        )
+        messages = (
+            "persistent preference",
+            "AI model",
+            "AI credential",
+        )
+        for payload, message in zip(payloads, messages):
+            with self.assertRaisesRegex(ValueError, message):
+                recorder.save_settings(payload)
+        self.assertEqual(recorder.get_settings()["revision"], revision)
+        self.assertFalse(recorder.get_settings()["auto_record"])
+        saved = recorder.save_settings({
+            "revision": revision, "auto_record": True, "query": "Nature",
+            "ai_model": "fixture", "ai_endpoint": "https://api.openai.com/v1",
+            "ai_api_key": "fixture-key",
+        })
+        self.assertTrue(saved["auto_record"])
+        self.assertEqual(saved["query"], "Nature")
+
+    def test_curation_status_tracks_activity_and_errors(self):
+        from tivu.curation import Curator
+
+        recorder = Recorder(self.config, self.store)
+        start = self.now + 600
+        self.store.replace_programmes([{
+            "id": "sea", "title": "Sea", "channel_id": "test.us",
+            "start": start, "end": start + 60,
+        }], self.now)
+        initial = recorder.status(self.now)["ai"]
+        self.assertEqual(initial["curation_state"], "off")
+        self.assertNotIn("configured", initial)
+        self.assertNotIn("available", initial)
+
+        recorder.save_settings({
+            "revision": 1, "auto_record": True, "query": "Nature",
+            "ai_endpoint": "https://example.com/v1", "ai_model": "fixture",
+        })
+        self.assertEqual(recorder.status(self.now)["ai"]["curation_state"], "waiting")
+
+        observed = []
+        original = Curator.select
+
+        def fail_select(curator_self, *args, **kwargs):
+            observed.append(recorder.status(self.now)["ai"]["curation_state"])
+            raise RuntimeError("provider exploded")
+
+        with patch.object(Curator, "select", fail_select):
+            self.assertTrue(recorder.run_curation(self.now)["skipped"])
+        self.assertEqual(observed, ["running"])
+        failed = Recorder(self.config, self.store).status(self.now)["ai"]
+        self.assertEqual(failed["curation_state"], "error")
+        self.assertEqual(failed["curation_error"], "provider exploded")
+
+        with patch.object(Curator, "select", return_value=[]):
+            self.assertEqual(recorder.run_curation(self.now)["scheduled"], 0)
+        succeeded = recorder.status(self.now)["ai"]
+        self.assertEqual(succeeded["curation_state"], "success")
+        self.assertEqual(succeeded["curation_last_success"], self.now)
+        self.assertEqual(succeeded["curation_error"], "")
+        self.assertEqual(Curator.select, original)
 
     def test_opencode_go_session_header(self):
         from tivu.llm import LlmClient
@@ -847,6 +929,36 @@ class RecorderTest(unittest.TestCase):
         with patch("tivu.llm.fetch_url", return_value=(object(), response)) as fetch:
             standard.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
         self.assertNotIn("x-opencode-session", fetch.call_args.kwargs["headers"])
+
+    def test_ai_reports_provider_error_message(self):
+        from tivu.llm import LlmClient, LlmError
+
+        class ProviderHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.dumps({
+                    "error": {"message": "Model fixture isn't included in OpenCode Go"},
+                }).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ProviderHandler)
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        client = LlmClient(
+            f"http://127.0.0.1:{server.server_port}/v1",
+            "fixture", "fixture-key",
+        )
+        with self.assertRaisesRegex(LlmError, "Model fixture isn't included"):
+            client.generate([{"role": "user", "content": "fixture"}], {"type": "object"})
 
     def test_ai_retries_transient_provider_failure(self):
         from tivu.llm import LlmClient

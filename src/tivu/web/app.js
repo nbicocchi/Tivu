@@ -65,6 +65,14 @@
   const LIVE_DAY = 'live';
   const CAROUSEL_STEP = 0.8;
   const STORAGE_GB_STEP = 1000000000;
+  const DEFAULT_AI_ENDPOINTS = Object.freeze({
+    'openai-compatible': 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com/v1',
+    ollama: 'http://localhost:11434/v1',
+  });
+  const AI_KEY_ENDPOINTS = new Set([
+    'https://api.openai.com/v1', 'https://api.anthropic.com/v1',
+  ]);
   const FAVORITE_STAR_PATH = 'm12 3.7 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.8 1-5.8-4.2-4.1 5.8-.8L12 3.7Z';
 
   const $ = (id) => document.getElementById(id);
@@ -1798,7 +1806,7 @@
       return;
     }
     if (guide.aiError) {
-      els.aiResults.innerHTML = '<p class="field-help">' + escapeHtml(guide.aiError) + '</p>';
+      els.aiResults.innerHTML = '<p class="ai-error">' + escapeHtml(guide.aiError) + '</p>';
       return;
     }
     if (guide.aiItems === null) {
@@ -2637,14 +2645,22 @@
     } else if (guide.error) {
       guideValue += ' · ' + guide.error;
     }
-    const aiConfigured = Boolean(status.ai && status.ai.configured);
-    const curationError = status.ai && status.ai.curation_error;
-    const curationRunning = status.ai && status.ai.curation_running;
-    let aiStatus = aiConfigured ? 'Configured' : 'Not configured';
-    if (curationRunning) {
+    const ai = status.ai || {};
+    let aiStatus = 'Automatic curation off';
+    let aiTone = 'idle';
+    if (ai.curation_state === 'running') {
       aiStatus = 'Selecting programmes…';
-    } else if (curationError) {
-      aiStatus = curationError;
+      aiTone = 'busy';
+    } else if (ai.curation_state === 'error') {
+      aiStatus = ai.curation_error || 'AI provider error';
+      aiTone = 'error';
+    } else if (ai.curation_state === 'no_preference') {
+      aiStatus = 'Enter a persistent preference';
+    } else if (ai.curation_state === 'success') {
+      aiStatus = 'Last curation ' + T.formatDateTime(ai.curation_last_success);
+      aiTone = 'ok';
+    } else if (ai.curation_state === 'waiting') {
+      aiStatus = 'Waiting for guide';
     }
     const queue = status.queue || {};
     const active = Number(queue.active || 0);
@@ -2664,8 +2680,8 @@
         value: guideValue,
       },
       {
-        label: 'AI status',
-        tone: curationError ? 'error' : aiConfigured ? 'ok' : 'idle',
+        label: 'Automatic curation',
+        tone: aiTone,
         value: aiStatus,
       },
       {
@@ -2683,7 +2699,7 @@
       items.push({ label: 'Storage', tone: 'error', value: status.storage.suspended_reason });
     }
     els.serviceStatus.innerHTML = items.map((item) => {
-      const dotClass = item.tone === 'idle' ? 'status-dot idle' : (item.tone === 'error' ? 'status-dot error' : 'status-dot');
+      const dotClass = 'status-dot' + (item.tone && item.tone !== 'ok' ? ' ' + item.tone : '');
       return '<li><span class="status-label">' + escapeHtml(item.label) + '</span>'
         + '<span class="status-value"><span class="' + dotClass + '" aria-hidden="true"></span>'
         + escapeHtml(item.value) + '</span></li>';
@@ -2797,9 +2813,9 @@
     return limit;
   }
 
-  function credentialHelp(el, configured, description) {
-    if (configured) {
-      el.textContent = 'Configured on the server and never returned to the browser. Leave blank to keep the current credential.';
+  function credentialHelp(el, saved, description) {
+    if (saved) {
+      el.textContent = 'Saved on the server and never returned to the browser. Leave blank to keep the current credential.';
       el.classList.add('field-note-ok');
     } else {
       el.textContent = description;
@@ -2832,7 +2848,7 @@
     els.aiModel.value = draft.aiModel;
     els.aiEndpoint.value = draft.aiEndpoint;
     els.aiCredential.value = '';
-    els.aiCredential.placeholder = draft.aiKeySet ? 'Configured — leave blank to keep' : 'API key';
+    els.aiCredential.placeholder = draft.aiKeySet ? 'Saved — leave blank to keep' : 'API key';
     credentialHelp(
       els.aiCredentialHelp, draft.aiKeySet,
       'Stored securely on the server and never returned to the browser. Leave blank to keep the current key.',
@@ -3006,19 +3022,36 @@
     if (aiKey.length > 2000) {
       return settingsFail('Credential value is too long.', els.aiCredential);
     }
+    const provider = els.aiProvider.value;
+    const query = els.preference.value.slice(0, MAX_QUERY_LENGTH).trim();
+    if (els.autoRecord.checked) {
+      if (!query) {
+        return settingsFail('Enter a persistent preference to record automatically.', els.preference);
+      }
+      if (!model) {
+        return settingsFail('AI model is required to record automatically.', els.aiModel);
+      }
+      const effectiveEndpoint = (endpoint || DEFAULT_AI_ENDPOINTS[provider] || '').replace(/\/+$/, '');
+      if (!effectiveEndpoint) {
+        return settingsFail('AI endpoint is required for this provider.', els.aiEndpoint);
+      }
+      if (AI_KEY_ENDPOINTS.has(effectiveEndpoint) && !draft.aiKeySet && !aiKey) {
+        return settingsFail('AI credential is required for this provider.', els.aiCredential);
+      }
+    }
     const themeInput = els.settingsForm.querySelector('input[name="theme"]:checked');
     const payload = {
       revision: Number(state.settings.revision),
       countries: draft.countries.slice(),
       timezone: els.timezone.value,
       auto_record: els.autoRecord.checked,
-      query: els.preference.value.slice(0, MAX_QUERY_LENGTH).trim(),
+      query,
       storage_cap_bytes: Math.round(draft.storageGb * STORAGE_GB_STEP),
       start_padding_seconds: Math.round(startMinutes * 60),
       end_padding_seconds: Math.round(endMinutes * 60),
       max_parallel: maxParallel,
       theme: themeInput ? themeInput.value : draft.theme,
-      ai_provider: els.aiProvider.value,
+      ai_provider: provider,
       ai_model: model,
       ai_endpoint: endpoint,
     };

@@ -16,6 +16,8 @@ from .release import release_version
 MAX_TEXT_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 DEFAULT_TIMEOUT = 20
+_ERROR_BYTES = 4096
+_ERROR_CHARS = 300
 _USER_AGENT = f"Tivu/{release_version()}"
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
 
@@ -155,9 +157,46 @@ def fetch_url(
     except FetchError:
         raise
     except urllib.error.HTTPError as error:
-        raise FetchError(f"Upstream request failed (HTTP {error.code})") from None
+        # Provider errors often explain rejected settings, e.g. an unknown model.
+        try:
+            detail = _error_detail(error)
+        finally:
+            error.close()
+        suffix = f": {detail}" if detail else ""
+        raise FetchError(f"Upstream request failed (HTTP {error.code}){suffix}") from None
     except (OSError, urllib.error.URLError, ValueError, HTTPException):
         raise FetchError("Upstream request failed or timed out") from None
+
+
+def _error_detail(error):
+    try:
+        data = error.read(_ERROR_BYTES)
+    except (OSError, HTTPException):
+        return ""
+    text = data.decode("utf-8", errors="replace").strip()
+    if not text:
+        return ""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        if text.startswith("<"):
+            return ""
+        detail = text
+    else:
+        detail = ""
+        if isinstance(payload, dict):
+            value = payload.get("error")
+            if isinstance(value, dict):
+                detail = value.get("message", "")
+            elif isinstance(value, str):
+                detail = value
+            if not detail:
+                for key in ("message", "detail"):
+                    if isinstance(payload.get(key), str):
+                        detail = payload[key]
+                        break
+    detail = " ".join(str(detail or "").split())
+    return detail[:_ERROR_CHARS]
 
 
 def fetch_text(url, **kwargs):

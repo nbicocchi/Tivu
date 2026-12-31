@@ -1374,6 +1374,12 @@ details[open] > summary .summary-chevron {
   gap: 8px;
 }
 
+.ai-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
 .ai-results-label {
   margin: 2px 0 0;
   font-size: 10.5px;
@@ -2653,6 +2659,14 @@ details[open] > summary .summary-chevron {
 
 .status-dot.idle {
   background: var(--faint);
+}
+
+.status-dot.busy {
+  background: var(--accent);
+}
+
+.status-dot.error {
+  background: var(--danger);
 }
 
 .form-actions {

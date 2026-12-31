@@ -18,6 +18,9 @@ _PROVIDER_ENDPOINTS = {
     "anthropic": "https://api.anthropic.com/v1",
     "ollama": "http://localhost:11434/v1",
 }
+_KEY_REQUIRED_ENDPOINTS = {
+    "https://api.openai.com/v1", "https://api.anthropic.com/v1",
+}
 
 
 class LlmError(RuntimeError):
@@ -45,7 +48,7 @@ def _validate_url(url):
 
 
 class LlmClient:
-    """One configured structured output provider; optional by design."""
+    """One structured output provider; optional by design."""
 
     def __init__(self, endpoint, model, api_key, timeout=30, provider="openai-compatible"):
         self._endpoint = (endpoint or _PROVIDER_ENDPOINTS.get(provider, "")).strip().rstrip("/")
@@ -55,21 +58,26 @@ class LlmClient:
         self._provider = provider
         self._session = str(uuid.uuid4())
 
-    def configured(self):
-        if self._endpoint in ("https://api.openai.com/v1", "https://api.anthropic.com/v1") and not self._key:
-            return False
-        return bool(self._endpoint and self._model)
+    def missing_settings(self):
+        missing = []
+        if not self._model:
+            missing.append("model")
+        if not self._endpoint:
+            missing.append("endpoint")
+        elif not self._key and self._endpoint in _KEY_REQUIRED_ENDPOINTS:
+            missing.append("credential")
+        return tuple(missing)
 
     def available(self):
-        return self.configured()
+        return not self.missing_settings()
 
     def _opencode_go(self):
         parts = urlsplit(self._endpoint)
         return parts.hostname == "opencode.ai" and parts.path.startswith("/inference/go/")
 
     def generate(self, messages, schema, name="response"):
-        if not self.configured():
-            raise LlmError("AI is not configured")
+        if not self.available():
+            raise LlmError("AI settings are incomplete")
         _validate_url(self._endpoint)
         if self._provider == "anthropic":
             return self._generate_anthropic(messages, schema, name)

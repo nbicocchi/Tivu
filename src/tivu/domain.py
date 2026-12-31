@@ -39,7 +39,7 @@ class DedupeStage(str, Enum):
 
 
 class AiUnavailable(RuntimeError):
-    """Optional AI provider is unavailable or not configured."""
+    """Optional AI provider is unavailable or its settings are incomplete."""
 
 
 class Toggle(str, Enum):

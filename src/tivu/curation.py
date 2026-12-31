@@ -166,7 +166,7 @@ class Curator:
 
     def select(self, query, programmes, *, now, max_candidates):
         if not self._llm.available():
-            raise RuntimeError("AI is not configured")
+            raise RuntimeError("AI settings are incomplete")
         if not str(query or "").strip():
             raise RuntimeError("Enter viewing preferences")
         rows = build_snapshot(programmes, now, max_candidates)
@@ -201,7 +201,7 @@ class Curator:
 
     def discover(self, query, programmes, *, now, max_candidates):
         if not self._llm.available():
-            raise RuntimeError("AI is not configured")
+            raise RuntimeError("AI settings are incomplete")
         if not str(query or "").strip():
             raise RuntimeError("Enter a discovery query")
         rows = build_snapshot(programmes, now, max_candidates)

@@ -166,7 +166,7 @@ class Store:
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 countries TEXT NOT NULL DEFAULT '[]',
                 timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
-                auto_record INTEGER NOT NULL DEFAULT 1,
+                auto_record INTEGER NOT NULL DEFAULT 0,
                 query TEXT NOT NULL DEFAULT '',
                 storage_cap_bytes INTEGER NOT NULL DEFAULT 100000000000,
                 start_padding_seconds REAL NOT NULL DEFAULT 120,
