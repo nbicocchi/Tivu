@@ -54,11 +54,8 @@ set `TIVU_BIND=127.0.0.1` in `.env`.
 Start Tivu with CPU encoding:
 
 ```bash
-docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+docker compose up -d
 ```
-
-Use the local build until a release supports `/data` directly; image `1.0.0`
-still expects `/data/tivu-data`.
 
 Open [http://localhost:17863](http://localhost:17863) on the Docker host.
 
@@ -110,13 +107,13 @@ CPU encoding works without a GPU. To use a supported VAAPI device instead:
 
 ```bash
 TIVU_RENDER_GID="$(stat -Lc '%g' /dev/dri/renderD128)" \
-docker compose -f compose.yaml -f compose.dev.yaml -f compose.vaapi.yaml up -d --build
+docker compose -f compose.yaml -f compose.vaapi.yaml up -d
 ```
 
 For an NVIDIA GPU with the NVIDIA Container Toolkit:
 
 ```bash
-docker compose -f compose.yaml -f compose.dev.yaml -f compose.nvidia.yaml up -d --build
+docker compose -f compose.yaml -f compose.nvidia.yaml up -d
 ```
 
 All encoders produce browser-ready H.264/AAC MP4. Check the active encoder,
