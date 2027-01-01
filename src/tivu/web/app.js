@@ -2856,10 +2856,10 @@
     els.startPadding.value = String(Math.round(draft.startPaddingMinutes * 10) / 10);
     els.endPadding.value = String(Math.round(draft.endPaddingMinutes * 10) / 10);
     els.simultaneousLimit.value = String(draft.maxParallel);
-    const paddingMax = ((state.settings.options && state.settings.options.padding_max_seconds) || 1800) / 60;
+    const paddingMax = ((state.settings.options && state.settings.options.padding_max_seconds) || 3600) / 60;
     els.startPadding.max = String(paddingMax);
     els.endPadding.max = String(paddingMax);
-    const parallelMax = (state.settings.options && state.settings.options.max_parallel_limit) || 8;
+    const parallelMax = (state.settings.options && state.settings.options.max_parallel_limit) || 16;
     els.simultaneousLimit.max = String(parallelMax);
     buildServiceStatus();
   }
@@ -2996,8 +2996,8 @@
 
   function readSettingsPayload(confirmReduction) {
     const options = (state.settings && state.settings.options) || {};
-    const paddingMaxMinutes = ((options.padding_max_seconds || 1800) / 60);
-    const parallelMax = Number(options.max_parallel_limit || 8);
+    const paddingMaxMinutes = ((options.padding_max_seconds || 3600) / 60);
+    const parallelMax = Number(options.max_parallel_limit || 16);
     const startMinutes = Number(els.startPadding.value);
     if (!Number.isFinite(startMinutes) || startMinutes < 0 || startMinutes > paddingMaxMinutes) {
       return settingsFail('Start padding must be from 0 to ' + paddingMaxMinutes + ' minutes.', els.startPadding);

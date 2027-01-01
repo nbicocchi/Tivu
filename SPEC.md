@@ -3,13 +3,13 @@
 **Target:** next generation of [nbicocchi/Tivu](https://github.com/nbicocchi/Tivu).  
 **Language:** English UI and specification.  
 **Dominant principle:** Keep It Simple.  
-**Status:** as-built specification of the current Tivu Next implementation, 25 December 2026. It describes the repository as it exists: APIs, schema, module boundaries, UI behavior, deployment files and internal defaults.
+**Status:** as-built specification of the current Tivu Next implementation, 1 January 2027. It describes the repository as it exists: APIs, schema, module boundaries, UI behavior, deployment files and internal defaults.
 
 ## 1. Product and scope
 
 Tivu is a lightweight self-hosted personal TV streaming service that automatically fills a media library from international television broadcasts. Configure it once, watch and discover content as it arrives, and use the guide when manual scheduling is useful.
 
-This document describes the implemented production interface and backend: My Library with compact home cards, Activity with a brief Finalizing status for metadata/publication, Favorites with temporary retention protection, and TV Series grouping.
+This document describes the implemented production interface and backend: My Library with compact home cards, Activity with a brief Finalizing status for metadata/publication, Favorites with permanent retention protection, and TV Series grouping.
 
 - Keep Python, FastAPI, SQLite, FFmpeg/FFprobe, Docker Compose, semantic HTML5, CSS and vanilla JavaScript; preserve Tivu's layered design.
 - IPTV-org is the exclusive upstream channel and guide ecosystem. Use its official EPG container, not custom guide scrapers.
@@ -108,7 +108,7 @@ Below the player, show a Details section containing:
 - Series title and `SxxExx` when the recording is grouped into a series.
 - Original channel and country, plus recording date.
 - Available language, codecs, dimensions, 8-bit 4:2:0 format and file size information.
-- Favorite status with expiry/renewal controls and Delete action with inline confirmation before deletion.
+- Favorite status with add/remove controls and Delete action with inline confirmation before deletion.
 
 Hide unknown optional metadata rather than displaying repeated “N/A” labels.
 
@@ -250,12 +250,12 @@ The current service implements the scheduler, source import, AI curation/discove
 
 `compose.yaml` defines two services and hardware overlays are additive files:
 
-- **tivu:** released `ghcr.io/nbicocchi/tivu:<version>` image pinned by `compose.yaml`; `main` pushes validate the Docker build without publishing, while `v*` tags matching `project.version` publish `:<version>`, `:<major.minor>` and `:latest`. `compose.dev.yaml` overrides it with a local build for development. Python/FastAPI application plus FFmpeg/FFprobe and all worker threads (scheduler, verify, encode, enrich, refresh, maintenance, dedupe). Serves the static UI and API on the same origin. Default environment: `TIVU_HOST=0.0.0.0`, `TIVU_PORT=17863`, `TIVU_ENCODER=cpu`, `TIVU_DATA_DIR=/data`, `TIVU_EPG_DIR=/epg`, `TIVU_AI_API_KEY` optional. Runs as `${TIVU_UID:-1000}:${TIVU_GID:-1000}` with `restart: unless-stopped` and JSON-file log rotation (10 MB × 3). Persistent mounts: `${TIVU_DATA_DIR:-./tivu-data/data}` → `/data` and `${TIVU_EPG_DIR:-./tivu-data/epg}` → `/epg`.
-- **epg:** pinned `ghcr.io/iptv-org/epg@sha256:c77d5ea8234bd9badb0c36811896baea56bd31072110cd361efdde594112685a`. Only this service uses Node.js. Environment uses `CRON_SCHEDULE=0 */6 * * *` and `RUN_AT_STARTUP=false`; mounts the same `${TIVU_EPG_DIR:-./tivu-data/epg}` directory at `/epg/public`. It reads `channels.xml` written by Tivu and writes generated XMLTV files there. No EPG port is published.
+- **tivu:** released `ghcr.io/nbicocchi/tivu:<version>` image pinned by `compose.yaml`; `main` pushes validate the Docker build without publishing, while `v*` tags matching `project.version` publish `:<version>`, `:<major.minor>` and `:latest`. `compose.dev.yaml` overrides it with a local build for development. Python/FastAPI application plus FFmpeg/FFprobe and all worker threads (scheduler, verify, encode, enrich, refresh, maintenance, dedupe). Serves the static UI and API on the same origin. Compose sets `TIVU_ENCODER=cpu`, `TIVU_DATA_DIR=/data`, `TIVU_EPG_DIR=/epg`; `.env.example` defaults `TIVU_HOST=0.0.0.0`, `TIVU_PORT=17863` and optional `TIVU_AI_API_KEY`. Runs as `${TIVU_UID:-1000}:${TIVU_GID:-1000}` with `restart: unless-stopped` and JSON-file log rotation (10 MB × 3). Persistent mounts: `${TIVU_DATA_DIR:-./tivu-data/data}` → `/data` and `${TIVU_EPG_DIR:-./tivu-data/epg}` → `/epg`.
+- **epg:** pinned `ghcr.io/iptv-org/epg@sha256:c77d5ea8234bd9badb0c36811896baea56bd31072110cd361efdde594112685a`. Only this service uses Node.js. Environment uses `CRON_SCHEDULE=0 */6 * * *` and `RUN_AT_STARTUP=true`; mounts the same `${TIVU_EPG_DIR:-./tivu-data/epg}` directory at `/epg/public`. It reads `channels.xml` written by Tivu and writes generated XMLTV files there. No EPG port is published.
 
 Tivu fetches XMLTV from `TIVU_EPG_URL`, default `http://epg:3000/guide.xml`; configuration rejects endpoints other than the internal `epg` host, loopback/private addresses. `compose.vaapi.yaml` sets `TIVU_ENCODER=vaapi`, maps the render device and requires `TIVU_RENDER_GID`. `compose.nvidia.yaml` uses `gpus: all` and sets `TIVU_ENCODER=nvidia` with NVIDIA driver capabilities `compute,video,utility`. No additional always-on services. Health/status information lives in Settings → Service status.
 
-The EPG refresh path is asynchronous: Tivu writes `/epg/channels.xml` atomically with mode 0644, preserving directory-inode semantics; the EPG container reads it on its next scheduled grab (`RUN_AT_STARTUP=false`). Tivu shows `guide_refresh_pending` after selected countries change until a refresh succeeds. The refresh loop polls XMLTV every five minutes and ignores unchanged bytes by SHA-256 fingerprint.
+The EPG refresh path is asynchronous: Tivu writes `/epg/channels.xml` atomically with mode 0644, preserving directory-inode semantics; the EPG container reads it on its next grab (`RUN_AT_STARTUP=true` runs one at container start). Tivu shows `guide_refresh_pending` after selected countries change until a refresh succeeds. The refresh loop polls XMLTV every five minutes and ignores unchanged bytes by SHA-256 fingerprint.
 
     IPTV-org playlists/catalog ────────────────┐
     IPTV-org EPG worker ── XMLTV ──────────────┤
@@ -312,7 +312,7 @@ Guide text filters, one-off AI discovery (`POST /api/guide/discover`) and manual
 
 Scheduling persists a full broadcast snapshot at job creation: `programme_id`, title, original_title, subtitle, description, year, raw categories, ai_genre, language, season/episode/episode_num, channel id/name/country, broadcast UTC start/end and sorted stream URL plus candidate list. A refresh may replace guide rows but never erases an accepted job snapshot. Jobs are created with padded capture start/end (`start_padding_seconds`, `end_padding_seconds`); once schedules avoid duplicate active jobs for the same programme/broadcast start. `mode=series` creates a persistent `series_rules` row for the channel and normalized title and schedules all matching upcoming airings; a rule with no upcoming airings is deleted and returns `id: null` with a message. Guide refresh also syncs series rules and adjusts uniquely identifiable moved manual jobs within ±15 minutes matching title and snapshot subtitle/season/episode evidence; ambiguous matches are left untouched.
 
-Cancellation deletes a scheduled job immediately, or a series rule and its future scheduled jobs. Cancelling an `interest` job inserts an `ai_exclusions` row (title/channel/broadcast start, expiring after job end + 6 hours) so the next curation does not immediately recreate that airing; expired exclusions are pruned. Manual cancellations do not add exclusions. Active jobs cannot be cancelled through this endpoint. Duplicate checks, unique job identity and retry/publication idempotency remain mandatory; content-level deduplication, conflict priority/ranking and global overlap optimization are not implemented.
+Cancellation deletes a scheduled job immediately, or a series rule and its future scheduled jobs. Cancelling an `interest` job inserts an `ai_exclusions` row (title/channel/broadcast start, expiring after job end + 6 hours) so the next curation does not immediately recreate that airing; expired exclusions are pruned. Manual cancellations do not add exclusions. Active jobs cannot be cancelled through this endpoint. Duplicate checks, unique job identity and retry/publication idempotency remain mandatory; content-level deduplication at scheduling time, conflict priority/ranking and global overlap optimization are not implemented.
 
 ## 12. Recording and finalization lifecycle
 
@@ -377,8 +377,8 @@ Tables:
 
 | Table | Core columns |
 | --- | --- |
-| `meta` | `key`, `value` — `schema_version`, `guide_fingerprint`, `recording_paused` (`0`/`1`), `dedupe_last_run` epoch. |
-| `settings` | Single row `id=1`: `countries` JSON, `timezone` (default `Europe/Rome`), `auto_record` (default 1), `query`, `storage_cap_bytes` (default 100 GB), `start_padding_seconds` / `end_padding_seconds` (default 120), `max_parallel` (default 4), `theme` (`system`), `ai_provider` (`openai-compatible`), `ai_model`, `ai_endpoint`, `guide_refresh_pending`, `revision`, `created`, `updated`. Encoder and quality are not stored. |
+| `meta` | `key`, `value` — `schema_version`, `guide_fingerprint`, `recording_paused` (`0`/`1`), `dedupe_next_date` (`YYYY-MM-DD`), `curation_error`, `curation_last_success` epoch. |
+| `settings` | Single row `id=1`: `countries` JSON, `timezone` (default `Europe/Rome`), `auto_record` (default 0), `query`, `storage_cap_bytes` (default 100 GB), `start_padding_seconds` / `end_padding_seconds` (default 120), `max_parallel` (default 4), `theme` (`system`), `ai_provider` (`openai-compatible`), `ai_model`, `ai_endpoint`, `guide_refresh_pending`, `revision`, `created`, `updated`. Encoder and quality are not stored. |
 | `channels` | `id` (upstream tvg-id or stream hash), `upstream_id`, `name`, `country`, `streams` JSON, `logo_path`, `logo_source`, `guide_id`, `guide_site`, `guide_site_id`, `guide_lang`, `state` (`enabled`/`disabled`), `updated_at`. |
 | `programmes` | `id` (`p-`+SHA-1), `channel_id`, `start`, `end` UTC, `title`, `original_title`, `description`, `year`, `categories` JSON, `language`, `subtitle`, `season`, `episode`, `episode_num`, `updated_at`. |
 | `jobs` | `id` (`j-`+20 hex or `d-`+20 hex), `kind` (`recording`/`dedupe`), `programme_id`, `title`, `channel_id`, `channel_name`, `country`, `origin` (`manual`/`interest`), `mode` (`once`/`series`), `series_rule_id`, `stream_url`, `snapshot` JSON, capture `start`/`end`, `broadcast_start`/`broadcast_end`, `stage` (`scheduled`/`recording`/`verifying`/`encoding`/`enriching`/`fingerprinting`/`comparing`/`ready`/`failed`), `progress`, `encoder`, `error`, `attempts`, `temp_path`, `media_id`, `created`, `updated`, `started`, `outcome`, `stopped`. |
@@ -411,7 +411,7 @@ Storage cap (`storage_cap_bytes`) is editable from Settings (whole GB in UI, min
 
 Rolling cleanup (`LibraryService.clean_storage`) is byte-based and hysteretic with fixed constants `STORAGE_HIGH_WATER=0.9`, `STORAGE_LOW_WATER=0.8`: reclaim when used bytes >= 90% of cap or a previous reclaim is in progress; iterate eligible READY media ordered by `(recorded_at, id)` oldest first, deleting file then DB row until used bytes < 80% of cap. Favorites (`favorite = 1`) and protected IDs are skipped until the favorite is removed; protection also includes active playback requests, a 15-second playback grace after progress/playback requests, and active job media IDs. If free filesystem space is below reserve or used bytes remain >= 80% after cleanup, captures are suspended and `storage.suspended_reason` is reported; favorite protection is never overridden. Cleanup runs at startup/maintenance boundaries (20-second maintenance loop), after publication and after confirmed cap reductions. Explicit confirmed deletion is allowed. Orphan artwork not referenced by any media/channel is removed on delete/reconcile/cleanup; failed staging and orphan files are cleaned on recovery/failure.
 
-Deletion (`DELETE /api/media/{media_id}`) is rejected with 409 while a video response is actively streaming that media, then removes the file (missing file tolerated) and catalog row and cleans orphan artwork. `LibraryService.reconcile` at startup removes catalog rows whose managed media file is missing or resolved outside the library root, updates changed sizes, clears missing poster paths and cleans orphan artwork. Existing untracked files are not imported or deleted. Metadata is never deleted merely because it lacks an external provider; no date-based expiry, permanent pin, total recording budget or retention setting exists.
+Deletion (`DELETE /api/media/{media_id}`) is rejected with 409 while a video response is actively streaming that media, then removes the file (missing file tolerated) and catalog row and cleans orphan artwork. `LibraryService.reconcile` at startup removes catalog rows whose managed media file is missing or resolved outside the library root, updates changed sizes, clears missing poster paths and cleans orphan artwork. Existing untracked files are not imported or deleted. Metadata is never deleted merely because it lacks an external provider; no date-based expiry, total recording budget or retention setting exists.
 
 ## 15. HTTP API and frontend integration
 
