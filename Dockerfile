@@ -10,5 +10,5 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src/tivu/ src/tivu/
 RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check .
 
-ENV XDG_DATA_HOME=/data
+ENV TIVU_DATA_DIR=/data
 ENTRYPOINT ["tivu"]

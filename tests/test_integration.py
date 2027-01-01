@@ -38,6 +38,16 @@ from tivu.storage import Store
 from tivu.webserver import make_server
 
 
+class StorageConfigTest(unittest.TestCase):
+    def test_explicit_data_directory_is_the_storage_root(self):
+        with patch.dict(os.environ, {
+            "TIVU_DATA_DIR": "/data", "XDG_DATA_HOME": "/unused",
+        }):
+            storage = load_config()["storage"]
+        self.assertEqual(storage["database"], "/data/db/recorder.sqlite")
+        self.assertEqual(storage["recordings_directory"], "/data/recordings")
+
+
 class RecorderTest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())

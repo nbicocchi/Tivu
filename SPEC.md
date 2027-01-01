@@ -250,7 +250,7 @@ The current service implements the scheduler, source import, AI curation/discove
 
 `compose.yaml` defines two services and hardware overlays are additive files:
 
-- **tivu:** released `ghcr.io/nbicocchi/tivu:<version>` image pinned by `compose.yaml`; `main` pushes validate the Docker build without publishing, while `v*` tags matching `project.version` publish `:<version>`, `:<major.minor>` and `:latest`. `compose.dev.yaml` overrides it with a local build for development. Python/FastAPI application plus FFmpeg/FFprobe and all worker threads (scheduler, verify, encode, enrich, refresh, maintenance, dedupe). Serves the static UI and API on the same origin. Default environment: `TIVU_HOST=0.0.0.0`, `TIVU_PORT=17863`, `TIVU_ENCODER=cpu`, `TIVU_EPG_DIR=/epg`, `TIVU_AI_API_KEY` optional. Runs as `${TIVU_UID:-1000}:${TIVU_GID:-1000}` with `restart: unless-stopped` and JSON-file log rotation (10 MB × 3). Persistent mounts: `${TIVU_DATA_DIR:-./tivu-data/data}` → `/data/tivu-data` and `${TIVU_EPG_DIR:-./tivu-data/epg}` → `/epg`. The container sets `XDG_DATA_HOME=/data`.
+- **tivu:** released `ghcr.io/nbicocchi/tivu:<version>` image pinned by `compose.yaml`; `main` pushes validate the Docker build without publishing, while `v*` tags matching `project.version` publish `:<version>`, `:<major.minor>` and `:latest`. Use the local build override `compose.dev.yaml` until a released image supports the `/data` mount. Python/FastAPI application plus FFmpeg/FFprobe and all worker threads (scheduler, verify, encode, enrich, refresh, maintenance, dedupe). Serves the static UI and API on the same origin. Default environment: `TIVU_HOST=0.0.0.0`, `TIVU_PORT=17863`, `TIVU_ENCODER=cpu`, `TIVU_DATA_DIR=/data`, `TIVU_EPG_DIR=/epg`, `TIVU_AI_API_KEY` optional. Runs as `${TIVU_UID:-1000}:${TIVU_GID:-1000}` with `restart: unless-stopped` and JSON-file log rotation (10 MB × 3). Persistent mounts: `${TIVU_DATA_DIR:-./tivu-data/data}` → `/data` and `${TIVU_EPG_DIR:-./tivu-data/epg}` → `/epg`.
 - **epg:** pinned `ghcr.io/iptv-org/epg@sha256:c77d5ea8234bd9badb0c36811896baea56bd31072110cd361efdde594112685a`. Only this service uses Node.js. Environment uses `CRON_SCHEDULE=0 */6 * * *` and `RUN_AT_STARTUP=false`; mounts the same `${TIVU_EPG_DIR:-./tivu-data/epg}` directory at `/epg/public`. It reads `channels.xml` written by Tivu and writes generated XMLTV files there. No EPG port is published.
 
 Tivu fetches XMLTV from `TIVU_EPG_URL`, default `http://epg:3000/guide.xml`; configuration rejects endpoints other than the internal `epg` host, loopback/private addresses. `compose.vaapi.yaml` sets `TIVU_ENCODER=vaapi`, maps the render device and requires `TIVU_RENDER_GID`. `compose.nvidia.yaml` uses `gpus: all` and sets `TIVU_ENCODER=nvidia` with NVIDIA driver capabilities `compute,video,utility`. No additional always-on services. Health/status information lives in Settings → Service status.
@@ -398,7 +398,7 @@ Prune expired programme/job rows at startup and periodically, in short transacti
 
 ### BE-12 — Filesystem and storage policy
 
-Data root defaults to `$XDG_DATA_HOME/tivu-data` (fallback `~/.local/share/tivu-data`; Docker sets `XDG_DATA_HOME=/data` and mounts `/data/tivu-data`). Layout:
+The app uses `TIVU_DATA_DIR` when set (`/data` in Docker), otherwise `$XDG_DATA_HOME/tivu-data` or `~/.local/share/tivu-data`. Layout:
 
 - `db/recorder.sqlite` (plus `recorder.sqlite.lock` and WAL/SHM files while open)
 - `recordings/` — published `<job>.mp4` files and `.tivu.lock` lock file
@@ -524,4 +524,3 @@ Non-goals: new deduplication or scheduling-overlap/priority algorithms (separate
 - IPTV-org playlists: https://github.com/iptv-org/iptv
 - IPTV-org guide container documentation: https://github.com/iptv-org/epg#docker
 - Guide mapping conventions: https://github.com/iptv-org/epg/blob/master/CONTRIBUTING.md
-

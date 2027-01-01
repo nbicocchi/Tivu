@@ -83,6 +83,10 @@ def _server():
 
 
 def _default_data_directory():
+    directory = os.environ.get("TIVU_DATA_DIR", "").strip()
+    if directory:
+        return Path(directory).expanduser().resolve()
+
     data_home = os.environ.get("XDG_DATA_HOME", "").strip()
     base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
     if not base.is_absolute():

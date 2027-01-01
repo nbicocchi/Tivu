@@ -44,6 +44,8 @@ mkdir -p tivu-data/data tivu-data/epg
 In `.env`, set `TIVU_UID` and `TIVU_GID` to the output of `id -u` and `id -g`
 if your user differs from the defaults (`1000:1000`). If you change the data
 paths, ensure both directories exist and are writable by the configured user.
+`TIVU_DATA_DIR` and `TIVU_EPG_DIR` in `.env` are host paths, mounted at `/data`
+and `/epg` in Tivu. Point `TIVU_DATA_DIR` at the directory containing `db/`.
 
 Tivu has no login. Run it on a trusted network; anyone who can reach it can
 change settings or delete recordings. For access only from the Docker host,
@@ -52,8 +54,11 @@ set `TIVU_BIND=127.0.0.1` in `.env`.
 Start Tivu with CPU encoding:
 
 ```bash
-docker compose up -d
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ```
+
+Use the local build until a release supports `/data` directly; image `1.0.0`
+still expects `/data/tivu-data`.
 
 Open [http://localhost:17863](http://localhost:17863) on the Docker host.
 
@@ -105,13 +110,13 @@ CPU encoding works without a GPU. To use a supported VAAPI device instead:
 
 ```bash
 TIVU_RENDER_GID="$(stat -Lc '%g' /dev/dri/renderD128)" \
-docker compose -f compose.yaml -f compose.vaapi.yaml up -d
+docker compose -f compose.yaml -f compose.dev.yaml -f compose.vaapi.yaml up -d --build
 ```
 
 For an NVIDIA GPU with the NVIDIA Container Toolkit:
 
 ```bash
-docker compose -f compose.yaml -f compose.nvidia.yaml up -d
+docker compose -f compose.yaml -f compose.dev.yaml -f compose.nvidia.yaml up -d --build
 ```
 
 All encoders produce browser-ready H.264/AAC MP4. Check the active encoder,

@@ -18,11 +18,12 @@ services:
         required: false
     environment:
       TIVU_ENCODER: cpu
+      TIVU_DATA_DIR: /data
       TIVU_EPG_DIR: /epg
     ports:
       - "${TIVU_BIND:-0.0.0.0}:${TIVU_PORT:-17863}:${TIVU_PORT:-17863}"
     volumes:
-      - ${TIVU_DATA_DIR:-./tivu-data/data}:/data/tivu-data
+      - ${TIVU_DATA_DIR:-./tivu-data/data}:/data
       - ${TIVU_EPG_DIR:-./tivu-data/epg}:/epg
 
   epg:
@@ -35,4 +36,3 @@ services:
       RUN_AT_STARTUP: "true"
     volumes:
       - ${TIVU_EPG_DIR:-./tivu-data/epg}:/epg/public
-
